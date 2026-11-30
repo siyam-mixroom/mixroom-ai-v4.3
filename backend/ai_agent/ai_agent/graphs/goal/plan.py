@@ -14,6 +14,7 @@ from typing import Any, TypedDict
 
 from ...composer.brief import choose_instrument
 from ...composer.context import default_harmony, harmony_problem, harmony_spans
+from ...composer.render import drum_lane_pitches
 from ...composer.source import note_limit
 from ...composer.theory import SCALES, TONICS, beats_per_bar, project_key
 from ...composer.validate import density_note_limit
@@ -469,6 +470,21 @@ def normalize_improve(raw: Any, *, base: dict[str, Any], snapshot: dict[str, Any
     }, []
 
 
+def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any]) -> None:
+    """Record the exact catalog presets the user is being asked to approve."""
+    existing = {row["name"].lower(): row.get("instrument_id") for row in snapshot.get("rows") or []
+                if isinstance(row.get("name"), str)}
+    catalog = {item["instrument_id"]: item for item in manifest.get("instruments") or []}
+    for row in plan["rows"]:
+        name = row["row_name"].lower()
+        instrument_id = existing[name] if name in existing else choose_instrument(
+            manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"],
+        )
+        if instrument_id in catalog:
+            row["instrument_id"] = instrument_id
+            row["instrument_name"] = catalog[instrument_id].get("name") or instrument_id
+
+
 def assess(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     """Refuse a plan the negotiated editor cannot insert and estimate placement work."""
     notes = list((plan.get("feasibility") or {}).get("notes") or [])
@@ -501,14 +517,21 @@ def assess(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, A
         maximum = limits.get("max_rows")
         if isinstance(maximum, int) and len(snapshot.get("rows") or []) + len(new_rows) > maximum:
             errors.append(f"The arrangement would exceed this editor's {maximum}-row capacity.")
-        for row in new_rows:
-            if not choose_instrument(manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"]):
-                errors.append(f"No compatible instrument is available for {row['row_name']}.")
-        available = {item.get("instrument_id") for item in manifest.get("instruments") or []}
+        catalog = {item["instrument_id"]: item for item in manifest.get("instruments") or []}
         existing = {row.get("row_id"): row for row in snapshot.get("rows") or []}
         for row in plan["rows"]:
-            if (row_id := names.get(row["row_name"].lower())) is not None and existing[row_id].get("instrument_id") not in available:
-                errors.append(f"The existing row {row['row_name']} has no available MIDI instrument.")
+            if (row_id := names.get(row["row_name"].lower())) is not None:
+                instrument = existing[row_id].get("instrument_id")
+                if instrument not in catalog or row.get("instrument_id", instrument) != instrument:
+                    errors.append(f"The existing row {row['row_name']} cannot use the approved instrument.")
+            else:
+                instrument = row.get("instrument_id") or choose_instrument(
+                    manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"],
+                )
+                if instrument not in catalog:
+                    errors.append(f"No compatible instrument is available for {row['row_name']}.")
+            if row["role"] == "drums" and instrument in catalog and not {"kick", "snare"} <= drum_lane_pitches(catalog[instrument]).keys():
+                errors.append(f"The drum kit for {row['row_name']} needs playable kick and snare lanes.")
         clip_capacity = limits.get("max_clips")
         if isinstance(clip_capacity, int) and len(snapshot.get("clips") or []) + len(parts) > clip_capacity:
             errors.append(f"Even one clip per part would exceed the editor's {clip_capacity}-clip capacity.")
@@ -662,8 +685,9 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
         for row in plan.get("rows") or []:
             if row["row_name"].lower() in names or row["role"] not in _COMPOSABLE:
                 continue
-            hint = " ".join(bit for bit in (row.get("instrument_hint") or "", row["row_name"]) if bit)
-            instrument = choose_instrument(manifest, row["role"], plan.get("style_tags") or [], hint)
+            instrument = row.get("instrument_id") or choose_instrument(
+                manifest, row["role"], plan.get("style_tags") or [], row.get("instrument_hint") or row["row_name"],
+            )
             if not instrument:
                 continue
             commands.append({
@@ -682,6 +706,7 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
         return _rewrite_jobs(plan, snapshot)
     bar = beats_per_bar(plan["project"]["meter"])
     names = _names(snapshot)
+    instruments = {row["row_name"].lower(): row.get("instrument_id") for row in plan.get("rows", [])}
     jobs = []
     for section_index, section in enumerate(plan["sections"]):
         start = (int(section["start_bar"]) - 1) * bar
@@ -690,6 +715,7 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
             if part.get("reuse_from_section") or part["role"] not in _COMPOSABLE:
                 continue
             row_id = names.get(part["row_name"].lower())
+            instrument = instruments.get(part["row_name"].lower())
             destination = {"row_id": row_id} if row_id is not None else {"new_row": {"name": part["row_name"], "instrument_hint": part.get("instrument_hint") or part["role"]}}
             note = part.get("notes_for_composer") or ""
             follow = "" if part["role"] == "drums" else "Drums for this section are part of the same plan."
@@ -708,7 +734,9 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                     "energy": section.get("energy", 0.5),
                     "section": {"name": section["name"], "index": section_index, "function": section["function"]},
                     "harmony": harmony,
+                    "approved_harmony": "harmony" in section,
                     "destination": destination,
+                    **({"instrument_id": instrument} if row_id is None and instrument else {}),
                 },
                 "user_text": " ".join(bit for bit in (plan.get("summary"), section["name"], note, follow) if bit),
             })

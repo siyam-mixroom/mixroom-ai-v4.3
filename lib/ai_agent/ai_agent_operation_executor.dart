@@ -97,14 +97,25 @@ class AiAgentOperationExecutor {
       final args = frame['args'] is Map
           ? Map<String, dynamic>.from(frame['args'] as Map)
           : const <String, dynamic>{};
-      final result = await onQuery(frame['name']?.toString() ?? '', args);
+      final name = frame['name']?.toString() ?? '';
+      final result = await onQuery(name, name == 'analysis.midi_trial'
+          ? {...args, '_run_id': frame['run_id']}
+          : args);
       return {...response, 'ok': true, 'result': result};
-    } catch (error) {
+    } catch (error, trace) {
+      assert(() {
+        if (const bool.fromEnvironment('AI_AGENT_NATIVE_E2E')) {
+          // Native fixtures use disposable projects and can report query type
+          // errors without exposing the request payload.
+          print('Native fixture query ${frame['name']}: ${error.runtimeType}\n$trace');
+        }
+        return true;
+      }());
       return {
         ...response,
         'ok': false,
         'error': <String, Object>{
-          'code': 'query_failed',
+          'code': error is AiAgentQueryException ? error.code : 'query_failed',
           'message': error is AiAgentQueryException
               ? error.message
               : 'The project could not answer that.',

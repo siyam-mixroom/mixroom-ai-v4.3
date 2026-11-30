@@ -159,7 +159,7 @@ the repo for employee auth and compatibility paths.
 
 When `AI_AGENT_BASE_URL` is configured, the editor uses `lib/ai_agent/` to connect to the FastAPI gateway. One LangGraph agent handles answers, planning, editing and production. The Flutter session recovers active runs and journals batches. The existing Flutter executor enforces project access, validates the digest, and verifies each atomic batch through the DAW. [Unified AI agent ADR](adr/0004-unified-agent-runtime.md)
 
-Composer V2 delivers MIDI through those same commands. V4 audio queries can inspect local JUCE WAVs for sample-peak and silence evidence while retaining the existing native loudness estimate. [Composer V2 evaluation](composer_v2/EVALUATION_SPEC.md)
+Composer V2 delivers MIDI through those same commands. V4 row analysis can request a common bounded render window and reuse a measurement once the editor has verified source bytes, routing and resolved automation. [V2.1.1 verification](composer_v2/TEST_REPORT.md#music-intelligence-v211-closure)
 
 The chat shows recoverable task-plan revisions and sends active task steering separately from queued follow-ups. A local completion inbox bridges the session to the existing project transcript save. [Reliability checks](ai_agent_refactor/RELIABILITY_TEST_REPORT.md)
 

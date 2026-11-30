@@ -61,6 +61,7 @@ from .plan import (
     assess,
     batch_byte_limit,
     bind_embedded_rows,
+    bind_song_instruments,
     composition_jobs,
     diff_plan,
     find_reuse_source,
@@ -261,6 +262,7 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
             genre = request.genre or _planned_genre(parsed)
             plan, errors = normalize_plan(parsed, snapshot=snapshot, genre=genre, run_id=ctx.run_id, length_seconds=request.length_seconds)
             if plan is not None:
+                bind_song_instruments(plan, ctx.manifest, snapshot)
                 plan["feasibility"] = assess(plan, ctx.manifest, snapshot)
                 if not plan["feasibility"]["ok"]:
                     errors = plan["feasibility"]["notes"]
@@ -347,7 +349,7 @@ async def review(state: GoalState) -> dict[str, Any]:
     ctx: dispatch.JobContext = _cfg()["ctx"]
     review_text = (state.get("review") or "").strip()
     if review_text:
-        await ctx.bridge.status("running", mode="goal", phase="review", progress=0.98, message="Reviewing the preview")
+        await ctx.bridge.status("running", mode="goal", phase="review", progress=0.98, message="Summarizing verified results")
     return {"phase": "review", "review": review_text}
 
 
@@ -433,7 +435,11 @@ async def _setup_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, 
     if snapshot.get("state_digest") != state.get("plan_digest"):
         return {"error": "The project changed after approval. Review the production plan again before applying it."}
     ctx.meta["goal_verified_revision"] = snapshot.get("state_digest")
-    commands = setup_commands(state.get("plan") or {}, snapshot, ctx.manifest)
+    plan = state.get("plan") or {}
+    feasibility = assess(plan, ctx.manifest, snapshot)
+    if not feasibility["ok"]:
+        return {"error": " ".join(feasibility["notes"])}
+    commands = setup_commands(plan, snapshot, ctx.manifest)
     if commands:
         await ctx.bridge.status("running", mode="goal", phase="setup", progress=0.45, message="Setting up")
     receipts, error = await _apply(ctx, commands, "Set up the song", snapshot.get("state_digest"), "setup")
@@ -784,8 +790,11 @@ async def _master_measured(state: GoalState, ctx: dispatch.JobContext, plan: dic
     window_count = math.ceil(end / step)
     indices = list(range(window_count)) if window_count <= 4 else [0, window_count // 2, window_count - 1]
     ceiling = targets["true_peak_dbtp"]
+    # Reserve one corrective trim for an observed overshoot after the normal
+    # passes. Row fader moves can interact with nonlinear mix processing.
+    final_pass = MAX_MASTER_PASSES + 1
     start_at = state.get("master_next_pass", 0)
-    for index in range(start_at, MAX_MASTER_PASSES + 1):
+    for index in range(start_at, final_pass + 1):
         snapshot = await ctx.bridge.snapshot("essential")
         revision = snapshot.get("state_digest")
         report: dict[str, Any] = {"scope": "contiguous_windows" if len(indices) == window_count else "bounded_windows",
@@ -820,9 +829,11 @@ async def _master_measured(state: GoalState, ctx: dispatch.JobContext, plan: dic
         requested = level if abs(level) > 1.0 else 0.
         headroom = ceiling - peak - .1 if peak > ceiling or requested > 0 else 0.
         delta = round(max(-6., min(6., requested, headroom)), 1)
+        if index >= MAX_MASTER_PASSES:
+            delta = round(max(-6., ceiling - peak - .5), 1) if peak > ceiling else 0.
         row_ids = {clip.get("row_id") for clip in snapshot.get("clips") or [] if not clip.get("muted")}
         commands = []
-        if delta and index < MAX_MASTER_PASSES:
+        if delta and index < final_pass:
             if peak > ceiling and len(row_ids) == 1 and end <= step and ceiling == -1.0 and "row.set_gain_db" in ctx.manifest["commands"]:
                 from ...composer.peak_refinement import choose_peak_trim
 
@@ -840,15 +851,16 @@ async def _master_measured(state: GoalState, ctx: dispatch.JobContext, plan: dic
             receipts.extend(chunk)
             if error:
                 # A second pass could move a fader twice if only part of this edit landed.
-                return {"receipts": receipts, "error": error, "master_next_pass": MAX_MASTER_PASSES if chunk else index}
+                return {"receipts": receipts, "error": error, "master_next_pass": final_pass if chunk else index}
             continue
         summary = (f"Verified {len(windows)} rendered windows covering {report['rendered_seconds']:g} seconds. "
                    f"The loudest window measured {loudest:.1f} LUFS. The highest measured true peak was {peak:.1f} dBTP.")
         if peak > ceiling:
-            return {"receipts": receipts, "error": f"The measured master still exceeds the {ceiling:g} dBTP ceiling. {summary}",
-                    "audio_verification": report, "master_next_pass": MAX_MASTER_PASSES}
+            prefix = "The approved arrangement is in the project. " if (state.get("arrangement_verification") or {}).get("complete") else ""
+            return {"receipts": receipts, "error": f"{prefix}The measured master still exceeds the {ceiling:g} dBTP ceiling. {summary}",
+                    "audio_verification": report, "master_next_pass": final_pass}
         return {"receipts": receipts, "review": f"Finished. {_done_lead(plan, state)} {summary}",
-                "audio_verification": report, "master_next_pass": MAX_MASTER_PASSES}
+                "audio_verification": report, "master_next_pass": final_pass}
     raise AssertionError("The bounded master loop must return a verified result")
 
 
@@ -1124,6 +1136,12 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
                                        details={"status": "blocked", "error": "unverified_production_checkpoint"})
         missing = last_arrangement.get("missing_parts") or []
         phase = previous.get("stopped_at")
+        made = previous.get("made") or {}
+        if phase == "composition" or (phase == "arrangement" and missing) or any(
+            key in made and made[key].get("clips") for key in missing
+        ):
+            return dispatch.JobOutcome(text="The previous build may have placed part of a phrase. I stopped before writing any more clips.",
+                                       details={"status": "blocked", "error": "partial_clip_placement"})
         if missing:
             after = "setup"
         elif last_arrangement.get("complete") and phase in {"mix", "master"}:

@@ -43,6 +43,7 @@ Map<String, dynamic> aiAgentManifest({
   required List<Map<String, dynamic>> effects,
   List<String> measuredQueries = aiAgentMeasuredQueries,
   bool isolatedPeakTrial = false,
+  bool isolatedMidiTrial = false,
 }) {
   return <String, dynamic>{
     'schema_version': 'ai_v4_capability_manifest_1',
@@ -53,6 +54,7 @@ Map<String, dynamic> aiAgentManifest({
     'queries': [
       ...aiAgentQueries,
       if (isolatedPeakTrial) 'analysis.peak_trial',
+      if (isolatedMidiTrial) 'analysis.midi_trial',
     ],
     'measured_queries': measuredQueries,
     'renderers': const <String>[],
@@ -428,8 +430,9 @@ Object aiAgentQueryResult(
 }
 
 class AiAgentQueryException implements Exception {
-  const AiAgentQueryException(this.message);
+  const AiAgentQueryException(this.message, {this.code = 'query_failed'});
   final String message;
+  final String code;
 
   @override
   String toString() => message;

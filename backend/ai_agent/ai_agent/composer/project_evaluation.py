@@ -10,7 +10,8 @@ from ..bridge.daw_bridge import DawBridge
 from .brief import project_key
 from .context import build_context
 from .evaluate import arrangement_evidence, evaluate
-from .models import Candidate, MidiTrack
+from .models import Candidate, MidiNote, MidiTrack
+from .refine import repeated_phrase_pairs
 from .source import IncompleteSource, source_notes
 from .theory import beats_per_bar
 
@@ -29,6 +30,58 @@ def _role(clip: dict[str, Any], rows: dict[int, dict[str, Any]]) -> str | None:
         role = ("bass" if "bass" in instrument else "chords" if any(word in instrument for word in ("piano", "keys"))
                 else "pad" if "pad" in instrument else "lead" if "lead" in instrument else None)
     return role
+
+
+def _clip_preferences(track: MidiTrack, bar: float, full_clip: bool) -> list[dict[str, Any]]:
+    notes = track.notes
+    start = track.project_start_beat
+    shared = {"clip_id": track.track_id, "confidence": "heuristic", "severity": "preference",
+              "coverage": {"scope": "full_clip" if full_clip else "observed_section",
+                           "range_beats": [start, start + track.length_beats]}}
+
+    def finding(code: str, beats: list[float], evidence: dict[str, Any], message: str, correction: str) -> dict[str, Any]:
+        return {**shared, "code": code, "beats": [round(start + beat, 5) for beat in beats[:12]],
+                "evidence": evidence, "message": message, "correction": correction}
+
+    findings = []
+    if full_clip and (repeats := repeated_phrase_pairs(notes, bar, track.length_beats)):
+        findings.append(finding(
+            "repeated_phrase_shape", repeats, {"identical_adjacent_bars": len(repeats), "fields": ["pitch", "onset", "duration"]},
+            "Adjacent bars repeat the same phrase shape. This may be intentional.",
+            "If variation was requested, try a different release on the final repeat.",
+        ))
+    if track.role in {"melody", "lead"}:
+        ordered = sorted(notes, key=lambda note: note.start_beat)
+        if len(ordered) >= 6 and all(left.end_beat <= right.start_beat + 1e-6 for left, right in pairwise(ordered)):
+            leaps = [(right.start_beat, abs(right.pitch - left.pitch)) for left, right in pairwise(ordered)]
+            large = [beat for beat, interval in leaps if interval >= 12]
+            pitches = [note.pitch for note in ordered]
+            if large:
+                findings.append(finding(
+                    "octave_leaps", large, {"count": len(large), "largest_semitones": max(interval for _, interval in leaps)},
+                    "The melody jumps at least an octave at the marked attacks.",
+                    "Audition these attacks in context. If the melody needs a smoother contour, try smaller intervals.",
+                ))
+            elif max(pitches) - min(pitches) <= 2 and track.length_beats >= 2 * bar:
+                findings.append(finding(
+                    "narrow_contour", [ordered[0].start_beat], {"span_semitones": max(pitches) - min(pitches), "notes": len(pitches)},
+                    "The measured phrase stays within a whole tone.",
+                    "If the brief asks for more movement, use a contrasting contour while retaining the opening motif.",
+                ))
+    if track.role in {"chords", "pad"}:
+        low_onsets: dict[float, list[MidiNote]] = defaultdict(list)
+        for note in notes:
+            if note.pitch < 48 and note.length_beats >= .5:
+                low_onsets[round(note.start_beat, 4)].append(note)
+        tight = [beat for beat, group in low_onsets.items()
+                 if any(0 < high - low < 4 for low, high in pairwise(sorted({note.pitch for note in group})))]
+        if tight:
+            findings.append(finding(
+                "tight_low_voicing", sorted(tight), {"low_close_attacks": len(tight), "pitch_ceiling_exclusive": 48},
+                "Sustained chord tones start together in a close low voicing at the marked beats.",
+                "If the low register sounds crowded, audition a wider inversion against the bass.",
+            ))
+    return findings
 
 
 def _sample_rows(clips: list[dict[str, Any]], rows: dict[int, dict[str, Any]], selection: dict[str, Any],
@@ -174,6 +227,9 @@ async def evaluate_project_midi(bridge: DawBridge, args: dict[str, Any], selecti
         context = await build_context(brief, {**snapshot, "clips": context_clips}, None)
         del brief["source"]
         report = evaluate(candidate, {**brief, "musical_context": context})
+        preferences = _clip_preferences(track, bar, window is None) if not track.percussion else []
+        findings = [{**finding, "row_id": clip["row_id"]} for finding in preferences]
+        findings.extend(report["findings"])
         signature = tuple(sorted((round(note.start_beat, 4), note.pitch, round(note.length_beats, 4)) for note in notes))
         if signature:
             motifs[clip["row_id"], signature].append(clip["start_beat"])
@@ -187,7 +243,7 @@ async def evaluate_project_midi(bridge: DawBridge, args: dict[str, Any], selecti
         parts.append({"section": scope, "clip_id": track.track_id, "row_id": clip["row_id"], "role": role,
                       "start_beat": track.project_start_beat, "length_beats": track.length_beats,
                       "constraints": report["constraints"],
-                      "metrics": report["metrics"], "findings": report["findings"][:4]})
+                      "metrics": report["metrics"], "findings": findings[:4]})
     transitions = [{"at_beat": right_window["range_beats"][0],
                     "density_change": round(right_window["note_density"] - left_window["note_density"], 3),
                     "partial": bool(left_window["unmeasured_clips"] or right_window["unmeasured_clips"]),

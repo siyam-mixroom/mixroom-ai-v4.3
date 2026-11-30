@@ -7,6 +7,7 @@ import json
 import math
 import re
 import shutil
+import struct
 import subprocess
 import wave
 from importlib import import_module
@@ -33,7 +34,8 @@ def measure_wav(path: Path, *, revision: str, range_beats: tuple[float, float], 
         raise ValueError("The WAV length disagrees with its PCM header.")
     report: dict[str, Any] = {"version": _VERSION, "project_revision": revision, "range_beats": list(range_beats),
                               "sample_rate": rate, "channels": channels, "frames": frames,
-                              "sha256": fingerprint}
+                              "sha256": fingerprint, "pcm_layout": "mono" if channels == 1 else "stereo_lr",
+                              "pcm_sha256": hashlib.sha256(struct.pack("<IIQ", rate, channels, frames) + pcm).hexdigest()}
     if ffmpeg := shutil.which(ffmpeg_path or "ffmpeg"):
         version = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, check=True, timeout=5)
         meter = subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-protocol_whitelist", "file,pipe",

@@ -892,3 +892,5 @@ specification.
 Composer V2 uses the V4 Compose and Produce routes and verifies results through the shared native executor. The V3 planner's declared capability and regression checks continue to apply to its own route. [Composer V2 test report](composer_v2/TEST_REPORT.md)
 
 The V4 command adapter can defer mix materialization until the editor can render the affected instrument rows. The V3 planner and native V4 transaction each use the signal evidence available on their own path. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
+
+On the V4 path a row render is reusable when the current window, source bytes, routing and automation match. A missing native render can still yield a labeled estimate to the caller. [Scoped row analysis](flutter_native_bridge.md)

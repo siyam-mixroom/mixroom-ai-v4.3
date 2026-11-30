@@ -18,9 +18,10 @@ class ContractTests(unittest.TestCase):
     def test_catalog_loaded(self):
         self.assertEqual(len(self.c.commands), 61)
         self.assertEqual(self.c.commands["project.duplicate"].execution, "transactional")
-        self.assertEqual(len(self.c.queries), 13)
+        self.assertEqual(len(self.c.queries), 14)
         self.assertIn("analysis.overlap", self.c.queries)
         self.assertIn("analysis.peak_trial", self.c.queries)
+        self.assertIn("analysis.midi_trial", self.c.queries)
         self.assertTrue(self.c.commands["row.delete"].destructive)
         self.assertEqual(self.c.commands["clip.separate_stems"].execution, "staged_job")
         self.assertEqual(self.c.commands["row.create"].output, "row")

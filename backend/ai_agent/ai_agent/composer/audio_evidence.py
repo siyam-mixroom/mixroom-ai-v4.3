@@ -8,7 +8,8 @@ from typing import Any
 
 _BANDS = ("low", "lowmid", "mid", "high")
 PEAK_TRIAL_QUERY = "analysis.peak_trial"
-ANALYSIS_QUERIES = frozenset({"analysis.clip", "analysis.rows", "analysis.master", PEAK_TRIAL_QUERY})
+MIDI_TRIAL_QUERY = "analysis.midi_trial"
+ANALYSIS_QUERIES = frozenset({"analysis.clip", "analysis.rows", "analysis.master", PEAK_TRIAL_QUERY, MIDI_TRIAL_QUERY})
 
 
 def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: str | None,
@@ -23,6 +24,8 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
     config = "juce_master_pcm16_v1" if target == "analysis.master" else "juce_solo_pre_master_pcm16_v1"
     if target == PEAK_TRIAL_QUERY:
         config = "juce_isolated_row_trim_pcm16_v1"
+    elif target == MIDI_TRIAL_QUERY:
+        config = "juce_isolated_midi_pcm16_v2"
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -54,6 +57,25 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
             or args.get("gain_db") != report.get("trial_gain_db")
             or any(abs(wanted - measured) > 1e-6 for wanted, measured in zip(
                 (args["start_beat"], args["end_beat"]), range_beats, strict=True))
+        ):
+            continue
+        if target == "analysis.rows" and args:
+            if "row_ids" in args and row.get("row_id") not in args["row_ids"]:
+                continue
+            if window := args.get("range"):
+                if abs(window["start_beat"] - range_beats[0]) > 1e-6 or abs(window["end_beat"] - range_beats[1]) > 1e-6:
+                    continue
+        if target == MIDI_TRIAL_QUERY and (
+            not args or args.get("expected_state_digest") != revision or args.get("clip_id") != report.get("trial_clip_id")
+            or report.get("trial_candidate") is not (args.get("notes") is not None)
+            or abs(args.get("start_beat", 0) - range_beats[0]) > 1e-6 or abs(args["end_beat"] - range_beats[1]) > 1e-6
+            or any(not _hash(report.get(key)) for key in ("source_fingerprint", "render_fingerprint", "pcm_sha256"))
+            or report.get("pcm_layout") != ("mono" if channels == 1 else "stereo_lr")
+            or (args.get("source_fingerprint") and args["source_fingerprint"] != report["source_fingerprint"])
+            or (args.get("retain_preview") is True and (
+                not isinstance(report.get("preview_ref"), str) or not 1 <= len(report["preview_ref"]) <= 128
+                or type(report.get("preview_expires_at_ms")) is not int
+            ))
         ):
             continue
         data["waveform"] = {**report, "scope": scope, "run_id": run_id, "query_id": query_id}
@@ -114,3 +136,7 @@ def _window(data: dict[str, Any]) -> tuple[float, float] | None:
 
 def _finite(value: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def _hash(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None

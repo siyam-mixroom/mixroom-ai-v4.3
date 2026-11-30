@@ -591,6 +591,18 @@
           ],
           "description": "If set, the client must refuse the batch when its current digest differs (stale plan)."
         },
+        "midi_refinement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source_fingerprint", "candidate_fingerprint", "start_beat", "end_beat", "preview_ref"],
+          "properties": {
+            "source_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "candidate_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "preview_ref": {"type": "string", "maxLength": 128},
+            "start_beat": {"type": "number", "minimum": 0},
+            "end_beat": {"type": "number", "exclusiveMinimum": 0}
+          }
+        },
         "commands": {
           "type": "array",
           "minItems": 1,

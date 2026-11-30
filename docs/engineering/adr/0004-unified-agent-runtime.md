@@ -33,3 +33,7 @@ Revisit when command schema ownership, the transaction boundary, provider cost c
 ## Verified production continuation
 
 An approved production records its verified project revision and remaining section roles in the goal checkpoint. A later user turn may continue missing work after the worker reconciles that revision and current access. The original approval is consumed. Native evidence and terminal reporting are covered by the [production reliability report](../composer_v2/PRODUCTION_RELIABILITY.md).
+
+A capable Mac debug client can also advertise `analysis.midi_trial`. The primary agent can use `refine_midi` to compare a revision-bound phrase variation before opening the existing durable MIDI replacement approval. The shared executor rechecks the project revision and records a single transaction. Post-commit render evidence is tied to the resulting revision. [Music Intelligence V2](../composer_v2/MUSIC_INTELLIGENCE_V2.md)
+
+V2.1 MIDI approval uses `ask.user` with the existing `pick_candidate` mode. Its option references are local, opaque audition grants. The durable mutation frame includes the expected source and selected render fingerprints, common window and chosen preview reference. The editor completes asynchronous validation and then checks the exact grant synchronously immediately before the undoable write. The worker distinguishes failed comparison, a completed no-change comparison, and committed PCM equivalence. [Refinement contract and limits](../composer_v2/MUSIC_INTELLIGENCE_V2.md)

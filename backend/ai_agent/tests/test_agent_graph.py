@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -437,6 +438,68 @@ async def test_checkpoint_compares_verified_preview_and_targeted_midi_refinement
     assert sum(frame.get("name") == "analysis.master" for frame in frames) == 2
 
 
+@pytest.mark.parametrize("retry_matches", [True, False])
+async def test_midi_verification_timeout_retains_edit_and_retry_never_writes(world, monkeypatch, retry_matches):
+    from ai_agent.composer import midi_refinement
+
+    daw, frames, open_bridge, _ = world
+    manifest = daw.manifest()
+    manifest["queries"] = [*manifest["queries"], midi_refinement.MIDI_TRIAL_QUERY]
+    clip_id = "clip_bass_1"
+    saver = MemorySaver()
+    first_bridge = await open_bridge("midi-before-timeout")
+
+    async def prepare_candidate(bridge, *_args, **_kwargs):
+        before = await bridge.snapshot("essential")
+        return {
+            "proposal": {"clip_id": clip_id, "notes": [
+                {"pitch": 48, "start_beat": 0, "length_beats": 1, "velocity": .6},
+            ]},
+            "objective": "phrase_development", "musical_evidence": {"changed_note_indices": [0]},
+            "revision_before": before["state_digest"], "length_beats": 8,
+            "baseline": {"source_fingerprint": "before", "preview_ref": "original", "preview_expires_at_ms": time.time() * 1000 + 60_000},
+            "candidate": {"render_fingerprint": "candidate", "preview_ref": "selected", "preview_expires_at_ms": time.time() * 1000 + 60_000},
+        }
+
+    verified_revisions = []
+
+    async def verify(bridge, trial, revision):
+        assert trial["proposal"]["clip_id"] == clip_id
+        verified_revisions.append(revision)
+        if len(verified_revisions) == 1:
+            raise TimeoutError
+        assert (await bridge.snapshot("essential"))["state_digest"] == revision
+        return {"status": "verified_applied" if retry_matches else "applied_verification_mismatch"}
+
+    monkeypatch.setattr(midi_refinement, "choose_refinement", prepare_candidate)
+    monkeypatch.setattr(midi_refinement, "verify_phrase_ending", verify)
+    initial_model = Scripted([tool_call("refine_midi", {
+        "clip_id": clip_id, "objective": "phrase_development", "editable": ["velocity"],
+    }, "refine")])
+    initial_ctx = make_ctx(first_bridge, daw, initial_model, "midi-before-timeout", saver,
+                           text="Vary the clip's accents.", manifest=manifest)
+    paused = await run_agent(initial_ctx)
+    assert paused.waiting_user and not daw.undo_stack
+    committed = await resume_agent(answer(initial_ctx, {"kind": "option", "option_id": "confirm"}))
+    assert "Audio verification is still pending" in committed.text
+    receipt, = committed.receipts
+    assert receipt["ok"] and len(daw.undo_stack) == 1
+
+    def finish(messages):
+        retry = _result(messages, "retry")
+        assert retry["decision"] == "verified_applied" and retry["receipt_ids"] == [receipt["command_id"]]
+        return AIMessage(content="The saved MIDI edit now verifies.")
+
+    retry_model = Scripted([tool_call("verify_midi_refinement", {}, "retry"), *([finish] if retry_matches else [])])
+    retry_bridge = await open_bridge("verification-only")
+    outcome = await run_agent(make_ctx(retry_bridge, daw, retry_model, "verification-only", saver,
+                                      text="Verify the saved edit.", manifest=manifest))
+    assert ("now verifies" if retry_matches else "use Undo if the edit is still your latest action") in outcome.text
+    assert len(verified_revisions) == 2 and verified_revisions[0] == verified_revisions[1]
+    assert not outcome.receipts and len(daw.undo_stack) == 1
+    assert sum(frame.get("type") == "command.exec_batch" for frame in frames) == 1
+
+
 async def test_project_comparison_reports_project_and_group_changes(world):
     from ai_agent.graphs.agent.project_checkpoints import capture, compare
 
@@ -553,7 +616,27 @@ def test_active_history_retains_snapshot_identity_after_removing_large_note_payl
     assert json.loads(result.content)["clips"][0]["midi_notes"] == raw["clips"][0]["midi_notes"]
 
 
-async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(world):
+@pytest.mark.parametrize("follow_up", [False, True])
+@pytest.mark.parametrize("audio_verification", [{"scope": "one_preview_window", "windows": []}, {"windows": [{"sha256": "fixture"}]}])
+async def test_production_retains_agent_control_only_for_requested_followup(world, follow_up, audio_verification):
+    from ai_agent.graphs.agent.graph import _after_goal
+    from ai_agent.graphs.dispatch import JobOutcome
+
+    daw, _, open_bridge, _ = world
+    bridge = await open_bridge("waveform-finish")
+    job = make_ctx(bridge, daw, Scripted([]), "waveform-finish", MemorySaver())
+    outcome = JobOutcome(text="Built the song", details={"kind": "new_song", "approved": True, "status": "completed",
+                                                        "audio_verification": audio_verification})
+    result = await _after_goal({}, job, {"name": "produce_decide", "id": "approved"}, outcome,
+                               args={"continue_after_build": follow_up}, goal_thread="approved")
+    assert bool(result.get("stop")) is not follow_up
+    assert result["plan_pending"] is None
+    assert json.loads(result["messages"][0].content)["status"] == "completed"
+    if not follow_up:
+        assert result["result_text"] == "Built the song"
+
+
+async def test_produce_approval_uses_the_session_language_and_bound_instruments(world):
     daw, frames, open_bridge, _ = world
     saver = MemorySaver()
     genres: list[str] = []
@@ -568,7 +651,7 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
         assert body["plan"]["tempo_bpm"] == 80 and body["plan"]["style"][0] == "lofi"
         assert body["plan"]["sections"] == [{"name": "Loop A", "bars": 4, "new_parts": ["drums", "bass"], "repeats": []}]
         assert not [frame for frame in frames if frame.get("type") == "ask.user"]
-        return tool_call("ask_user", {"question": "A dusty lo-fi loop at 80 BPM in A minor. Build it?",
+        return tool_call("ask_user", {"question": "Собрать этот план?",
                                       "options": ["Build it", "Make it slower", "Cancel"]}, "c-ask")
 
     def build(messages):
@@ -606,7 +689,7 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
         assert verified["midi"][bass_clip]["added_count"] > 0
         return AIMessage(content="Finished. I verified the bass adjustment and compared both rendered measurements.")
 
-    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"),
+    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song", "continue_after_build": True}, "c-produce"),
                       show_plan, build, inspect_result, checkpoint, refine, verify, finish])
     bridge = await open_bridge("run-build")
     paused = await run_agent(make_ctx(bridge, daw, model, "run-build", saver, text="make a beat", planner=planner))
@@ -614,7 +697,7 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
     assert genres == [""]
     asked = await wait_for(frames, "ask.user")
     assert asked["kind"] == "approve_plan"
-    assert asked["prompt"] == "A dusty lo-fi loop at 80 BPM in A minor. Build it?"
+    assert asked["prompt"] == "Build Lo-fi loop at 80 BPM?\nInstruments\nDrums — Lo-fi Kit, Bass — Sub Bass"
     assert [option["option_id"] for option in asked["options"]] == ["approve", "cancel"]
     assert asked["allow_free_text"] is True
     assert asked["plan"]["title"] == "Lo-fi loop"
@@ -664,7 +747,10 @@ async def test_a_typed_change_revises_the_plan_and_closing_the_question_cancels(
 
     async def planner(request):
         revisions.append(request.revision)
-        return _plan()
+        plan = _plan()
+        if request.revision:
+            plan["sections"][0]["parts"].append({"role": "chords", "row_name": "Keys", "instrument_hint": "Electric Piano"})
+        return plan
 
     def ask_first(messages):
         assert _result(messages, "c-produce")["status"] == "plan_ready"
@@ -688,7 +774,7 @@ async def test_a_typed_change_revises_the_plan_and_closing_the_question_cancels(
     await run_agent(make_ctx(bridge, daw, model, "run-revise", saver, text="a lofi beat", planner=planner))
     await resume_agent(answer(make_ctx(bridge, daw, model, "run-revise", saver, planner=planner), {"kind": "text", "text": "add a piano"}))
     asked = await wait_for(frames, "ask.user", count=2)
-    assert asked["prompt"] == "Now with a piano. Build it?"
+    assert asked["prompt"] == "Build Lo-fi loop at 80 BPM?\nInstruments\nDrums — Lo-fi Kit, Bass — Sub Bass, Keys — Electric Piano"
     done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-revise", saver, planner=planner), {"kind": "cancel"}))
     assert revisions == ["", "add a piano"]
     assert done.text.startswith("Cancelled.")

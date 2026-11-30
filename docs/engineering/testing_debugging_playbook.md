@@ -3420,8 +3420,14 @@ For the combined native test, start disposable loopback Postgres and Redis, migr
 
 ## Composer V2 verification
 
+Run V2.1.1 macOS comparison fixtures serially and separate from the full Flutter suite. The closure scenario pauses approval after asynchronous validation, discards the grant, then requires a durable stale receipt and no write. It also measures an ordinary row before and after same-path replacement and a resolved automation edit. Preserve the raw logs and capture index when diagnosing timing, state or teardown failures. [Current acceptance and reproduction](composer_v2/TEST_REPORT.md)
+
 Run `test_composer_v2.py` for MIDI preservation, source safety, seeded rendering and candidate selection. The opt-in macOS full-stack case exercises the local MIDI-LLM provider and the native transaction. [Composer V2 fixtures and commands](composer_v2/TEST_REPORT.md)
 
 The native V4 `two_minutes` fixture uses disposable PostgreSQL and Redis, scripted model responses and an actual debug JUCE render. Its reproduction command and evidence assertions are in the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
 
 Use the native V4 `vlog_pitch_range` scenario to reproduce a cold-session instrument capability mismatch. The fixture compares the advertised Tubular Bells range with the committed pitches and exercises the same production entry point as the editor. See the [run details](composer_v2/PRODUCTION_RELIABILITY.md).
+
+The Composer V2 native `phrase_refinement` fixture measures three real JUCE renders, exercises durable confirmation and verifies the single applied edit and Undo. The accompanying test report records the local meter prerequisites and optional WAV capture for listening. [Composer test report](composer_v2/TEST_REPORT.md)
+
+Run the V2.1 MIDI native fixture matrix serially with completely separate Flutter unit runs. The corpus builder uses the captured native PCM, exact approved edit receipt, editor snapshot and Undo readback. Preserve the per-scenario Flutter and pytest output when a native case fails, including teardown stalls. [Fixture commands and results](composer_v2/TEST_REPORT.md#music-intelligence-v21)

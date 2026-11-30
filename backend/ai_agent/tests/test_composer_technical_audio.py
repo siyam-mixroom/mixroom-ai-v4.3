@@ -99,3 +99,21 @@ def test_technical_peak_comparison_keeps_original_for_incompatible_or_silent_out
     assert compare_peak_safety(before, after, expected_revisions=revisions)["choose"] == "trial"
     assert compare_peak_safety(before, {**after, "channels": 1}, expected_revisions=revisions)["choose"] == "original"
     assert compare_peak_safety(before, {**after, "loudness": {"evaluator": "same"}}, expected_revisions=revisions)["choose"] == "original"
+
+
+def test_pcm_identity_ignores_wav_metadata_but_detects_a_changed_signal(tmp_path):
+    original, container_edit, signal_edit = (tmp_path / name for name in ("original.wav", "tagged.wav", "changed.wav"))
+    with wave.open(str(original), "wb") as output:
+        output.setparams((2, 2, 48000, 24, "NONE", "not compressed"))
+        output.writeframes(struct.pack("<hh", 100, -100) * 24)
+    data = original.read_bytes()
+    tagged = bytearray(data[:36] + b"JUNK" + struct.pack("<I", 4) + b"tags" + data[36:])
+    struct.pack_into("<I", tagged, 4, len(tagged) - 8)
+    container_edit.write_bytes(tagged)
+    signal_edit.write_bytes(data[:-2] + struct.pack("<h", 100))
+    first, metadata, changed = (
+        measure_wav(path, revision="example", range_beats=(0., 1.), ffmpeg_path="/unavailable-meter")
+        for path in (original, container_edit, signal_edit)
+    )
+    assert first["sha256"] != metadata["sha256"]
+    assert first["pcm_sha256"] == metadata["pcm_sha256"] != changed["pcm_sha256"]

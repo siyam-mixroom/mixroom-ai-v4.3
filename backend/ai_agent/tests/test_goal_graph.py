@@ -294,6 +294,43 @@ async def test_master_render_fallback_does_not_drive_edits_or_claim_a_preview(wo
     assert "LUFS" not in done.text and "local_unrendered" not in done.text
 
 
+@pytest.mark.parametrize("final_peak", [-1.4, -.9])
+async def test_live_master_peak_sequence_gets_one_verified_safety_trim(world, monkeypatch, final_peak):
+    daw, frames, open_bridge = world
+    run_id = "master-safety-trim"
+    bridge = await open_bridge(run_id)
+    manifest = daw.manifest()
+    manifest["queries"].append("analysis.peak_trial")
+    query = bridge.query
+    sequence = [(0.1, -14.3), (0.2, -15.5), (-0.9, -16.7), (final_peak, -17.3)]
+    measured = []
+
+    async def measure(name, args, **kwargs):
+        if name != "analysis.master":
+            return await query(name, args, **kwargs)
+        peak, lufs = sequence[len(measured)]
+        start, end = args["range"]["start_beat"], args["range"]["end_beat"]
+        revision = daw.project.state_digest()
+        measured.append(revision)
+        return {"analysis": {"waveform": {
+            "project_revision": revision, "scope": "master", "range_beats": [start, end],
+            "sha256": "a" * 64, "loudness": {"integrated_lufs": lufs, "true_peak_dbtp": peak},
+            "sample_rate": 48000, "channels": 2, "frames": int((end - start) * 60 / 80 * 48000),
+        }}}
+
+    monkeypatch.setattr(bridge, "query", measure)
+    job = ctx(bridge, daw, lambda _: _plan(), run_id, MemorySaver(), text="Make a loop", manifest=manifest)
+    assert (await run_goal(job)).waiting_user
+    job.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(job)
+    assert len(set(measured)) == 4
+    stages = [frame["commands"] for frame in frames if frame.get("label") == "Master the song"]
+    assert [{command["args"]["delta_db"] for command in stage} for stage in stages] == [{-1.2}, {-1.3}, {-.6}]
+    assert outcome.details["audio_verification"]["highest_true_peak_dbtp"] == final_peak
+    assert outcome.details["status"] == ("completed" if final_peak <= -1 else "partial")
+    assert outcome.details["arrangement_verification"]["complete"]
+
+
 async def test_two_parts_on_a_new_row_share_that_row(world):
     daw, _, open_bridge = world
     bridge = await open_bridge("run-shared-row")
@@ -859,6 +896,57 @@ async def test_segment_waves_stop_after_the_project_changes(world, monkeypatch):
     assert "remaining generated parts were held" in result.text.lower()
     assert result.details["status"] == "partial"
     assert all(clip.start_beat < 64 for clip in daw.project.clips.values())
+
+
+@pytest.mark.parametrize("label", ["Write the parts", "Arrange the sections"])
+async def test_stopped_segmented_part_cannot_be_duplicated_by_continuation(world, monkeypatch, label):
+    from ai_agent.graphs.goal import graph as goal_graph
+
+    daw, frames, open_bridge = world
+    plan = _dense_song()
+    plan["sections"] = plan["sections"][:2]
+    for section in plan["sections"]:
+        section["parts"] = section["parts"][:1]
+    committed = 0
+    handle = daw.handle_frame
+
+    def fail_second_batch(frame):
+        nonlocal committed
+        if frame.get("type") == "command.exec_batch" and frame.get("label") == label:
+            if committed == 1:
+                return handle({**frame, "expected_state_digest": "injected stale edit"})
+            committed += 1
+        return handle(frame)
+
+    monkeypatch.setattr(daw, "handle_frame", fail_second_batch)
+    split = goal_graph.split_batches
+    monkeypatch.setattr(goal_graph, "split_batches", lambda commands, *, max_commands, max_bytes:
+                        split(commands, max_commands=1, max_bytes=max_bytes))
+    manifest = daw.manifest()
+    saver = MemorySaver()
+    goal = ctx(await open_bridge("fault-segment"), daw, lambda _: plan, "fault-segment", saver,
+               text="Make a segmented piano part and repeat it", manifest=manifest)
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    result = await resume_goal(goal)
+    assert result.details["status"] == "partial", result.text
+    row = next(row for row in daw.project.rows.values() if row.name == "Dense Piano")
+    start = 0 if label == "Write the parts" else 64
+    segments = [clip for clip in daw.project.clips.values() if clip.row_id == row.row_id and start <= clip.start_beat < start + 64]
+    assert len(segments) == 1 and 0 < len(segments[0].notes) < 320
+    assert result.details["verified_revision"]
+    saved = dict(daw.project.clips)
+    prior_batches = sum(frame["type"] == "command.exec_batch" for frame in frames)
+    follow_up = ctx(await open_bridge("continue-segment"), daw, lambda _: plan, "continue-segment", saver,
+                    text="Continue", manifest=manifest)
+    follow_up.payload.update(goal_thread_id="fault-segment", resume_production={
+        key: result.details[key] for key in ("plan_id", "verified_revision")
+    })
+    refused = await run_goal(follow_up)
+    assert refused.details["error"] == "partial_clip_placement", refused.text
+    assert dict(daw.project.clips) == saved
+    assert sum(frame["type"] == "command.exec_batch" for frame in frames) == prior_batches
 
 
 async def test_repeated_sections_copy_each_layer_of_the_same_role_once(world):

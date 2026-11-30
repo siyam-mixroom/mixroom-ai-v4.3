@@ -119,7 +119,7 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
             errors.append(f"the part includes pitches outside the explicitly requested {project['key']} {project['scale']}")
     role = brief["role"]
     if pitched and role in {"bass", "chords", "pad", "arp"}:
-        if brief.get("harmony_origin") == "explicit":
+        if brief.get("harmony_origin") in {"explicit", "approved_plan"}:
             spans = harmony_spans(brief["harmony"], _length(brief))
         elif any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):
             spans = [(span["start_beat"], span["end_beat"], span["chord"])

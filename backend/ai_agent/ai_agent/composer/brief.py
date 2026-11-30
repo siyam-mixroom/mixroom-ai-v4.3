@@ -13,6 +13,7 @@ from typing import Any
 
 from ..graphs.common import stable_id
 from .motifs import KINDS
+from .render import drum_lane_pitches
 from .theory import beats_per_bar, project_key
 
 ROLES = frozenset({"drums", "bass", "chords", "pad", "melody", "lead", "arp"})
@@ -165,10 +166,30 @@ def _destination(requested: dict[str, Any] | None, role: str, snapshot: dict[str
 
 def choose_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint: str) -> str | None:
     instruments = [item for item in manifest.get("instruments") or [] if isinstance(item, dict) and item.get("instrument_id")]
-    hint_l = hint.lower()
+    if role == "drums":
+        explicit = next((item for item in instruments if item["instrument_id"] == hint), None)
+        instruments = [item for item in instruments if {"kick", "snare"} <= drum_lane_pitches(item).keys()]
+        if explicit is not None and explicit not in instruments:
+            return None
+    hint_l = hint.strip().lower()
     for instrument in instruments:
         if instrument["instrument_id"] == hint or hint_l and hint_l in str(instrument.get("name") or "").lower():
             return instrument["instrument_id"]
+    for instrument in instruments:
+        name = str(instrument.get("name") or "").lower()
+        if name and re.search(rf"\b{re.escape(name)}\b", hint_l):
+            return instrument["instrument_id"]
+    # Prefer an instrument family over a shared adjective such as "electric" or "synth".
+    words = re.findall(r"[a-z0-9]+", hint_l)
+    for family in ("piano", "keys", "pad", "pluck", "guitar", "bass"):
+        if family not in words:
+            continue
+        for instrument in instruments:
+            if family in re.findall(r"[a-z0-9]+", str(instrument.get("name") or "").lower()):
+                return instrument["instrument_id"]
+        # An unavailable named family should fall back by musical role.
+        words = []
+        break
     category = _ROLE_CATEGORY.get(role, role)
     tagged = [item for item in instruments if category in (item.get("categories") or [])]
     if tagged:
@@ -189,7 +210,7 @@ def choose_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint
         "arp": ("pluck", "arp"),
     }
     needles: list[str] = []
-    for word in (*re.split(r"[^a-z0-9]+", hint_l), *aliases.get(role, ())):
+    for word in (*words, *aliases.get(role, ())):
         if word and word not in needles and (len(word) > 3 or word in {"pad", "arp", "kit"}):
             needles.append(word)
     for needle in needles:

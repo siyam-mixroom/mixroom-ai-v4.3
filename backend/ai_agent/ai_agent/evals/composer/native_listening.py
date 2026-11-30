@@ -5,9 +5,12 @@ import argparse
 import html
 import json
 from pathlib import Path
+from secrets import randbelow
+from shutil import copyfile
 
 from .benchmarks import corpus
-from .listening import PAIR_CRITERIA, SCALE
+from .listening import PAIR_CRITERIA, SCALE, blank_pairs
+from .technical_audio import measure_wav, prepare_listening_pair
 
 _BRIEFS = {
     "Piano motif": ("lofi:sketch",),
@@ -47,6 +50,45 @@ def generate(directory: Path) -> Path:
     page = directory / "native-listening.html"
     page.write_text(_HEADER + "\n".join(sections) + _FOOTER)
     return page
+
+
+def append_phrase_pair(directory: Path, capture: Path) -> None:
+    """Add a verified two-track refinement to a local copy of the listening corpus."""
+    sheet_path = directory / "native-listening-sheet.json"
+    key_path = directory / "native-answer-key.json"
+    sheet, answer = (json.loads(path.read_text()) for path in (sheet_path, key_path))
+    pair = "native-05"
+    if any(item["pair"] == pair for item in [*sheet["pairs"], *answer]):
+        raise ValueError("The corpus already contains the phrase comparison.")
+    sources = [capture / f"phrase-{index}.wav" for index in (0, 1, 2)]
+    results = []
+    for source in sources:
+        claimed = json.loads(source.with_suffix(".json").read_text())
+        measured = measure_wav(source, revision=claimed["project_revision"], range_beats=tuple(claimed["range_beats"]))
+        if any(measured[field] != claimed[field] for field in ("sha256", "sample_rate", "channels", "frames")):
+            raise ValueError("The captured audio does not match the native measurement.")
+        results.append(measured)
+    baseline, trial, active = results
+    if (baseline["project_revision"] != trial["project_revision"]
+            or active["project_revision"] == baseline["project_revision"]
+            or baseline["sha256"] == trial["sha256"] or trial["sha256"] != active["sha256"]):
+        raise ValueError("The measured comparison did not verify the applied phrase ending.")
+    order = (0, 2) if randbelow(2) else (2, 0)
+    files = (directory / f"{pair}-A.wav", directory / f"{pair}-B.wav")
+    for source, target in zip(order, files, strict=True):
+        if target.exists() or (directory / "level-matched" / target.name).exists():
+            raise FileExistsError(target)
+        copyfile(sources[source], target)
+    audition = prepare_listening_pair(files, (results[order[0]], results[order[1]]), directory / "level-matched")
+    title = "Give the repeated piano melody a more distinct ending while preserving its pitches and the other track."
+    sheet["pairs"].extend(blank_pairs([{"pair": pair, "brief": title}])["pairs"])
+    answer.append({"pair": pair, "brief": title, **{
+        side: "baseline" if index == 0 else "verified refinement"
+        for side, index in zip(("A", "B"), order, strict=True)
+    }})
+    sheet_path.write_text(json.dumps(sheet, indent=2))
+    key_path.write_text(json.dumps(answer, indent=2))
+    (directory / "phrase-audition-evidence.json").write_text(json.dumps(audition, indent=2, allow_nan=False))
 
 
 _HEADER = '''<!doctype html>
@@ -98,4 +140,8 @@ button.addEventListener('click', () => {
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    print(generate(parser.parse_args().directory))
+    parser.add_argument("--phrase-capture", type=Path)
+    args = parser.parse_args()
+    if args.phrase_capture:
+        append_phrase_pair(args.directory, args.phrase_capture)
+    print(generate(args.directory))

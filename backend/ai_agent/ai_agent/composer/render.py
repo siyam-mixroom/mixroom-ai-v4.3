@@ -34,6 +34,19 @@ _GM_DRUMS = {
     "perc1": 54,
     "perc2": 56,
 }
+_KIT_DEFAULT_LABELS = {
+    "kick": ("bass_drum_default", "bass_drum_1", "acoustic_bass_drum", "basic_kick", "house_kick", "bass_drum"),
+    "snare": ("snare_drum_default", "acoustic_snare", "hip_hop_snare", "punch_snare", "snare_drum"),
+    "hat_closed": ("closed_hi_hat", "closed_hihat"),
+    "hat_open": ("open_hi_hat_default", "open_hi_hat", "open_hihat"),
+    "clap": ("hand_clap", "hand_clap_(snare_off_center)", "layered_clap"),
+    "rim": ("side_stick", "rimshot", "rim_shot"),
+    "tom_lo": ("low_tom_default", "low_tom", "synth_low_tom"),
+    "tom_mid": ("mid_tom_default", "low_mid_tom", "synth_mid_tom_1"),
+    "tom_hi": ("high_tom_default", "high_tom", "synth_high_tom"),
+    "crash": ("crash_cymbal_1", "synth_crash"),
+    "ride": ("ride_cymbal_1", "cymbal_default", "synth_ride"),
+}
 _LANE_ALIASES = {
     "bd": "kick",
     "bass_drum": "kick",
@@ -113,20 +126,30 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
 
 
 def drum_lane_pitches(instrument: dict[str, Any] | None, *, fallback: bool = False) -> dict[str, int]:
-    """Lane name to MIDI note. A kit with no map uses the General MIDI layout."""
+    """Keep exact kit labels and add canonical names for verified default sounds."""
+    ranges = pitch_ranges(instrument) or [(0, 127)]
+    names = (instrument or {}).get("note_names") or {}
     pitches: dict[str, int] = {}
-    for raw_pitch, name in ((instrument or {}).get("note_names") or {}).items():
+    for raw_pitch, name in names.items():
         try:
             pitch = int(raw_pitch)
         except (TypeError, ValueError):
             continue
         label = str(name).strip().lower().replace(" ", "_").replace("-", "_")
-        if label:
+        if label and 0 <= pitch <= 127 and any(low <= pitch <= high for low, high in ranges):
             pitches.setdefault(label, pitch)
-    if pitches:
+    if names:
+        for lane, labels in _KIT_DEFAULT_LABELS.items():
+            if lane not in pitches:
+                match = next((pitches[label] for label in labels if label in pitches), None)
+                if match is not None:
+                    pitches[lane] = match
+        for label, lane in _LANE_ALIASES.items():
+            if label in pitches:
+                pitches.setdefault(lane, pitches[label])
         return pitches
     if fallback or _is_drum_kit(instrument):
-        return dict(_GM_DRUMS)
+        return {lane: pitch for lane, pitch in _GM_DRUMS.items() if any(low <= pitch <= high for low, high in ranges)}
     return {}
 
 

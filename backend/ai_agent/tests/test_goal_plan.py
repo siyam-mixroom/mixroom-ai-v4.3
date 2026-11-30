@@ -9,6 +9,7 @@ from ai_agent.graphs.goal.plan import (
     assess,
     batch_byte_limit,
     bind_embedded_rows,
+    bind_song_instruments,
     composition_jobs,
     diff_plan,
     normalize_genre,
@@ -45,6 +46,33 @@ def _raw() -> dict:
         ],
         "summary": "An 8-bar lo-fi loop.",
     }
+
+
+def test_approval_binds_role_compatible_catalog_fallbacks():
+    _, snap, manifest = _snap()
+    manifest["instruments"] = [
+        {"instrument_id": "guitar", "name": "Electric Guitar"},
+        {"instrument_id": "synth", "name": "Basic Synth"},
+        {"instrument_id": "piano", "name": "Upright Piano"},
+        {"instrument_id": "dream_pad", "name": "Dream Pad"},
+    ]
+    raw = _raw()
+    raw["sections"] = [{**raw["sections"][0], "parts": [
+        {"role": "chords", "row_name": "Vlog Keys", "instrument_hint": "warm electric piano"},
+        {"role": "pad", "row_name": "Airy Pad", "instrument_hint": "soft synth pad"},
+    ]}]
+    plan, errors = normalize_plan(raw, snapshot=snap, genre="lofi", run_id="verified-instruments")
+    assert not errors and plan is not None
+    bind_song_instruments(plan, manifest, snap)
+    assert [(row["instrument_id"], row["instrument_name"]) for row in plan["rows"]] == [
+        ("piano", "Upright Piano"), ("dream_pad", "Dream Pad"),
+    ]
+    assert assess(plan, manifest, snap)["ok"]
+    assert [command["args"]["lane"]["instrument_id"] for command in setup_commands(plan, snap, manifest)
+            if command["name"] == "row.create"] == ["piano", "dream_pad"]
+    assert [job["args"]["instrument_id"] for job in composition_jobs(plan, snap)] == ["piano", "dream_pad"]
+    manifest["instruments"] = [item for item in manifest["instruments"] if item["instrument_id"] != "piano"]
+    assert not assess(plan, manifest, snap)["ok"]
 
 
 class PlanTests(unittest.TestCase):

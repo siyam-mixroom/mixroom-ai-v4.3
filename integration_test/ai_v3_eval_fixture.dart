@@ -17,8 +17,9 @@ class DevelopmentEvalFixture {
 }
 
 Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
-  String fixtureId,
-) async {
+  String fixtureId, {
+  int refinementVariant = 0,
+}) async {
   final directory = await ProjectManager.createNewProjectDir(
     name: 'AI Eval $fixtureId',
   );
@@ -156,6 +157,101 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   switch (fixtureId) {
     case 'empty_one_row':
       addRow('Track 1');
+      break;
+    case 'midi_phrase_v21':
+    case 'midi_bass_v21':
+    case 'midi_chord_v21':
+    case 'midi_stale_v21':
+      const piano = 'sfz.vsco.upright_piano';
+      const pianoName = 'Upright Piano';
+      const drum = 'sfz.virtuosity.mixroom_drum_kit';
+      const drumName = 'Mixroom Acoustic Drum Kit';
+      final bass = fixtureId == 'midi_bass_v21';
+      final chords = fixtureId == 'midi_chord_v21';
+      final transpose = [0, 2, -2, 3][refinementVariant];
+      addRow(chords ? 'Chords' : bass ? 'Bass' : 'Melody',
+          kind: 'instrument', instrumentId: piano, instrumentName: pianoName);
+      addRow('Original backing audio');
+      final onset = fixtureId == 'midi_stale_v21' ? 0.0 : bass && refinementVariant == 0 ? 2.05 : 2.0;
+      Map<String, dynamic> note(int pitch, double beat, double length, double velocity) => {
+        'id': 'fixture-${pitch}_$beat',
+        'pitch': pitch,
+        'startBeat': beat,
+        'lengthBeats': length,
+        'velocity': velocity,
+      };
+      addMidiClip(
+        id: 'midi_target',
+        label: 'Refinement target',
+        row: 0,
+        instrumentId: piano,
+        instrumentName: pianoName,
+        offset: onset,
+        durationMs: 4000,
+        notes: [
+          if (chords)
+            for (final (beat, pitches) in [
+              (0.0, [40, 43, 47]),
+              (4.0, [45, 49, 52]),
+            ])
+              for (final pitch in pitches) note(pitch + transpose, beat, 2.0, .65)
+          else
+            for (var index = 0; index < 8; index++)
+              note(
+                (bass ? const [43, 43, 45, 40][index % 4]
+                    : const [60, 64, 67, 64][index % 4]) + transpose,
+                index + (bass ? [0.0, .0875, .1125, .1][refinementVariant] : 0.0),
+                fixtureId == 'midi_phrase_v21' && refinementVariant == 0 ? 1.0 : .5,
+                .55,
+              ),
+        ],
+      );
+      await addAudioClip(id: 'unrelated_reference', label: 'Original audio',
+          row: 1, withSignal: true, durationMs: 4500, gain: .55);
+      await addAudioClip(id: 'overlapping_audio', label: 'Overlapping audio',
+          row: 1, withSignal: true, offset: 2.25, durationMs: 4500, gain: .32);
+      if (bass) {
+        addRow('Kick reference', kind: 'instrument', instrumentId: drum, instrumentName: drumName);
+        addMidiClip(
+          id: 'kick_reference', label: 'Kick only', row: 2,
+          instrumentId: drum, instrumentName: drumName, offset: 2.0,
+          durationMs: 4000,
+          notes: [for (var i = 0; i < 8; i++) note(36, i.toDouble(), .25, .68)],
+        );
+      }
+      break;
+    case 'phrase_refinement':
+      const pianoId = 'sfz.vsco.upright_piano';
+      const pianoName = 'Upright Piano';
+      addRow('Repeated melody',
+          kind: 'instrument', instrumentId: pianoId, instrumentName: pianoName);
+      addRow('Unrelated reference');
+      addMidiClip(
+        id: 'repetitive_melody',
+        label: 'Repeated melody',
+        row: 0,
+        instrumentId: pianoId,
+        instrumentName: pianoName,
+        durationMs: 4000,
+        notes: [
+          for (var index = 0; index < 8; index++)
+            <String, dynamic>{
+              'id': 'phrase_note_$index',
+              'pitch': const [60, 64, 67, 64][index % 4],
+              'startBeat': index.toDouble(),
+              'lengthBeats': 0.5,
+              'velocity': 0.55,
+            },
+        ],
+      );
+      await addAudioClip(
+        id: 'unrelated_reference',
+        label: 'Unrelated reference',
+        row: 1,
+        withSignal: true,
+        durationMs: 4000,
+        gain: 0.5,
+      );
       break;
     case 'peak_refinement':
       addRow('Reference tone');
@@ -1010,6 +1106,15 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     processed['isReversed'] = true;
     processed['crossfade'] = 0.2;
   }
+  if (fixtureId.startsWith('midi_') && fixtureId.endsWith('_v21')) {
+    rowStates[1]['volumeAutomation'] = <Map<String, dynamic>>[
+      {'x': 0.0, 'volume': .75},
+      {'x': 2100.0, 'volume': .58},
+      {'x': 5200.0, 'volume': .8},
+    ];
+    tracks.firstWhere((item) => item['clipId'] == 'unrelated_reference')
+        .addAll({'normalizeVolume': true, 'normalizeGain': 1.2});
+  }
   final rowEffects = List<Map<String, dynamic>>.generate(
     rows.length,
     (index) => <String, dynamic>{
@@ -1018,6 +1123,13 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       'effects': const <Map<String, dynamic>>[],
     },
   );
+  final refinementFixture = fixtureId.startsWith('midi_') && fixtureId.endsWith('_v21');
+  final eq = {'effectId': 'EQ 3-Band', 'bypassed': false, 'params': <String, dynamic>{}};
+  final gain = {'effectId': 'Gain', 'bypassed': false, 'params': <String, dynamic>{'volume': .57}};
+  if (refinementFixture) {
+    rows[1].addAll({'rowId': 101, 'groupId': 'fixture-backing'});
+    rowEffects[0]['effects'] = [eq];
+  }
   final project = await ProjectManager.readProjectJson(directory);
   project.addAll(<String, dynamic>{
     'version': 6,
@@ -1031,10 +1143,14 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     'tracks': tracks,
     'rowStates': rowStates,
     'rowEffects': rowEffects,
+    if (refinementFixture) 'trackGroups': [
+      {'id': 'fixture-backing', 'rowIds': [101], 'name': 'Backing',
+       'gain': 1.6, 'pan': .56, 'effects': [eq]},
+    ],
     'master': <String, dynamic>{
       'gain': 2.0,
       'pan': 0.5,
-      'effects': <String, dynamic>{'effects': const <Map<String, dynamic>>[]},
+      'effects': <String, dynamic>{'effects': refinementFixture ? [eq, gain] : const <Map<String, dynamic>>[]},
     },
     'ui': <String, dynamic>{
       'showProducerCaptureUi': false,
