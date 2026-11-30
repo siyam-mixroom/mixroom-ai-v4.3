@@ -87,6 +87,10 @@
         "properties": {
           "clip_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "expected_state_digest": {"type": "string", "minLength": 1, "maxLength": 180},
+          "start_beat": {"type": "number", "minimum": 0},
+          "operation": {"enum": ["render", "check", "discard"]},
+          "source_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "retain_preview": {"type": "boolean"},
           "end_beat": {"type": "number", "exclusiveMinimum": 0},
           "notes": {"anyOf": [
             {"type": "null"},

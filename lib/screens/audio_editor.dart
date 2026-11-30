@@ -201,6 +201,7 @@ import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/ai_agent/ai_agent_waveform_evaluator.dart';
+import 'package:mixroom/ai_agent/ai_agent_midi_render_state.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
 import 'package:mixroom/ai_agent/ai_agent_task_plan.dart';
 import 'package:mixroom/widgets/ai_agent_task_progress.dart';
@@ -77979,6 +77980,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ValueChanged<String>? onActionApplied,
     bool announce = true,
     bool nativeAgentMix = false,
+    Future<bool> Function()? beforeMutation,
   }) async {
     Map<String, dynamic>? executionReport;
     void fail(String message, {String code = 'apply_failed'}) {
@@ -78089,6 +78091,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               >()
               .run(
                 executeAndCapture: () => _undoManager.captureActions(() async {
+                  if (beforeMutation != null && !await beforeMutation()) {
+                    throw StateError('stale_state');
+                  }
+                  if (chatFlowId != null) _throwIfChatFlowStopped(chatFlowId);
                   final applied = await _applyAssistantActions(
                     actions,
                     chatFlowId: chatFlowId,
@@ -83165,7 +83171,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return observed;
   }
 
-  String _freshAiV3StateFingerprint() {
+  Map<String, dynamic> _aiV3FingerprintState({bool renderAutomation = false}) {
     Object? stableValue(Object? value) {
       if (value is Map) {
         final entries = value.entries.toList()
@@ -83203,6 +83209,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'master_gain': _masterGain,
         'master_pan': _masterPan,
         'row_count': _rowCount,
+        'crossfade_mode': _projectCrossfadeMode,
+        'sample_rate': _preferredDawSampleRate,
       },
       'rows': List<Map<String, dynamic>>.generate(
         _rowCount,
@@ -83259,6 +83267,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               'trim_start_ms': entry.value.trimStart.inMilliseconds,
               'trim_end_ms': entry.value.trimEnd.inMilliseconds,
               'gain': entry.value.gain,
+              'normalization_gain': _clipNormalizeGainLinear(entry.value),
+              'source_tempo_bpm': _resolvedClipSourceTempoBpm(entry.value),
+              'preserve_tempo_pitch': _clipPreserveTempoPitchInEngine(entry.value),
+              if (!entry.value.isMidi) 'source_file': entry.value.file.path,
               'pitch_semitones': entry.value.pitchSemitones,
               'reversed': entry.value.isReversed,
               'stretch_to_tempo': entry.value.stretchToProjectTempo,
@@ -83290,13 +83302,130 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .map(effect)
           .toList(growable: false),
       'automation_clips': stableValue(_aiValidationAutomationClips()),
+      if (renderAutomation) 'render_automation': [
+        for (var row = 0; row < _rowCount; row++)
+          {
+            for (final id in _automationTargetIdsForRowSync(row).toList()..sort())
+              id: _toMaps(_resolvedAutomationPointsForTarget(row, id)),
+          },
+      ],
       'selection': <String, dynamic>{
         'selected_row_index': _selectedRow,
         'selected_clip_indices': List<int>.from(_timelineSelectedClipIndices),
         'primary_selected_clip_index': _timelinePrimarySelectedClipIndex,
       },
     };
-    return crypto.sha256.convert(utf8.encode(jsonEncode(state))).toString();
+    return state;
+  }
+
+  String _freshAiV3StateFingerprint() =>
+      aiRenderFingerprint(_aiV3FingerprintState());
+
+  Future<({String source, String candidate, String snapshot})>
+      _captureAiMidiRenderState(
+    String clipId,
+    double startBeat,
+    double endBeat, {
+    List<MidiNote>? notes,
+  }) async {
+    final before = _freshAiV3StateFingerprint();
+    final account = context.read<AuthService>().signedInUser?.userId ?? '';
+    final sourceJson = _buildNativeExportClipSnapshotJson();
+    final source = (jsonDecode(sourceJson) as List).cast<Map<String, dynamic>>();
+    final index = _clipIndexForPersistentId(clipId);
+    if (index < 0 || source.length != _audioTracks.length) {
+      throw const AiAgentQueryException('The native clip roster is incomplete.');
+    }
+    final engineId = _audioTracks[index].engineClipId;
+    final routing = _aiV3FingerprintState(renderAutomation: true)
+      ..remove('selection')
+      ..remove('clips')
+      ..remove('automation_clips');
+    final files = await aiRenderAssetVersions([
+      for (final clip in source)
+        if (clip['isMidi'] != true) clip['sourceFilePath'] as String,
+    ]);
+    final bundles = <String, String>{};
+    for (final instrumentId in _audioTracks
+        .where((clip) => clip.isMidi)
+        .map((clip) => clip.instrumentId)
+        .toSet()) {
+      final engineInstrument = _liveMidiEngineInstrumentId(instrumentId);
+      if (!engineInstrument.startsWith('sfz_asset:')) continue;
+      final definition = await _sfzDefinitionForInstrument(instrumentId);
+      if (definition == null || definition.regions.isEmpty) {
+        throw const AiAgentQueryException('A sampled instrument is unavailable.');
+      }
+      // Include all layers so changing a chord's octave does not change the
+      // asset roster between its virtual and committed state.
+      for (final path in {
+        definition.sfzAssetPath,
+        ...definition.regions.map((region) => region.sampleAssetPath),
+      }) {
+        bundles[path] ??= (await _aiBundledRenderAssetHash(path));
+      }
+    }
+    if (!mounted || before != _freshAiV3StateFingerprint() ||
+        account != (context.read<AuthService>().signedInUser?.userId ?? '') ||
+        sourceJson != _buildNativeExportClipSnapshotJson() ||
+        routing['render_automation'].toString() !=
+            _aiV3FingerprintState(renderAutomation: true)['render_automation'].toString()) {
+      throw const AiAgentQueryException('The project changed during render capture.');
+    }
+    String fingerprint(String snapshot) {
+      final clips = (jsonDecode(snapshot) as List).cast<Map<String, dynamic>>();
+      for (var ordinal = 0; ordinal < clips.length; ordinal++) {
+        final clip = clips[ordinal];
+        clip['clipId'] = _audioTracks[ordinal].clipId;
+        if (clip['isMidi'] == true) {
+          clip.remove('sourceFilePath');
+          for (final note in (clip['midiNotes'] as List).cast<Map>()) {
+            note.remove('id');
+          }
+        }
+      }
+      return aiRenderFingerprint({
+        'scope': [_projectId, account, _projectDir.path],
+        'renderer': 'juce_isolated_midi_pcm16_v2',
+        'window': [startBeat, endBeat],
+        'sample_rate': _preferredDawSampleRate,
+        'layout': 'stereo_lr',
+        'routing': routing,
+        'clips': clips,
+        'files': files,
+        'bundled_assets': bundles,
+      });
+    }
+    final candidateJson = notes == null
+        ? sourceJson
+        : _buildNativeExportClipSnapshotJson(
+            midiOverride: (clipId: engineId, notes: notes),
+          );
+    final sourceFingerprint = fingerprint(sourceJson);
+    return (
+      source: sourceFingerprint,
+      candidate: notes == null ? sourceFingerprint : fingerprint(candidateJson),
+      snapshot: candidateJson,
+    );
+  }
+
+  // The OS-installed Flutter bundle is immutable for the editor process.
+  // Mutable project audio takes the content path above on every check.
+  final _aiBundledRenderAssetHashes = <String, String>{};
+
+  Future<String> _aiBundledRenderAssetHash(String path) async {
+    final existing = _aiBundledRenderAssetHashes[path];
+    if (existing != null) return existing;
+    if (!path.startsWith('assets/')) {
+      throw const AiAgentQueryException('The sampled instrument is not bundled.');
+    }
+    final data = await rootBundle.load(path);
+    if (data.lengthInBytes == 0) {
+      throw const AiAgentQueryException('A sampled instrument asset is empty.');
+    }
+    return _aiBundledRenderAssetHashes[path] = crypto.sha256
+        .convert(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes))
+        .toString();
   }
 
   void _scrollChatToLatest({bool jump = false}) {
@@ -86416,7 +86545,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String label,
     int? trialRowId,
     double? trialGainDb,
-    ({String clipId, int engineClipId, int rowId, double gainUi, List<MidiNote>? notes})? midiTrial,
+    ({
+      String clipId,
+      int rowId,
+      double gainUi,
+      String source,
+      String candidate,
+      String snapshot,
+      List<MidiNote>? notes,
+    })? midiTrial,
   }) async {
     if (audibleEngineClipIds?.isEmpty == true ||
         !startSec.isFinite || !endSec.isFinite || endSec <= startSec) {
@@ -86436,13 +86573,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await getTemporaryDirectory(),
       );
       final output = File(p.join(directory.path, 'render.wav'));
-      final overrideNotes = midiTrial?.notes;
-      final snapshot = _buildNativeExportClipSnapshotJson(
-        audibleClipIds: audibleEngineClipIds,
-        midiOverride: overrideNotes == null
-            ? null
-            : (clipId: midiTrial!.engineClipId, notes: overrideNotes),
-      );
+      final snapshot = midiTrial?.snapshot ??
+          _buildNativeExportClipSnapshotJson(audibleClipIds: audibleEngineClipIds);
       final rendered = await JuceAudioEngine.exportMix(
         output.path,
         format: 'wav',
@@ -86490,7 +86622,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         durationSeconds: duration,
         sampleRate: sampleRate,
         configuration: midiTrial != null
-            ? 'juce_isolated_midi_pcm16_v1'
+            ? 'juce_isolated_midi_pcm16_v2'
             : trialRowId != null
             ? 'juce_isolated_row_trim_pcm16_v1'
             : master
@@ -86501,6 +86633,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         throw const AiAgentQueryException('The project changed while rendering.');
       }
       if (midiTrial != null && waveform != null) {
+        final current = await _captureAiMidiRenderState(
+          midiTrial.clipId, range[0], range[1], notes: midiTrial.notes,
+        );
+        if (current.source != midiTrial.source ||
+            current.candidate != midiTrial.candidate) {
+          throw const AiAgentQueryException('The render inputs changed.');
+        }
+        waveform['source_fingerprint'] = midiTrial.source;
+        waveform['render_fingerprint'] = midiTrial.candidate;
         await widget.evaluationController?.onIsolatedMidiRender?.call(output, waveform);
       }
       return {
@@ -86597,33 +86738,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       throw const AiAgentQueryException('The isolated MIDI comparison needs a complete built-in instrument clip at beat zero.');
     }
 
-    final spec = _instrumentSpecById(clip.instrumentId);
-    if (_isSampledInstrumentSpec(spec) ||
-        _sampledAliasAssetPathForInstrumentId(clip.instrumentId) != null) {
-      final definition = await _sfzDefinitionForInstrument(clip.instrumentId);
-      if (definition == null || definition.regions.isEmpty) {
-        throw const AiAgentQueryException('The sampled instrument definition is unavailable.');
-      }
-      final pitches = clip.midiNotes.map(
-        (note) => _remapSampledMidiPitch(clip.instrumentId, note.pitch),
-      ).toSet();
-      final samplePaths = definition.regions
-          .where((region) => pitches.any(
-                (pitch) => pitch >= region.loKey && pitch <= region.hiKey,
-              ))
-          .map((region) => region.sampleAssetPath)
-          .toSet();
-      try {
-        if (samplePaths.isEmpty) throw StateError('No mapped instrument samples');
-        for (final path in samplePaths) {
-          final sample = await rootBundle.load(path);
-          if (sample.lengthInBytes == 0) throw StateError('Empty instrument sample');
-        }
-      } catch (_) {
-        throw const AiAgentQueryException('The sampled instrument assets are incomplete.');
-      }
-    }
-
     List<MidiNote>? notes;
     final payload = args['notes'];
     if (payload != null) {
@@ -86662,16 +86776,28 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!mounted || !canCompare()) {
       throw const AiAgentQueryException('The project changed before the isolated MIDI render.');
     }
+    final capture = await _captureAiMidiRenderState(clipId as String, 0, end.toDouble(), notes: notes);
+    if (!mounted || !canCompare() ||
+        (args['source_fingerprint'] != null && args['source_fingerprint'] != capture.source)) {
+      _aiAgentFacts = null;
+      _aiAgentFactsDigest = null;
+      throw const AiAgentQueryException('The render inputs changed.');
+    }
+    if (args['operation'] == 'check') {
+      return {'source_fingerprint': capture.source, 'render_fingerprint': capture.candidate};
+    }
     final measured = await _renderAndMeasureAiAgent(
       startSec: 0,
       endSec: end * 60 / _tempo,
       label: 'midi_trial',
       midiTrial: (
-        clipId: clipId as String,
-        engineClipId: clip.engineClipId,
+        clipId: clipId,
         rowId: clip.rowId,
         gainUi: _rowGain[rowIndex],
         notes: notes,
+        source: capture.source,
+        candidate: capture.candidate,
+        snapshot: capture.snapshot,
       ),
     );
     if (!mounted || !canCompare() || measured?['waveform'] == null) {
@@ -87027,6 +87153,35 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       );
     }
+    final refinement = frame['midi_refinement'];
+    var staleRefinement = false;
+    Future<bool> checkRefinement() async {
+      try {
+        final command = commands.single;
+        if (command['name'] != 'midi.replace_notes' || refinement is! Map) {
+          throw const AiAgentQueryException('Invalid MIDI approval.');
+        }
+        final args = (command['args'] as Map).cast<String, dynamic>();
+        final checked = await _measureAiAgentMidiTrial({
+          ...args,
+          'operation': 'check',
+          'expected_state_digest': expected,
+          'start_beat': refinement['start_beat'],
+          'end_beat': refinement['end_beat'],
+          'source_fingerprint': refinement['source_fingerprint'],
+        });
+        if (mounted && _activeChatFlowId != null && _canMutateProject &&
+            checked['render_fingerprint'] == refinement['candidate_fingerprint']) {
+          return true;
+        }
+      } on Exception {
+        // A missing asset or stale render input never authorizes an edit.
+      }
+      _aiAgentFacts = null;
+      _aiAgentFactsDigest = null;
+      staleRefinement = true;
+      return false;
+    }
     _setV3ExecutionInProgress(true);
     Map<String, dynamic>? report;
     try {
@@ -87043,9 +87198,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         chatFlowId: _activeChatFlowId,
         announce: false,
         nativeAgentMix: true,
+        beforeMutation: refinement == null ? null : checkRefinement,
       );
     } finally {
       _setV3ExecutionInProgress(false);
+    }
+    if (staleRefinement && report?['status'] != 'failed_rollback_incomplete') {
+      return aiAgentCommandResult(
+        batchId: batchId, ok: false,
+        stateDigest: _freshAiV3StateFingerprint(), rolledBack: true,
+        errorCode: 'stale_state',
+        errorMessage: 'The approved preview or render inputs changed. Nothing was applied.',
+      );
     }
     final succeeded = report?['status'] == 'succeeded';
     final uncertain = report == null ||

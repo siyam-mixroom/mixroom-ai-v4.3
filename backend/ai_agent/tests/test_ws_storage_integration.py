@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -33,6 +34,8 @@ from ai_agent.storage.models import LlmCall, Run
 from ai_agent.workers import runner
 from ai_agent.workers.worker import Worker
 from fake_daw import FakeDaw
+
+from .hosted_acceptance_report import artifact, hosted_report
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("AI_AGENT_WS_STORAGE_TESTS") != "1",
@@ -212,7 +215,9 @@ def _native_phrase(tools, request, effects):
     result = json.loads(tools["refine_midi"].content)
     assert result["ok"] and result["applied"] and result["verified"], result
     assert result["musical_evidence"]["before"] == 1 and result["musical_evidence"]["after"] == 0
-    assert result["baseline"]["sha256"] != result["candidate"]["sha256"]
+    assert result["baseline"]["pcm_sha256"] != result["candidate"]["pcm_sha256"]
+    assert result["candidate"]["pcm_sha256"] == result["final"]["pcm_sha256"]
+    assert result["candidate"]["render_fingerprint"] == result["final"]["render_fingerprint"]
     assert result["baseline"]["project_revision"] == result["candidate"]["project_revision"] != result["final"]["project_revision"]
     assert result["final"]["midi_note_count"] == 8
     return AIMessage(content="Verified the varied phrase ending.")
@@ -875,16 +880,23 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 @pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak",
                                      "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "hosted_acceptance"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
+    if scenario == "hosted_acceptance":
+        if os.environ.get("AI_AGENT_NATIVE_HOSTED_OPENAI") != "1":
+            pytest.skip("requires separately authorized hosted OpenAI usage")
+        with hosted_report(_REPO_ROOT, os.environ.get("AI_AGENT_NATIVE_HOSTED_CASE", ""), _HOSTED_REQUESTS) as report:
+            await _run_native_fixture(monkeypatch, tmp_path, scenario, report)
+    else:
+        await _run_native_fixture(monkeypatch, tmp_path, scenario, None)
+
+
+async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
     if scenario == "restart" and device != "macos":
         pytest.skip("the OS-process restart fixture shares a disposable host directory on macOS")
     settings = get_settings()
     hosted = scenario == "hosted_acceptance"
     hosted_case = os.environ.get("AI_AGENT_NATIVE_HOSTED_CASE", "")
-    if hosted and os.environ.get("AI_AGENT_NATIVE_HOSTED_OPENAI") != "1":
-        pytest.skip("requires separately authorized hosted OpenAI usage")
     hosted_cap = 0.0
-    hosted_report = None
     midi_capture = os.environ.get("AI_AGENT_NATIVE_MIDI_CAPTURE") if scenario == "phrase_refinement" else None
     if midi_capture:
         path = Path(midi_capture)
@@ -895,13 +907,16 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
         assert hosted_case in _HOSTED_REQUESTS
         hosted_cap = float(os.environ["AI_AGENT_NATIVE_HOSTED_MAX_USD"])
         assert math.isfinite(hosted_cap) and 0 < hosted_cap <= 1.0
-        hosted_report = Path(os.environ["AI_AGENT_NATIVE_HOSTED_REPORT"])
-        assert hosted_report.is_absolute() and hosted_report.parent.is_dir() and not hosted_report.exists()
         assert settings.agent_token_budget in {100_000, 300_000}
         registry = get_registry()
+        routing = {}
         for role in ("agent", "goal_planner", "composer", "summarizer"):
             choices = registry.candidates_for(role, tier="advanced")
             assert all(choice.startswith("openai:") and choice in registry.pricing for choice in choices), (role, choices)
+            routing[role] = [(choice, registry.pricing[choice]) for choice in choices], registry.params_for(role)
+        hosted_details["registry_sha256"] = hashlib.sha256(json.dumps(routing, sort_keys=True).encode()).hexdigest()
+        hosted_details["effective_estimated_cost_cap_usd"] = hosted_cap
+        hosted_details["effective_token_cap"] = settings.agent_token_budget
     if scenario == "midi_llm" and (os.environ.get("AI_AGENT_NATIVE_MIDI_LLM") != "1" or device != "macos"):
         pytest.skip("requires opt-in local MIDI-LLM and macOS")
     waveform_tools = {name: os.environ.get(name) for name in ("AI_AGENT_WAVEFORM_PYTHON", "AI_AGENT_WAVEFORM_FFMPEG")}
@@ -923,6 +938,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     original_recovery = runner.recover_agent
     native_requests = {}
     production_outcomes = {}
+    refinement_outcomes = {}
 
     async def before_midi():
         if scenario == "standard" and not interrupted.is_set():
@@ -940,6 +956,8 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
             outcome = await handler(ctx)
             if production := (outcome.details or {}).get("production"):
                 production_outcomes[ctx.run_id] = production
+            if refinement := (outcome.details or {}).get("midi_refinement"):
+                refinement_outcomes[ctx.run_id] = refinement
             return outcome
         writer = _dense_spec if scenario in {"segmented", "waveform", "mix_scopes"} else _unexpected_composition
         if scenario == "vlog_pitch_range":
@@ -1079,6 +1097,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
             elif not hosted:
                 assert result == 0, (log, peak_query_reports)
         if hosted:
+            hosted_details["native_exit_code"] = result
             runs = [run_id for run_id, text in native_requests.items() if text == _HOSTED_REQUESTS[hosted_case]]
             assert len(runs) == 1, log
             run_id, = runs
@@ -1102,11 +1121,10 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                     "calls": [{field: getattr(call, field) for field in ("provider", "model", "role", "latency_ms",
                                "input_tokens", "output_tokens", "cost_usd")} for call in calls],
                 }
-            def write_report():
-                with hosted_report.open("x") as output:
-                    json.dump(report, output, indent=2)
-
-            await asyncio.to_thread(write_report)
+            hosted_details.update(report)
+            hosted_details["command_receipts"] = command_receipts
+            hosted_details["approval_receipts"] = approval
+            hosted_details["technical_completion"] = "completed" if run.status == "done" and result == 0 else "failed"
             assert result == 0, log
             assert calls and all(call.provider == "openai" for call in calls)
             assert report["status"] == "done", report
@@ -1116,6 +1134,25 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 assert abs(placement["duration_seconds"] - target) <= max(2.0, target * .04), report
                 assert placement["verified_parts"] == placement["required_parts"] > 0, report
                 assert (report["audio_coverage"] or {}).get("audible_windows", 0) > 0, report
+            elif hosted_case == "house":
+                assert production.get("status") == "completed" and placement.get("complete"), report
+                roles = {part["role"] for part in placement.get("parts", [])
+                         if part.get("clip_ids") and len(part.get("range_beats", [])) == 2
+                         and part["range_beats"][1] > part["range_beats"][0]}
+                hosted_details["verified_roles"] = sorted(roles)
+                assert {"bass", "drums"} <= roles, report
+            else:
+                refinement = refinement_outcomes.get(run_id, {})
+                hosted_details["refinement"] = refinement
+                decision = refinement.get("decision")
+                hosted_details["task_outcome"] = decision if decision in {"safe_no_change", "unsupported"} else "failed"
+                assert decision == "verified_applied", report
+                edit, = [item for item in command_receipts if item["run_id"] == run_id and item["ok"]]
+                choice, = [item for item in approval if item["run_id"] == run_id]
+                assert await delivery.receipt(run_id, edit["batch_id"]) is not None
+                assert await delivery.receipt(run_id, choice["question_id"]) == choice
+                assert refinement["candidate"]["pcm_sha256"] == refinement["final"]["pcm_sha256"]
+            hosted_details["task_outcome"] = "success"
             return
         if scenario == "phrase_refinement":
             effect, edit = command_receipts
@@ -1129,7 +1166,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 finished = await session.get(Run, edit["run_id"])
                 assert finished and finished.terminal_frame and finished.terminal_frame["text"] == "Verified the varied phrase ending."
             baseline, candidate, final = [report["waveform"] for report in peak_query_reports
-                                         if (report["waveform"] or {}).get("render_config") == "juce_isolated_midi_pcm16_v1"]
+                                         if (report["waveform"] or {}).get("render_config") == "juce_isolated_midi_pcm16_v2"]
             assert baseline["project_revision"] == candidate["project_revision"] != final["project_revision"]
             assert baseline["sha256"] != candidate["sha256"] == final["sha256"]
             assert [report["frames"] / report["sample_rate"] for report in (baseline, candidate, final)] == [4.0] * 3
@@ -1248,6 +1285,10 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 assert await session.scalar(select(Run).where(Run.project_id == readonly.project_id,
                     Run.user_text == "This write must be blocked.")) is None
     finally:
+        if hosted:
+            hosted_details["artifacts"] = {
+                "native_log": await asyncio.to_thread(artifact, capture),
+            }
         if app is not None and app.returncode is None:
             app.terminate()
             await app.wait()

@@ -139,7 +139,8 @@ class DawBridge:
 
     async def batch(self, commands: list[Command], *, label: str = "AI changes", transaction_id: str | None = None,
                     expected_state_digest: str | None = None, timeout_s: float | None = None,
-                    batch_id: str | None = None, already_confirmed: bool = False) -> BatchResult:
+                    batch_id: str | None = None, already_confirmed: bool = False,
+                    midi_refinement: dict[str, Any] | None = None) -> BatchResult:
         if not commands:
             raise BridgeError("invalid_args", "empty batch")
         self._validate(commands)
@@ -154,6 +155,7 @@ class DawBridge:
             "transaction_id": transaction_id or self.run_id, "label": label[:80],
             "expected_state_digest": expected_state_digest, "commands": [c.to_frame() for c in commands],
             "requires_confirmation": self.requires_confirmation(commands) and not already_confirmed,
+            **({"midi_refinement": midi_refinement} if midi_refinement is not None else {}),
         }
         started = time.monotonic()
         timeout = timeout_s or (self.job_timeout if has_job else self.command_timeout)

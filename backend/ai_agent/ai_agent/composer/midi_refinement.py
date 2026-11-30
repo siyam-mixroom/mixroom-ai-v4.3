@@ -60,21 +60,30 @@ async def choose_phrase_ending(bridge: DawBridge, manifest: dict[str, Any], clip
         return {"ok": False, "error": "missing_baseline_render"}
     if await bridge.steering(seen_steering):
         return {"ok": False, "error": "steered"}
-    trial = await render_midi_trial(bridge, clip_id, revision, length, notes)
+    trial = await render_midi_trial(bridge, clip_id, revision, length, notes, source=baseline.get("source_fingerprint"))
     reason = compare_midi_audio(baseline, trial)
     findings = {"musical_evidence": evidence, "baseline": render_evidence(baseline), "candidate": render_evidence(trial)}
     if reason:
         return {"ok": bool(trial.get("sha256")), "applied": False, "decision": reason, **findings}
     if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
         return {"ok": False, "error": "project_or_request_changed"}
+    checked = await bridge.query(MIDI_TRIAL_QUERY, {
+        "clip_id": clip_id, "expected_state_digest": revision, "end_beat": length,
+        "operation": "check", "source_fingerprint": baseline["source_fingerprint"],
+        "notes": [note.model_dump() for note in notes],
+    }, timeout_s=15.)
+    if (not isinstance(checked, dict) or checked.get("source_fingerprint") != baseline["source_fingerprint"]
+            or checked.get("render_fingerprint") != trial["render_fingerprint"]):
+        return {"ok": False, "error": "stale"}
     return {"ok": True, **findings, "proposal": {"clip_id": clip_id, "notes": [note.model_dump() for note in notes]},
             "revision_before": revision, "length_beats": length}
 
 
 async def render_midi_trial(bridge: DawBridge, clip_id: str, revision: str, length: float,
-                           notes: list[MidiNote] | None = None) -> dict[str, Any]:
+                           notes: list[MidiNote] | None = None, *, source: str | None = None) -> dict[str, Any]:
     response = await bridge.query(MIDI_TRIAL_QUERY, {"clip_id": clip_id, "expected_state_digest": revision, "end_beat": length,
-                                  "notes": None if notes is None else [note.model_dump() for note in notes]}, timeout_s=35.)
+                                  "notes": None if notes is None else [note.model_dump() for note in notes],
+                                  **({"source_fingerprint": source} if source else {})}, timeout_s=35.)
     analysis = response.get("analysis") if isinstance(response, dict) else None
     waveform = analysis.get("waveform") if isinstance(analysis, dict) else None
     return waveform if isinstance(waveform, dict) else {}
@@ -82,19 +91,22 @@ async def render_midi_trial(bridge: DawBridge, clip_id: str, revision: str, leng
 
 def render_evidence(report: dict[str, Any]) -> dict[str, Any]:
     return {key: report[key] for key in (
-        "sha256", "loudness", "range_beats", "project_revision", "query_id", "sample_rate", "channels", "frames", "render_config",
+        "sha256", "pcm_sha256", "pcm_layout", "loudness", "range_beats", "project_revision", "query_id",
+        "sample_rate", "channels", "frames", "render_config", "source_fingerprint", "render_fingerprint",
     ) if key in report}
 
 
 async def verify_phrase_ending(bridge: DawBridge, chosen: dict[str, Any], revision: str) -> dict[str, Any]:
     current = await bridge.snapshot("essential")
-    if current.get("state_digest") != revision or revision == chosen["revision_before"]:
-        return {}
+    if current.get("state_digest") != revision:
+        return {"status": "applied_verification_mismatch", "reason": "revision_changed"}
+    if not revision or revision == chosen["revision_before"]:
+        return {"status": "applied_verification_mismatch", "reason": "no_new_revision"}
     clip_id = chosen["proposal"]["clip_id"]
     clip = next((item for item in current.get("clips") or [] if item.get("clip_id") == clip_id), {})
     length = chosen["length_beats"]
-    if clip.get("length_beats") != length or clip.get("start_beat") != 0:
-        return {}
+    if clip.get("length_beats") != length or clip.get("start_beat") != chosen.get("clip_start_beat", 0):
+        return {"status": "applied_verification_mismatch", "reason": "clip_geometry_changed"}
 
     async def read_notes(target: str) -> Any:
         return await bridge.query("clip.notes", {"clip_id": target})
@@ -103,34 +115,37 @@ async def verify_phrase_ending(bridge: DawBridge, chosen: dict[str, Any], revisi
         actual = await source_notes(clip, read_notes)
         wanted = parse_notes(chosen["proposal"]["notes"], length)
     except IncompleteSource:
-        return {}
+        return {"status": "applied_verification_unavailable", "reason": "notes_unavailable"}
 
     def identity(note: MidiNote) -> tuple[float, int, float, float]:
+        # These are the canonical precisions of the Flutter action executor.
         return round(note.start_beat, 5), note.pitch, round(note.length_beats, 5), round(note.velocity, 5)
 
     if sorted(map(identity, actual)) != sorted(map(identity, wanted)):
-        return {}
+        return {"status": "applied_verification_mismatch", "reason": "note_diff"}
     waveform = await render_midi_trial(bridge, clip_id, revision, length)
-    trial = chosen["candidate"]
-    if (not waveform.get("scope") or any(waveform.get(key) != trial.get(key) for key in (
-        "range_beats", "sample_rate", "channels", "frames", "render_config",
-    )) or not waveform.get("sha256")):
-        return {}
-    loudness, target = waveform.get("loudness") or {}, trial["loudness"]
-    lufs, peak = loudness.get("integrated_lufs"), loudness.get("true_peak_dbtp")
-    if (not isinstance(lufs, (int, float)) or not isinstance(peak, (int, float))
-            or not isfinite(lufs) or not isfinite(peak)
-            or abs(lufs - target["integrated_lufs"]) > 1.0 or peak > max(-1., target["true_peak_dbtp"])):
-        return {}
-    return {**render_evidence(waveform), "midi_note_count": len(actual)}
+    return {**verify_pcm_match(chosen["candidate"], waveform), "midi_note_count": len(actual)}
+
+
+def verify_pcm_match(candidate: dict[str, Any], observed: dict[str, Any]) -> dict[str, Any]:
+    keys = ("range_beats", "sample_rate", "channels", "frames", "render_config",
+            "pcm_layout", "render_fingerprint", "pcm_sha256")
+    if not observed.get("sha256") or any(not observed.get(key) or not candidate.get(key) for key in keys):
+        return {"status": "applied_verification_unavailable", "reason": "render_evidence_unavailable"}
+    evidence = render_evidence(observed)
+    differing = [key for key in keys if candidate[key] != observed[key]]
+    if differing:
+        return {**evidence, "status": "applied_verification_mismatch", "differing_fields": differing}
+    return {**evidence, "status": "verified_applied"}
 
 
 def compare_midi_audio(baseline: dict[str, Any], trial: dict[str, Any]) -> str | None:
     if not all(baseline.get(key) and baseline[key] == trial.get(key) for key in (
         "scope", "project_revision", "trial_clip_id", "range_beats", "sample_rate", "channels", "frames", "render_config",
-    )) or not baseline.get("sha256") or not trial.get("sha256"):
+        "source_fingerprint", "pcm_layout",
+    )) or any(not report.get(key) for report in (baseline, trial) for key in ("sha256", "pcm_sha256", "render_fingerprint")):
         return "unverified_matching_renders"
-    if baseline["sha256"] == trial["sha256"]:
+    if baseline["pcm_sha256"] == trial["pcm_sha256"]:
         return "candidate_did_not_change_audio"
     before, after = baseline.get("loudness") or {}, trial.get("loudness") or {}
     levels = [report.get(field) for report in (before, after) for field in ("integrated_lufs", "true_peak_dbtp")]
@@ -139,5 +154,5 @@ def compare_midi_audio(baseline: dict[str, Any], trial: dict[str, Any]) -> str |
     if abs(after["integrated_lufs"] - before["integrated_lufs"]) > 1.0:
         return "loudness_changed_more_than_one_lu"
     if after["true_peak_dbtp"] > max(-1.0, before["true_peak_dbtp"]):
-        return "candidate_worsens_peak_headroom"
+        return "candidate_exceeds_true_peak_ceiling"
     return None

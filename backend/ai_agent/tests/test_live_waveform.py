@@ -33,16 +33,21 @@ def test_waveform_identity_enforces_current_scope_and_exact_trial(invalid):
     ({"trial_candidate": True, "project_revision": "stale"}, False),
     ({"trial_candidate": True, "range_beats": [1, 9]}, False),
     ({"trial_candidate": True, "render_config": "juce_master_pcm16_v1"}, False),
+    ({"trial_candidate": True, "pcm_sha256": "bad"}, False),
+    ({"trial_candidate": True, "source_fingerprint": "d" * 64}, False),
 ])
 def test_midi_waveform_binds_candidate_to_exact_clip_revision_and_window(changes, valid):
     report = {"project_revision": "r", "sha256": "d" * 64, "sample_rate": 48000, "channels": 2,
               "frames": 192000, "range_beats": [0, 8], "version": "native-wave-audio-1",
-              "render_config": "juce_isolated_midi_pcm16_v1", "trial_clip_id": "melody",
+              "render_config": "juce_isolated_midi_pcm16_v2", "trial_clip_id": "melody",
+              "source_fingerprint": "a" * 64, "render_fingerprint": "b" * 64,
+              "pcm_sha256": "c" * 64, "pcm_layout": "stereo_lr",
               "loudness": {"evaluator": "ffmpeg version test", "true_peak_dbtp": -1.2}, **changes}
     payload = {"analysis": {"source": "export", "window_beats": [0, 8], "pcm_sample_rate": 48000,
                             "pcm_channels": 2, "pcm_duration_seconds": 4, "waveform": report}}
     result = scope_waveforms(MIDI_TRIAL_QUERY, payload, revision="r", scope="s", run_id="run", query_id="query",
-                             args={"expected_state_digest": "r", "clip_id": "melody", "end_beat": 8, "notes": [{}]})
+                             args={"expected_state_digest": "r", "clip_id": "melody", "end_beat": 8,
+                                   "source_fingerprint": "a" * 64, "notes": [{}]})
     assert ("waveform" in result["analysis"]) is valid
 
 

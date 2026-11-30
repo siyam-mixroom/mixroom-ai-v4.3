@@ -85,6 +85,7 @@ class AgentState(TypedDict, total=False):
     steering_ids: list[str]
     peak_refinement_attempted: bool
     midi_refinement_attempted: bool
+    midi_refinement_outcome: dict[str, Any] | None
     production_record: dict[str, Any] | None
     production_outcome: dict[str, Any] | None
     active_run_id: str
@@ -142,6 +143,7 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "steering_ids": [],
         "peak_refinement_attempted": False,
         "midi_refinement_attempted": False,
+        "midi_refinement_outcome": None,
         "active_run_id": ctx.run_id,
         "replan": False,
         "stop": False,
@@ -487,6 +489,11 @@ async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any
         "prompt": "Apply the compared phrase ending? This changes one note's duration and keeps the melody's pitches and timing.",
         "commands": [{"name": "midi.replace_notes", "args": result["proposal"]}], "digest": result["revision_before"],
         "label": "Vary the repeated phrase ending", "round": round_no, "calls": [call], "midi_trial": result,
+        "midi_refinement": {
+            "source_fingerprint": result["baseline"]["source_fingerprint"],
+            "candidate_fingerprint": result["candidate"]["render_fingerprint"],
+            "start_beat": 0, "end_beat": result["length_beats"],
+        },
     }}
 
 
@@ -497,19 +504,23 @@ async def _verify_midi_refinement(ctx: dispatch.JobContext, pending: dict[str, A
     if not applied["receipts"]:
         return applied
     result = pending["midi_trial"]
-    proof: dict[str, Any] = {}
+    proof: dict[str, Any] = {"status": "applied_verification_unavailable", "reason": "render_or_readback_unavailable"}
     if final_revision := applied.get("revision_after"):
         try:
             async with asyncio.timeout(max(0., deadline - time.monotonic())):
                 proof = await verify_phrase_ending(ctx.bridge, result, final_revision)
         except (BridgeError, TimeoutError):
             pass
-    summary = {"ok": bool(proof), "applied": True, "verified": bool(proof),
-               "decision": "verified_phrase_ending" if proof else "committed_verification_unavailable",
+    verified = proof["status"] == "verified_applied"
+    summary = {"ok": verified, "applied": True, "verified": verified,
+               "decision": proof["status"],
                "musical_evidence": result["musical_evidence"], "baseline": result["baseline"],
                "candidate": result["candidate"], "final": proof or None, "revision_after": final_revision,
                "receipt_ids": [receipt["command_id"] for receipt in applied["receipts"]]}
-    return {**applied, "messages": [_tool_message(pending["calls"][0], summary)]}
+    return {**applied, "messages": [_tool_message(pending["calls"][0], summary)], "midi_refinement_outcome": summary,
+            **({"result_text": "The MIDI edit was saved, but the final result differs from the approved comparison. "
+                               "Review the edited clip and use Undo if the edit is still your latest action.",
+                "stop": True} if proof["status"] == "applied_verification_mismatch" else {})}
 
 
 async def _project_checkpoint_tool(ctx: dispatch.JobContext, call: dict[str, Any], checkpoints: list[dict[str, Any]]) -> dict[str, Any]:
@@ -708,6 +719,8 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         "pending": None,
         "receipts": list(state.get("receipts") or []) + applied["receipts"],
         "phase": "confirm",
+        **({"stop": True, "result_text": applied["result_text"]} if applied.get("stop") else {}),
+        **({"midi_refinement_outcome": applied["midi_refinement_outcome"]} if applied.get("midi_refinement_outcome") else {}),
     }
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
@@ -1018,6 +1031,7 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
             expected_state_digest=prepared.get("digest") or None,
             batch_id=stable_id(ctx.run_id, f"agent:batch:{round_no}"),
             already_confirmed=confirmed,
+            **({"midi_refinement": prepared["midi_refinement"]} if "midi_refinement" in prepared else {}),
         )
     except BridgeError as exc:
         if exc.code == "unknown_outcome" or await _cancelled(ctx):
@@ -1245,7 +1259,8 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
         text=text, receipts=list(result.get("receipts") or []), summary=text.split("\n", 1)[0][:200],
         usage=merged, phase=result.get("phase") or "agent", latency_ms=dict(ctx.meta.get("latency_ms") or {}),
         details={**({"task_plan": final_plan} if final_plan else {}),
-                 **({"production": result["production_outcome"]} if result.get("production_outcome") else {})},
+                 **({"production": result["production_outcome"]} if result.get("production_outcome") else {}),
+                 **({"midi_refinement": result["midi_refinement_outcome"]} if result.get("midi_refinement_outcome") else {})},
     )
 
 

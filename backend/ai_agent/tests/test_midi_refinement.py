@@ -10,7 +10,9 @@ from ai_agent.composer.refine import repeated_phrase_pairs, vary_repeated_ending
 _BASELINE = {
     "scope": "clip", "project_revision": "before", "trial_clip_id": "clip",
     "range_beats": [0, 8], "sample_rate": 48000, "channels": 2, "frames": 192000,
-    "render_config": "juce_isolated_midi_pcm16_v1", "sha256": "baseline",
+    "render_config": "juce_isolated_midi_pcm16_v2", "sha256": "baseline",
+    "source_fingerprint": "original-state", "render_fingerprint": "original-state", "pcm_layout": "stereo_lr",
+    "pcm_sha256": "baseline",
     "loudness": {"integrated_lufs": -20.0, "true_peak_dbtp": -3.0},
 }
 
@@ -33,13 +35,13 @@ def test_repetition_requires_exact_non_crossing_bars_and_variation_preserves_att
 @pytest.mark.parametrize(("change", "reason"), [
     ({}, None),
     ({"project_revision": "stale"}, "unverified_matching_renders"),
-    ({"sha256": "baseline"}, "candidate_did_not_change_audio"),
+    ({"pcm_sha256": "baseline"}, "candidate_did_not_change_audio"),
     ({"loudness": {"integrated_lufs": None, "true_peak_dbtp": -3}}, "unmeasured_or_silent"),
     ({"loudness": {"integrated_lufs": -22, "true_peak_dbtp": -3}}, "loudness_changed_more_than_one_lu"),
-    ({"loudness": {"integrated_lufs": -20, "true_peak_dbtp": -.5}}, "candidate_worsens_peak_headroom"),
+    ({"loudness": {"integrated_lufs": -20, "true_peak_dbtp": -.5}}, "candidate_exceeds_true_peak_ceiling"),
 ])
 def test_audio_comparison_checks_identity_audibility_loudness_and_peak(change, reason):
-    assert midi_refinement.compare_midi_audio(_BASELINE, {**_BASELINE, "sha256": "candidate", **change}) == reason
+    assert midi_refinement.compare_midi_audio(_BASELINE, {**_BASELINE, "sha256": "candidate", "pcm_sha256": "candidate", "render_fingerprint": "candidate-state", **change}) == reason
 
 
 @pytest.mark.parametrize("changed", ["revision", "steering", "audio"])
@@ -56,7 +58,7 @@ async def test_comparison_drops_proposal_when_evidence_or_request_changes(monkey
     bridge = AsyncMock()
     bridge.snapshot.side_effect = [snapshot, snapshot, final]
     bridge.steering.side_effect = [[], [], ["change direction"] if changed == "steering" else []]
-    trial = {} if changed == "audio" else {**_BASELINE, "sha256": "candidate"}
+    trial = {} if changed == "audio" else {**_BASELINE, "sha256": "candidate", "pcm_sha256": "candidate", "render_fingerprint": "candidate-state"}
     render = AsyncMock(side_effect=[_BASELINE, trial])
     monkeypatch.setattr(midi_refinement, "render_midi_trial", render)
     result = await midi_refinement.choose_phrase_ending(
@@ -66,3 +68,14 @@ async def test_comparison_drops_proposal_when_evidence_or_request_changes(monkey
     assert "applied" not in result or not result["applied"]
     assert render.await_count == 2
     bridge.batch.assert_not_awaited()
+
+
+def test_final_verification_requires_exact_signal_and_virtual_state():
+    trial = {**_BASELINE, "render_fingerprint": "selected", "pcm_sha256": "selected-pcm"}
+    final = {**trial, "project_revision": "new", "sha256": "different file metadata", "source_fingerprint": "selected"}
+    assert midi_refinement.verify_pcm_match(trial, final)["status"] == "verified_applied"
+    same_loudness = {**final, "pcm_sha256": "different signal"}
+    result = midi_refinement.verify_pcm_match(trial, same_loudness)
+    assert result["status"] == "applied_verification_mismatch" and result["differing_fields"] == ["pcm_sha256"]
+    assert midi_refinement.verify_pcm_match(trial, {**final, "render_fingerprint": "another state"})["status"] == "applied_verification_mismatch"
+    assert midi_refinement.verify_pcm_match(trial, {})["status"] == "applied_verification_unavailable"
