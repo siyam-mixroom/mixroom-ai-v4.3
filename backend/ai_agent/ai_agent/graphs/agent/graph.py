@@ -524,12 +524,13 @@ async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any
         result = {"ok": False, "decision": "stale" if exc.code == "stale_state" else "unsupported",
                   "reason": exc.code, "message": exc.message}
     if "proposal" not in result:
-        await _discard_midi_auditions(ctx, clip_id)
-        return {"messages": [_tool_message(call, result)], "midi_refinement_outcome": result}
+        if result.get("render_attempts") != 0:
+            await _discard_midi_auditions(ctx, clip_id)
+        return _finish_unapplied_refinement(call, result)
     if deadline - time.monotonic() < 40.:
         await _discard_midi_auditions(ctx, clip_id)
         refused = {"ok": False, "decision": "budget_exhausted", "reason": "verification_reserve"}
-        return {"messages": [_tool_message(call, refused)], "midi_refinement_outcome": refused}
+        return _finish_unapplied_refinement(call, refused)
     label, prompt = _midi_refinement_prompt(result)
     left, right = result.get("render_window", (0., result["length_beats"]))
     preview = result["candidate"]["preview_ref"]
@@ -552,6 +553,26 @@ async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any
             "preview_ref": preview,
         },
     }}
+
+
+def _finish_unapplied_refinement(call: dict[str, Any], outcome: dict[str, Any]) -> dict[str, Any]:
+    reason = str(outcome.get("reason") or "")
+    if reason == "already_aligned_or_locked":
+        text = "The bass notes were already aligned or protected by the timing constraints. I kept the existing groove."
+    elif outcome.get("decision") == "safe_no_change":
+        text = "No candidate showed a supported improvement within the requested constraints. I kept the original MIDI."
+    else:
+        details = {
+            "incomplete_or_transformed_target": "The selected clip is transformed, muted, or outside the supported note range.",
+            "target_is_not_a_supported_pitched_instrument": "The selected instrument does not support isolated MIDI comparison.",
+            "missing_reliable_kick_mapping": "I could not verify which notes trigger the kick in the reference clip.",
+            "incomplete_midi": "The editor could not supply the complete MIDI needed for comparison.",
+            "verification_reserve": "There was too little time left to compare and verify a change safely.",
+            "isolated_render_timeout": "The isolated render timed out.",
+        }
+        detail = outcome.get("message") or details.get(reason) or "The editor could not verify this comparison."
+        text = f"{detail} The original MIDI is unchanged."
+    return {"messages": [_tool_message(call, outcome)], "midi_refinement_outcome": outcome, "stop": True, "result_text": text}
 
 
 async def _discard_midi_auditions(ctx: dispatch.JobContext, clip_id: str) -> None:

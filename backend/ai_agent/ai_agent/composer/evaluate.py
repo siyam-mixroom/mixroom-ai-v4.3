@@ -8,6 +8,7 @@ from typing import Any
 
 from .harmonic_fit import assess_harmony
 from .models import Candidate, Finding
+from .section_evaluation import compare_cells, occupancy
 from .theory import beats_per_bar, chord_classes, meter_pulses
 
 
@@ -77,6 +78,18 @@ def evaluate(candidate: Candidate, brief: dict[str, Any]) -> dict[str, Any]:
             overlap = sum(round(note.start_beat * 8) in drum_onsets for note in notes)
             metrics["bass_drum_onset_matches"] = overlap
             metrics["bass_kick_alignment"] = round(overlap / len(notes), 3)
+    if brief.get("song_direction") and not track.percussion:
+        own = occupancy(notes, 0., (0., track.length_beats))
+        comparisons = {}
+        for part in related:
+            other = part.get("role")
+            if part.get("reference_only") or not part.get("occupancy") or other in {"drums", None}:
+                continue
+            measured = compare_cells(own, part["occupancy"])
+            if measured:
+                comparisons[other] = measured
+        if comparisons:
+            metrics["part_relationships"] = comparisons
     if source := brief.get("source"):
         expected = Counter(row[0] for row in source["notes"])
         actual = Counter(note.pitch for note in notes)
@@ -129,9 +142,21 @@ def preference_targets(report: dict[str, Any], brief: dict[str, Any]) -> dict[st
     if harmony is not None and (role in {"bass", "chords", "pad", "arp"} or brief.get("refinement_cycles")):
         preferences["measured harmonic fit"] = harmony
     if role == "bass":
-        if metrics.get("bass_kick_alignment") is not None and any(item.get("relation") == "lock_to_groove" for item in brief.get("relationships") or []):
+        if metrics.get("bass_kick_alignment") is not None and (
+                brief.get("lock_bass_to_staged_kick") or any(item.get("relation") == "lock_to_groove" for item in brief.get("relationships") or [])):
             preferences["kick alignment"] = metrics["bass_kick_alignment"]
         preferences["bass polyphony"] = -max(0, metrics["peak_polyphony"] - 1)
+    if (brief.get("song_direction") or {}).get("intended_use") == "background":
+        relations = metrics.get("part_relationships", {})
+        harmonic = "chords" if role == "pad" else "pad"
+        if role in {"chords", "pad"} and harmonic in relations:
+            relation = relations[harmonic]
+            preferences["independent harmonic texture"] = -round(
+                relation["shared_attack_ratio"] * relation["same_pitch_cells"] / max(1, relation["shared_cells"]), 1)
+        if role in {"melody", "lead"} and "chords" in relations:
+            relation = relations["chords"]
+            preferences["separation from chord voicing"] = -round(
+                relation["near_register_cells"] / max(1, relation["shared_cells"]), 1)
     if role in {"chords", "pad"} and metrics.get("voice_leading_motion") is not None:
         preferences["voice-leading motion"] = -metrics["voice_leading_motion"]
     if role in {"melody", "lead"} and metrics.get("large_leap_rate") is not None:

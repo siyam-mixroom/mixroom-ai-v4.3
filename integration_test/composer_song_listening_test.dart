@@ -1,0 +1,114 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:juce_audio_engine/juce_audio_engine.dart';
+import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/screens/audio_editor.dart';
+
+import 'test_harness.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
+      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
+  testWidgets('renders complete disposable song projects in JUCE', (
+    tester,
+  ) async {
+    final manifest = File('$artifacts/native-render-projects.json');
+    final cases = (jsonDecode(await manifest.readAsString()) as List)
+        .cast<Map>();
+    expect(cases.length, inInclusiveRange(1, 16));
+    final root = await Directory.systemTemp.createTemp(
+      'composer-song-listening-',
+    );
+    ProjectManager.setRootDirectoryForTesting(root);
+    try {
+      for (final trial in cases) {
+        final id = trial['id'] as String;
+        final folder = trial['project'] as String;
+        expect(id, matches(r'^[a-z0-9-]+$'));
+        expect(folder, matches(r'^[a-z0-9-]+$'));
+        final project = Directory('${root.path}/$id');
+        await project.create();
+        await for (final source in Directory(
+          '$artifacts/$folder',
+        ).list(recursive: true)) {
+          final relative = source.path.substring('$artifacts/$folder/'.length);
+          final target = '${project.path}/$relative';
+          if (source is Directory) {
+            await Directory(target).create(recursive: true);
+          } else if (source is File) {
+            await File(target).parent.create(recursive: true);
+            await source.copy(target);
+          }
+        }
+        final editor = AudioEditorEvaluationController();
+        await tester.pumpWidget(
+          buildIntegrationTestApp(
+            home: AudioEditorScreen(
+              key: ValueKey(id),
+              mode: 'edit',
+              projectDir: project,
+              isProEntitled: true,
+              evaluationController: editor,
+            ),
+          ),
+        );
+        await tester.runAsync(() async {
+          final deadline = DateTime.now().add(const Duration(seconds: 30));
+          while (!editor.isAttached ||
+              editor.snapshot()['project_ready'] != true) {
+            if (DateTime.now().isAfter(deadline)) fail('Could not open $id.');
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          final clips = (editor.snapshot()['clips'] as List).cast<Map>();
+          expect(clips, hasLength(trial['clips'] as int));
+          expect(
+            clips.map((clip) => clip['instrument_id']).toSet(),
+            (trial['instruments'] as List).toSet(),
+            reason: id,
+          );
+          expect(
+            clips.every((clip) => (clip['midi_notes'] as List).isNotEmpty),
+            isTrue,
+          );
+          final end = clips
+              .map(
+                (clip) =>
+                    (clip['start_ms'] as num) + (clip['length_ms'] as num),
+              )
+              .reduce((a, b) => a > b ? a : b);
+          expect(end, closeTo((trial['seconds'] as num) * 1000, 4), reason: id);
+          final output = await JuceAudioEngine.exportMix(
+            '$artifacts/$id.wav',
+            sampleRate: 48000,
+            wavBitDepth: 24,
+            wavDithering: false,
+          );
+          expect(output, isNotEmpty);
+          expect(await File(output).length(), greaterThan(48));
+          await File('$artifacts/$id.native.json').writeAsString(
+            jsonEncode({
+              'revision': editor.stateDigest,
+              'timeline_seconds': end / 1000,
+              'clips': clips.length,
+              'notes': clips.fold<int>(
+                0,
+                (count, clip) => count + (clip['midi_notes'] as List).length,
+              ),
+            }),
+          );
+        });
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      ProjectManager.setRootDirectoryForTesting(null);
+      await root.delete(recursive: true);
+    }
+  }, skip: artifacts.isEmpty || !Platform.isMacOS);
+}

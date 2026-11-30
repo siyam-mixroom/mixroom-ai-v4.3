@@ -62,8 +62,8 @@ def vary_repeated_ending(notes: list[MidiNote], bar: float, length: float) -> tu
 
 def align_bass_attack(candidate: Candidate, brief: dict[str, Any]) -> Candidate | None:
     """Move one nearby bass attack onto a measured kick, preserving the phrase."""
-    if brief["role"] != "bass" or brief.get("source") or not any(
-        item["relation"] == "lock_to_groove" for item in brief.get("relationships") or []
+    if brief["role"] != "bass" or brief.get("source") or not (
+        brief.get("lock_bass_to_staged_kick") or any(item["relation"] == "lock_to_groove" for item in brief.get("relationships") or [])
     ):
         return None
     kicks = {beat for part in brief["musical_context"].get("parts") or []

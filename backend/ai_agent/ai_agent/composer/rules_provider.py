@@ -169,12 +169,28 @@ def _pitched(brief: dict[str, Any], timeline: list[tuple[float, float, str]], in
              if part.get("role") == "drums" and not part.get("reference_only")]
     groove_sources = [part for part in drums if "lock_to_groove" in (part.get("requested_relations") or [])]
     kicks = sorted({beat for part in groove_sources or drums for beat in part.get("kick_onsets") or []})
+    direction = brief.get("song_direction") or {}
+    background = direction.get("intended_use") == "background"
+    bar = beats_per_bar(project["meter"])
+    boundaries = []
+    cursor = 0.
+    for phrase in direction.get("phrases", []):
+        cursor += phrase["bars"] * bar
+        boundaries.append((cursor, phrase["function"]))
     for index, (start, end, symbol) in enumerate(timeline):
         classes = chord_classes(symbol, project["key"], project["scale"])
         span = end - start
+        function = next((name for edge, name in boundaries if start < edge), "")
         if role in {"chords", "pad"}:
             shape = "pad" if role == "pad" else "spread" if genre in {"rnb", "lofi", "rock"} else "close"
-            previous = voice(classes, 4, shape, ranges, previous, force_bass="/" in symbol)
+            octave = (5 if role == "pad" else 4) if background else 4
+            previous = voice(classes, octave, shape, ranges, previous, force_bass="/" in symbol)
+            if background:
+                # Keep the same harmony but use different attack timing and articulation.
+                onset, gate, level = (.12, .82, .54) if role == "pad" else (0., .48, .68)
+                notes.extend(MidiNote(pitch=pitch, start_beat=start + span * onset, length_beats=span * gate, velocity=level)
+                             for pitch in previous)
+                continue
             offsets = (0., .625) if role == "chords" and genre in {"rnb", "hip_hop"} and brief["density"] == "high" else (0.,)
             notes.extend(MidiNote(pitch=pitch, start_beat=start + span * offset,
                                   length_beats=span * (.90 if len(offsets) == 1 else .33), velocity=.66 if role == "pad" else .75)
@@ -192,6 +208,12 @@ def _pitched(brief: dict[str, Any], timeline: list[tuple[float, float, str]], in
         else:
             tones = (classes[0], classes[(seed + index) % len(classes)], classes[-1])
             offsets = (0., .5, .75) if brief["density"] != "low" else (0., .67)
+            if background:
+                if role == "arp" and (index % 2 == 1 or function in {"rest", "cadence"}):
+                    continue
+                if function == "rest" and index % 2:
+                    continue
+                offsets = (.25,) if function in {"cadence", "variation"} else (.0, .45) if function in {"theme", "repeat"} else (.5, .75)
             hits = [(tones[i], start + span * offset, span * (.16 if i else .4), .78 - i * .07)
                     for i, offset in enumerate(offsets)]
         for pc, onset, duration, velocity in hits:

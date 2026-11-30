@@ -1249,3 +1249,33 @@ async def test_new_accompaniment_follows_verified_piano_without_touching_the_sou
     clip = next(clip for clip in daw.project.clips.values() if clip.row_id == row.row_id)
     assert {note.pitch % 12 for note in clip.notes if note.start_beat == 0} == {9, 0, 4}
     assert {note.pitch % 12 for note in clip.notes if note.start_beat == 2} == {5, 9, 0}
+
+
+@pytest.mark.parametrize(("decision", "reason", "terminal_text"), [
+    ("unsupported", "context_and_tail_exceed_native_budget", "The original MIDI is unchanged."),
+    ("safe_no_change", "already_aligned_or_locked", "I kept the existing groove."),
+])
+async def test_unapplied_verified_refinement_cannot_fall_through_to_replacement(world, monkeypatch, decision, reason, terminal_text):
+    from ai_agent.composer import midi_refinement
+
+    daw, frames, open_bridge, _ = world
+    manifest = daw.manifest()
+    manifest["queries"] = [*manifest["queries"], midi_refinement.MIDI_TRIAL_QUERY]
+
+    async def closed_comparison(*_args, **_kwargs):
+        return {"ok": decision == "safe_no_change", "applied": False, "decision": decision, "reason": reason, "render_attempts": 0}
+
+    monkeypatch.setattr(midi_refinement, "choose_refinement", closed_comparison)
+    script = Scripted([
+        tool_call("refine_midi", {"clip_id": "clip_bass_1", "objective": "phrase_development", "editable": ["velocity"]}, "refine"),
+        tool_call("midi_replace_notes", {"clip_id": "clip_bass_1", "notes": [{"pitch": 48, "start_beat": 0,
+                                                                            "length_beats": 1, "velocity": .7}]}, "replace"),
+    ])
+    before = daw.project.state_digest()
+    bridge = await open_bridge("refinement-closed")
+    result = await run_agent(make_ctx(bridge, daw, script, "refinement-closed", MemorySaver(),
+                                      text="Try an audio-verified MIDI improvement.", manifest=manifest))
+    assert terminal_text in result.text
+    assert result.details["midi_refinement"]["decision"] == decision
+    assert len(script.prompts) == 1 and not any(frame["type"] == "command.exec_batch" for frame in frames)
+    assert daw.project.state_digest() == before and not daw.undo_stack

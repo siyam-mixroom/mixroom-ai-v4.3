@@ -79,6 +79,9 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
                 source_notes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     project = snapshot.get("project") or {}
     tonic, scale, key_known = project_key(project)
+    approved = args.get("approved_project")
+    if approved:
+        tonic, scale, key_known = approved["key"], approved["scale"], True
     meter = project.get("meter") or {"numerator": 4, "denominator": 4}
     meter = {"numerator": int(meter.get("numerator") or 4), "denominator": int(meter.get("denominator") or 4)}
     role = str(args["role"])
@@ -127,7 +130,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
     }
     if source is not None:
         brief["source"] = source
-    for field in ("harmony", "groove", "relationships", "section", "n_candidates"):
+    for field in ("harmony", "groove", "relationships", "section", "n_candidates", "song_direction"):
         if args.get(field) is not None:
             brief[field] = args[field]
     return brief
@@ -162,6 +165,43 @@ def _destination(requested: dict[str, Any] | None, role: str, snapshot: dict[str
         name = str(requested["new_row"].get("name") or name)
     chosen = str(instrument_id) if instrument_id else choose_instrument(manifest, role, tags, hint)
     return {"new_row": {"name": name[:80], "instrument_hint": (hint or chosen or role)[:80]}}, chosen
+
+
+_BACKGROUND_PALETTE = {
+    "chords": ("mixroom.fm_keys", "sfz.vsco.upright_piano"),
+    "pad": ("mixroom.sarah_harmonic",),
+    "bass": ("mixroom.mellow_sub", "mixroom.duck_synth"),
+    "melody": ("mixroom.gentle_pluck", "mixroom.air_pluck"),
+    "lead": ("mixroom.gentle_pluck",),
+    "arp": ("mixroom.air_pluck",),
+    "drums": ("sfz.lmms.electronic_drum_kit", "sfz.virtuosity.mixroom_drum_kit"),
+}
+_HOUSE_PALETTE = {
+    "chords": ("mixroom.house_organ", "mixroom.fm_keys"),
+    "bass": ("mixroom.duck_synth", "mixroom.mellow_sub"),
+    "lead": ("mixroom.neon_lead",),
+    "drums": ("sfz.lmms.electronic_drum_kit",),
+}
+
+
+def choose_song_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint: str, use: str) -> str | None:
+    instruments = {item["instrument_id"]: item for item in manifest.get("instruments", []) if item.get("instrument_id")}
+    normalized = hint.strip().casefold()
+    exact = next((identifier for identifier, item in instruments.items()
+                  if normalized in {identifier.casefold(), str(item.get("name") or "").casefold()}), None)
+    if exact is not None or "." in normalized and " " not in normalized:
+        # An exact catalog choice should not be silently replaced.
+        return choose_instrument(manifest, role, tags, exact) if exact is not None else None
+    generic = {"keys", "soft keys", "warm keys", "chords", "pad", "warm pad", "bass", "round bass",
+               "soft percussion", "drums", "melody", "lead", "arp", ""}
+    wanted = _HOUSE_PALETTE.get(role, ()) if "house" in tags else _BACKGROUND_PALETTE.get(role, ()) if use == "background" else ()
+    if normalized in generic:
+        for identifier in wanted:
+            item = instruments.get(identifier)
+            if item is not None and item.get("playable_pitch_ranges") and (
+                    role != "drums" or {"kick", "snare"} <= drum_lane_pitches(item).keys()):
+                return identifier
+    return choose_instrument(manifest, role, tags, hint)
 
 
 def choose_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint: str) -> str | None:

@@ -50,7 +50,11 @@ def validate(spec: dict[str, Any], brief: dict[str, Any], manifest: dict[str, An
     errors: list[str] = []
     kind = (spec.get("notation") or {}).get("kind")
     expected = _ROLE_KIND.get(brief.get("role") or spec.get("role") or "")
-    if kind != expected:
+    if kind == "phrases":
+        phrases = spec["notation"]["phrases"]
+        if any(item.get("notation", {}).get("kind") not in {None, expected, "rest"} for item in phrases):
+            errors.append(f"phrase notation does not match role {brief.get('role')}")
+    elif kind != expected:
         errors.append(f"notation {kind} does not match role {brief.get('role')}")
     if kind == "samples":
         errors.append("sample placement is not available yet")
@@ -66,7 +70,7 @@ def validate(spec: dict[str, Any], brief: dict[str, Any], manifest: dict[str, An
         bundle = render(spec, brief, instrument)
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
         return Validation(False, errors + [f"notation could not be rendered: {exc}"])
-    checked = validate_notes(bundle["notes"], brief, manifest, instrument, pitched=kind in _PITCHED)
+    checked = validate_notes(bundle["notes"], brief, manifest, instrument, pitched=expected in _PITCHED)
     checked.errors[:0] = errors + contract_problems("GeneratedMusicBundle", bundle)
     checked.ok = not checked.errors
     return checked
@@ -118,7 +122,9 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
         if constraints.get("diatonic_only") and in_key < 1:
             errors.append(f"the part includes pitches outside the explicitly requested {project['key']} {project['scale']}")
     role = brief["role"]
-    if pitched and role in {"bass", "chords", "pad", "arp"}:
+    harmony_roles = {"bass", "chords", "pad", "arp"}
+    background_motif = role in {"melody", "lead"} and (brief.get("song_direction") or {}).get("intended_use") == "background"
+    if pitched and (role in harmony_roles or background_motif):
         if brief.get("harmony_origin") in {"explicit", "approved_plan"}:
             spans = harmony_spans(brief["harmony"], _length(brief))
         elif any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):
@@ -127,7 +133,10 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
         else:
             spans = []
         duration_fit = assess_harmony(validated, spans, project)
-        if conflict := next((item for item in duration_fit["tensions"] if item["kind"] == "prominent_unresolved_tension"), None):
+        conflict = next((item for item in duration_fit["tensions"] if item["kind"] == "prominent_unresolved_tension"), None)
+        ratio = duration_fit["chord_tone_duration_ratio"]
+        sustained_mismatch = ratio is not None and ratio < .25 and duration_fit["compared_note_beats"] >= 4.
+        if conflict and (role in harmony_roles or sustained_mismatch):
             errors.append(f"the {role} at beat {conflict['start_beat']:g} does not fit the requested {conflict['chord']} "
                           f"for {conflict['duration_beats']:g} sounding beats")
     return Validation(not errors, errors, [note.model_dump() for note in validated], in_key, per_bar)
