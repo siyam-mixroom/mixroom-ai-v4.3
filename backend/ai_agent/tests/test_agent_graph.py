@@ -633,7 +633,7 @@ async def test_waveform_production_retains_agent_control_only_for_requested_foll
     assert json.loads(result["messages"][0].content)["status"] == "completed"
 
 
-async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(world):
+async def test_produce_approval_uses_the_session_language_and_bound_instruments(world):
     daw, frames, open_bridge, _ = world
     saver = MemorySaver()
     genres: list[str] = []
@@ -648,7 +648,7 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
         assert body["plan"]["tempo_bpm"] == 80 and body["plan"]["style"][0] == "lofi"
         assert body["plan"]["sections"] == [{"name": "Loop A", "bars": 4, "new_parts": ["drums", "bass"], "repeats": []}]
         assert not [frame for frame in frames if frame.get("type") == "ask.user"]
-        return tool_call("ask_user", {"question": "A dusty lo-fi loop at 80 BPM in A minor. Build it?",
+        return tool_call("ask_user", {"question": "Собрать этот план?",
                                       "options": ["Build it", "Make it slower", "Cancel"]}, "c-ask")
 
     def build(messages):
@@ -694,7 +694,7 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
     assert genres == [""]
     asked = await wait_for(frames, "ask.user")
     assert asked["kind"] == "approve_plan"
-    assert asked["prompt"] == "A dusty lo-fi loop at 80 BPM in A minor. Build it?"
+    assert asked["prompt"] == "Build Lo-fi loop at 80 BPM?\nInstruments\nDrums — Lo-fi Kit, Bass — Sub Bass"
     assert [option["option_id"] for option in asked["options"]] == ["approve", "cancel"]
     assert asked["allow_free_text"] is True
     assert asked["plan"]["title"] == "Lo-fi loop"
@@ -744,7 +744,10 @@ async def test_a_typed_change_revises_the_plan_and_closing_the_question_cancels(
 
     async def planner(request):
         revisions.append(request.revision)
-        return _plan()
+        plan = _plan()
+        if request.revision:
+            plan["sections"][0]["parts"].append({"role": "chords", "row_name": "Keys", "instrument_hint": "Electric Piano"})
+        return plan
 
     def ask_first(messages):
         assert _result(messages, "c-produce")["status"] == "plan_ready"
@@ -768,7 +771,7 @@ async def test_a_typed_change_revises_the_plan_and_closing_the_question_cancels(
     await run_agent(make_ctx(bridge, daw, model, "run-revise", saver, text="a lofi beat", planner=planner))
     await resume_agent(answer(make_ctx(bridge, daw, model, "run-revise", saver, planner=planner), {"kind": "text", "text": "add a piano"}))
     asked = await wait_for(frames, "ask.user", count=2)
-    assert asked["prompt"] == "Now with a piano. Build it?"
+    assert asked["prompt"] == "Build Lo-fi loop at 80 BPM?\nInstruments\nDrums — Lo-fi Kit, Bass — Sub Bass, Keys — Electric Piano"
     done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-revise", saver, planner=planner), {"kind": "cancel"}))
     assert revisions == ["", "add a piano"]
     assert done.text.startswith("Cancelled.")

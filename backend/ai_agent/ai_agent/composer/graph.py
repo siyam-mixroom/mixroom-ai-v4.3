@@ -111,7 +111,10 @@ async def realize_commands(
         except ValueError as exc:
             return [], f"I couldn't use the musical references. {exc}"
         if brief.get("harmony"):
-            brief["harmony_origin"] = "plan" if share_new_row else "explicit"
+            if share_new_row:
+                brief["harmony_origin"] = "approved_plan" if args.get("approved_harmony") else "plan"
+            else:
+                brief["harmony_origin"] = "explicit"
         brief["musical_context"] = await build_context(brief, snapshot, read_notes, args.get("staged_parts"))
         if missing := brief["musical_context"].get("missing_references"):
             return [], f"I couldn't read the requested MIDI references within the project limits: {', '.join(missing)}."

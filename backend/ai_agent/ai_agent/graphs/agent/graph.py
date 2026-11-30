@@ -719,18 +719,31 @@ def route_after_tools(state: AgentState) -> str:
 
 
 async def ask(state: AgentState) -> dict[str, Any]:
-    """Show the model's own question and answers; the user taps one, types one, or cancels."""
+    """Show a grounded song approval or the model's clarification question."""
     call = (state.get("pending") or {})["call"]
     args = call.get("args") or {}
     labels = [str(label).strip()[:80] for label in args.get("options") or [] if str(label).strip()][:5]
     options = [{"option_id": f"o{index + 1}", "label": label} for index, label in enumerate(labels)]
     waiting = state.get("plan_pending") or {}
+    plan = waiting.get("plan") or {}
+    prompt = str(args.get("question") or "").strip()
     if waiting:
         options = [{"option_id": "approve", "label": "Build it"}, {"option_id": "cancel", "label": "Cancel"}]
+    if plan.get("kind") == "song":
+        locale = _cfg()["ctx"].locale.split("-")[0]
+        question, instrument_heading, build, cancel = {
+            "ko": ("{title}을(를) {tempo:g} BPM으로 만들까요?", "악기", "만들기", "취소"),
+            "ja": ("{title}を{tempo:g} BPMで作成しますか？", "楽器", "作成", "キャンセル"),
+        }.get(locale, ("Build {title} at {tempo:g} BPM?", "Instruments", "Build it", "Cancel"))
+        prompt = question.format(title=plan["title"], tempo=plan["project"]["tempo_bpm"])
+        instruments = [f'{row["row_name"]} — {row["instrument_name"]}' for row in plan.get("rows", []) if row.get("instrument_name")]
+        if instruments:
+            prompt += f"\n{instrument_heading}\n" + ", ".join(instruments)
+        options = [{"option_id": "approve", "label": build}, {"option_id": "cancel", "label": cancel}]
     answer = interrupt({
         "question_id": stable_id(_cfg()["ctx"].run_id, f"ask:{state.get('tool_rounds')}:{call['id']}"),
         "kind": "approve_plan" if waiting else "clarify",
-        "prompt": str(args.get("question") or "").strip()[:600],
+        "prompt": prompt[:600],
         "options": options,
         "allow_free_text": bool(waiting) or bool(args.get("allow_free_text", True)) or not options,
         "plan": waiting.get("plan"),
@@ -907,7 +920,7 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
             "ok": True,
             "status": "plan_ready",
             "plan": plan_brief(plan),
-            "next": "Nothing has changed yet. Show this plan to the user with ask_user in your own words, with answers that fit it, "
+            "next": "Nothing has changed yet. Call ask_user to show the approved-plan preview, "
                     "then call produce_decide with their choice.",
         }
         return {
@@ -964,6 +977,7 @@ def plan_brief(plan: dict[str, Any]) -> dict[str, Any]:
         brief["title"] = plan.get("title")
         brief["style"] = plan.get("style_tags") or []
         brief["mood"] = plan.get("mood_tags") or []
+        brief["instruments"] = {row["row_name"]: row["instrument_name"] for row in plan.get("rows", []) if row.get("instrument_name")}
         brief["sections"] = [
             {
                 "name": section.get("name"),

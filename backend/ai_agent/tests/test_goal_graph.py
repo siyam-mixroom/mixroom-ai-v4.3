@@ -294,6 +294,43 @@ async def test_master_render_fallback_does_not_drive_edits_or_claim_a_preview(wo
     assert "LUFS" not in done.text and "local_unrendered" not in done.text
 
 
+@pytest.mark.parametrize("final_peak", [-1.4, -.9])
+async def test_live_master_peak_sequence_gets_one_verified_safety_trim(world, monkeypatch, final_peak):
+    daw, frames, open_bridge = world
+    run_id = "master-safety-trim"
+    bridge = await open_bridge(run_id)
+    manifest = daw.manifest()
+    manifest["queries"].append("analysis.peak_trial")
+    query = bridge.query
+    sequence = [(0.1, -14.3), (0.2, -15.5), (-0.9, -16.7), (final_peak, -17.3)]
+    measured = []
+
+    async def measure(name, args, **kwargs):
+        if name != "analysis.master":
+            return await query(name, args, **kwargs)
+        peak, lufs = sequence[len(measured)]
+        start, end = args["range"]["start_beat"], args["range"]["end_beat"]
+        revision = daw.project.state_digest()
+        measured.append(revision)
+        return {"analysis": {"waveform": {
+            "project_revision": revision, "scope": "master", "range_beats": [start, end],
+            "sha256": "a" * 64, "loudness": {"integrated_lufs": lufs, "true_peak_dbtp": peak},
+            "sample_rate": 48000, "channels": 2, "frames": int((end - start) * 60 / 80 * 48000),
+        }}}
+
+    monkeypatch.setattr(bridge, "query", measure)
+    job = ctx(bridge, daw, lambda _: _plan(), run_id, MemorySaver(), text="Make a loop", manifest=manifest)
+    assert (await run_goal(job)).waiting_user
+    job.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(job)
+    assert len(set(measured)) == 4
+    stages = [frame["commands"] for frame in frames if frame.get("label") == "Master the song"]
+    assert [{command["args"]["delta_db"] for command in stage} for stage in stages] == [{-1.2}, {-1.3}, {-.6}]
+    assert outcome.details["audio_verification"]["highest_true_peak_dbtp"] == final_peak
+    assert outcome.details["status"] == ("completed" if final_peak <= -1 else "partial")
+    assert outcome.details["arrangement_verification"]["complete"]
+
+
 async def test_two_parts_on_a_new_row_share_that_row(world):
     daw, _, open_bridge = world
     bridge = await open_bridge("run-shared-row")

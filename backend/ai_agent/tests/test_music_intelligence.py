@@ -8,7 +8,8 @@ from ai_agent.composer.density import adapt_density
 from ai_agent.composer.harmonic_fit import assess_harmony
 from ai_agent.composer.models import MidiNote, MidiTrack
 from ai_agent.composer.project_evaluation import evaluate_project_midi
-from ai_agent.composer.render import render
+from ai_agent.composer.render import drum_lane_pitches, render
+from ai_agent.composer.rules_provider import RulesProvider
 from ai_agent.composer.validate import validate_notes
 
 PROJECT = {"meter": {"numerator": 4, "denominator": 4}, "key": "C", "scale": "major"}
@@ -23,8 +24,9 @@ def brief(role, length=4):
 
 
 @pytest.mark.parametrize("role", ["bass", "chords", "pad", "arp"])
-def test_explicit_harmony_measures_sustained_and_delayed_dissonance(role):
-    request = {**brief(role, 8), "harmony_origin": "explicit",
+@pytest.mark.parametrize("origin", ["explicit", "approved_plan"])
+def test_required_harmony_measures_sustained_and_delayed_dissonance(role, origin):
+    request = {**brief(role, 8), "harmony_origin": origin,
                "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "C"}, {"chord": "G"}]}}
 
     def validate(events):
@@ -37,6 +39,35 @@ def test_explicit_harmony_measures_sustained_and_delayed_dissonance(role):
     assert validate([note(60, 0, 1)]).ok
     request["harmony_origin"] = "inferred"
     assert validate([note(60, 2, 5)]).ok
+
+
+@pytest.mark.parametrize("names", [
+    {"27": "Bass Drum Tone Min", "36": "Bass Drum Default", "38": "Snare Drum Default", "42": "Closed Hi-Hat", "46": "Open Hi-Hat Default"},
+    {"27": "Drum & Bass Kick", "36": "House Kick", "38": "Hip-Hop Snare", "42": "Closed Hi-Hat", "46": "Open Hi-Hat"},
+    {"35": "Acoustic Bass Drum", "36": "Bass Drum 1", "38": "Acoustic Snare", "42": "Closed Hi-Hat", "46": "Open Hi-Hat"},
+])
+async def test_stock_kit_aliases_work_in_notation_and_rules(names):
+    kit = {"instrument_id": "stock_drum_kit", "playable_pitch_ranges": [[35, 46]], "note_names": names}
+    lanes = drum_lane_pitches(kit)
+    assert {key: lanes[key] for key in ("kick", "snare", "hat_closed", "hat_open")} == {
+        "kick": 36, "snare": 38, "hat_closed": 42, "hat_open": 46,
+    }
+    assert 27 not in lanes.values()
+    request = {**brief("drums"), "brief_id": "drums", "project_digest": "revision",
+               "project": {**PROJECT, "tempo_bpm": 120}, "target": {"start_beat": 0, "length_bars": 1, "destination": {}},
+               "constraints": {"instrument_id": kit["instrument_id"]}}
+    for kick in ("kick", names["36"]):
+        spec = {"notation": {"kind": "drums", "drums": {"steps_per_bar": 16,
+                "lanes": {kick: "x...............", "snare": "....x..........."}}}}
+        assert [event["pitch"] for event in render(spec, request, kit)["notes"]] == [36, 38]
+    candidate = await RulesProvider().generate(request, {"instruments": [kit]}, time_budget=1)
+    assert {event.pitch for event in candidate.tracks[0].notes} == {36, 38}
+
+
+def test_named_kit_without_snare_does_not_invent_one():
+    assert drum_lane_pitches({"note_names": {"36": "Bass Drum Default"}}, fallback=True) == {
+        "bass_drum_default": 36, "kick": 36,
+    }
 
 
 def test_harmonic_duration_counts_only_measured_sounding_overlap():
