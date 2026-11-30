@@ -805,4 +805,6 @@ transaction semantics and evaluation gates in this ADR continue to apply.
 
 V3 MIDI transaction coverage also exercises the prepared executor used by V4. Composer V2 connects to that executor through V4 command delivery. [Composer V2 architecture](../composer_v2/COMPOSER_V2_ARCHITECTURE.md)
 
+The V4 MIDI refinement adapter supplies an audition-grant check to the existing prepared executor. It runs immediately before the undoable note replacement. Ordinary V3 actions enter that executor without an audition grant. [V4 transaction contract](0004-unified-agent-runtime.md)
+
 The V4 adapter opts into deferred mix materialization inside the editor transaction so playable MIDI can supply native signal evidence. V3 callers continue to use imported-audio eligibility. See the [production reliability report](../composer_v2/PRODUCTION_RELIABILITY.md).

@@ -54,3 +54,18 @@ The [implementation and experiment record](MUSIC_INTELLIGENCE_V2.md) describes t
 | Hosted model | The native runner checks requested outcomes and saves a structured success or failure report. All eight OpenAI task/budget runs remain pending separate spending authorization. |
 | Human preference | The twelve-excerpt pilot and anonymous ratings form are ready. There are zero human judgments. At least three independent listeners are needed for the pilot. |
 | Platforms and semantic inference | The comparison path is a local macOS debug capability. Mobile, release builds and actual semantic inference remain unverified. |
+
+## Music Intelligence V2.1.1
+
+| Finding | Closure and evidence |
+|---|---|
+| Preview lifetime | Apply checks the identical active grant synchronously before the undoable write. The native closure fixture discards it after asynchronous validation and expects a durable stale refusal, zero writes and the same Undo depth. Ordinary expiry, decline and scoped preview isolation retain their existing tests. |
+| Row analysis cache | The solo render uses content-addressed input files, a bound timeline window and resolved routing and automation. The closure fixture tests same-size and same-mtime replacement and a curve change with the old project revision unchanged. |
+| Operator eligibility | Python covers overlapping phrase and bass timing proposals with viable accents and equivalent fractional clip origins, including protected on-grid attacks. Native phrase and bass variants exercise those paths with real JUCE. |
+| Search results | `comparison_unavailable` preserves failure and attempt evidence. A valid complete search can keep the original. A verified earlier alternative can remain eligible after an interrupted search with partial evidence disclosed. The final render reservation and one Undo remain in place. |
+| Deterministic profile | Default Upright Piano is the target and the default acoustic kit is supported as reference or context. Native fixtures exercise EQ 3-Band, Gain, overlapping audio, fades, normalization and automation. The retained window ends within 25.9 seconds. Chord voicing requires simultaneous non-overlapping triads. |
+| Live model and reports | House requires a measured fresh native signal for each verified bass and drum row. Offline tests execute the real predicate and exercise missing, stale, silent and failed evidence. Reports save bounded teardown diagnostics and durable recorded model usage. The eight-run matrix and the two additional real-model probes await separately authorized spend. |
+| Human preference | Version 2 of the blind pilot validates its corpus, JSON schema and independent coverage per excerpt. There are zero human submissions. Three listeners per excerpt are required for collection completeness. |
+| Platform and semantic inference | macOS debug is the verified comparison environment. macOS release, iOS, Android and actual semantic inference remain unverified and retain their release or research gates. |
+
+See the [V2.1.1 test and artifact record](TEST_REPORT.md#music-intelligence-v211-closure) for executed commands, revisions and exact outcomes.

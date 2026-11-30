@@ -3420,6 +3420,8 @@ For the combined native test, start disposable loopback Postgres and Redis, migr
 
 ## Composer V2 verification
 
+Run V2.1.1 macOS comparison fixtures serially and separate from the full Flutter suite. The closure scenario pauses approval after asynchronous validation, discards the grant, then requires a durable stale receipt and no write. It also measures an ordinary row before and after same-path replacement and a resolved automation edit. Preserve the raw logs and capture index when diagnosing timing, state or teardown failures. [Current acceptance and reproduction](composer_v2/TEST_REPORT.md)
+
 Run `test_composer_v2.py` for MIDI preservation, source safety, seeded rendering and candidate selection. The opt-in macOS full-stack case exercises the local MIDI-LLM provider and the native transaction. [Composer V2 fixtures and commands](composer_v2/TEST_REPORT.md)
 
 The native V4 `two_minutes` fixture uses disposable PostgreSQL and Redis, scripted model responses and an actual debug JUCE render. Its reproduction command and evidence assertions are in the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

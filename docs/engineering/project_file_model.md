@@ -1430,3 +1430,5 @@ archive and recovery formats still apply.
 Generated MIDI reaches saved projects through verified create or replacement commands. Composition candidates and WAV measurement data live outside the project file, and the editor persists the selected edit through its normal save path. [Composer V2 architecture](composer_v2/COMPOSER_V2_ARCHITECTURE.md)
 
 V4 mix eligibility is derived from the active editor and its bounded render. Imported media and editable MIDI retain their existing project representation. The production checkpoint references only verified project revisions and placement receipts. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
+
+MIDI audition grants live in memory and reference disposable WAV files. Approval requires the grant to remain active when the editor writes the notes. Measured row results depend on source content identity, so replacing audio under its existing project path triggers a fresh check. [V2.1.1 render identity](composer_v2/MUSIC_INTELLIGENCE_V2.md#v21-existing-midi-refinement)

@@ -218,3 +218,60 @@ The JSON reporters, comparison output and native logs are under the local `music
 | Vlog, cinematic, house and preserve | Pending for all four | Pending for all four |
 
 No provider spend was incurred by these checks. The [V2.1 hosted procedure](MUSIC_INTELLIGENCE_V2.md#v21-hosted-smoke-procedure) gives the eight commands and requires authorized per-run and overall estimated caps. Release, mobile and real semantic evaluation retain their independent gates.
+
+## Music Intelligence V2.1.1 closure
+
+Reviewed branch source `cb2005a7d07697f151143e8734198d9d0d7de697` matched the remote. The runtime changes are in `ee0a9f508ff867990d88580c3556e328d3872ec8`, with listening import validation from `0455225f`. The initial native attempt exposed a mismatch with how default SFZ parameters are populated during load and a fixture assumption about the project's assigned row ID. The gate compares against the catalog defaults and the fixture looks up the actual backing row. The successful serial rerun began with the working implementation on `cb2005a7`. The final grant routing check was in place for the chord and closure builds. The processor assertion in the closure build is recorded in `aa0ce5d1`. All cases used disposable projects with no provider traffic. The older repository-wide Flutter failures are tracked separately from this work.
+
+The environment used arm64 macOS 27.2.1 (`26B131`), Xcode 27.2 (`27B52`), Flutter 3.47.4, Dart 3.13.3, Python 3.12.16, FFmpeg 9.0.2, loopback PostgreSQL 16.16 and Redis 7.4.12. The local evaluation directory is `~/Desktop/MixRoom/composer-v2-evaluation/music-intelligence-v2-1-closure`.
+
+### Offline execution
+
+| Check | Result |
+|---|---|
+| `AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=0 uv run --locked pytest -q -rs` from `backend/ai_agent` | 459 passed and 9 subtests passed. The 19 skips cover 16 native scenarios, optional NumPy, hosted provider smoke and an optional Redis replica. |
+| Backend venv `python -m pytest -q backend/llm_proxy/tests` from the repository root | 506 passed and 547 subtests passed with dummy AWS credentials and metadata access disabled. |
+| `flutter test --no-pub --reporter json test/ai_agent_*_test.dart test/ai_v3_*_test.dart test/ai_chat_draft_while_thinking_contract_test.dart test/assistant_action_flow_test.dart` | 492 passed and 4 skipped. All test identities and outcomes match `cb2005a7`. |
+| `flutter test --no-pub --reporter json` | 4,599 passed, 28 skipped, 17 assertion failures and 9 errors in 239.31 seconds. All identities and outcomes match the recorded `cb2005a7` baseline after normalizing time-dependent Invitation Destination labels. There were no new failures or missing tests. |
+| `make lint typecheck contracts docs-check knowledge-check patterns-check` | Python type checking found 0 errors and 0 warnings. Ruff, schemas, generated Dart identifiers, knowledge and documentation checks passed. |
+| `alembic upgrade head` and `alembic current` | Fresh disposable PostgreSQL migrated to `0009 (head)`. |
+| `dart tool/check_ai_ip_boundary.dart` and documentation freshness against `cb2005a7` | Both checks passed. The regression artifact index excludes the transient CocoaPods version stamp. |
+
+### Native reproduction
+
+Run native cases separately from the broader Flutter tests. Supply a loopback disposable `_test` database, loopback Redis, absolute waveform executables, and the arm64 JUCE and FFmpeg frameworks. This run set `MIXROOM_DYLIB_FALLBACK_DIR` to the existing build's `Mixroom.app/Contents/Frameworks` in the sibling worktree. Use a new capture directory. Leave provider keys unset or blank for this script.
+
+```sh
+cd backend/ai_agent
+mkdir -p "$CAPTURE_DIR"
+OPENAI_API_KEY= ANTHROPIC_API_KEY= GOOGLE_API_KEY= \
+  AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 AI_AGENT_NATIVE_HOSTED_OPENAI=0 \
+  AI_AGENT_NATIVE_MIDI_PILOT=1 AI_AGENT_NATIVE_MIDI_CAPTURE="$CAPTURE_DIR" \
+  AI_AGENT_NATIVE_LOG="$LOG_DIR/native-{scenario}.log" \
+  AI_AGENT_WAVEFORM_PYTHON="$PWD/.venv/bin/python" \
+  AI_AGENT_WAVEFORM_FFMPEG="$(command -v ffmpeg)" \
+  uv run --locked pytest -vv -rP tests/test_ws_storage_integration.py \
+  -k 'real_native and (peak or midi_phrase_v21 or midi_bass_v21 or midi_chord_v21 or midi_stale_v21)'
+```
+
+The suite uses scripted tool requests through the actual Flutter editor, gateway, worker, Redis, PostgreSQL and JUCE. The comparison examples require repeatable baseline PCM, the exact approved candidate notes and PCM after Apply, one persisted command batch and one Undo. The offline tests separately verify unavailable baseline and first-candidate failures, a partial search with a usable candidate, technical rejection, stale state, cancellation and exhausted budget. The hosted house predicate rejects absent, failed, silent, stale and out-of-window row measurements even when bass and drum placements exist.
+
+### Native examples and artifact index
+
+All three families passed four variants each. The first variant in each family is shown below. MIDI onsets are clip-local. The common windows, complete before/candidate/final/Undo notes, approval and command receipts, decoded PCM and artifact hashes are indexed in `artifact-index.json` under the evaluation directory. `native-captures-recheck` holds the original measurements, note snapshots and waveform files.
+
+| Family | Native before → approved → observed edit | Baseline → approved = final PCM prefix | Approval and durable batch ID |
+|---|---|---|---|
+| Phrase fallback | The full-beat notes at 5 and 6 could not be delayed without overlap. Velocities `.55/.55` became `.47/.63` with pitches, starts and durations preserved. The committed velocities matched exactly. | `5907c8a320f5b034` → `e84b7eb03db04f6c` | `11906faa-ac9f-5b1e-9d43-d72e2e956aa0` / `59bd90fd-f4af-5514-8e97-fde0d8a2b9c3` |
+| Bass and kick | The target starts at project beat 4.1. Two attacks at clip beats `6/7` moved to `5.9/6.9`, bringing them to project beats `10/11`. The kick clip remained unchanged and the committed attacks matched exactly. | `a5f4cfe876b83f2a` → `8a251bb82adc9213` | `a7a1a693-1e75-5fc1-92b6-459ed3aa14af` / `7d4c3bcc-3e39-57ff-911f-cd96a85d71e7` |
+| Chord voicing | MIDI pitch `43` moved to `55` at beat 0, with the lowest pitch, note onset, length and velocity preserved. The applied voicing matched the approved triad. | `0872ca4314942927` → `59002b5d018f5934` | `7f22ef7e-f9d5-5a5f-a845-9d5159bca4a4` / `a7f38bad-8e29-5a18-ab17-7250a3beb48c` |
+
+The backing row first produced WAV prefix `e106bcad1e7b6fd0`, then `b65915a9c701bc51` after replacement at the same path with the same length and modification time. Restoring the bytes reproduced the original WAV. Editing the resolved row gain curve produced `2b935197377d60d4` under the same editor revision. The same native project had active EQ 3-Band and Gain with saved `volume=.57`. Its `row-evidence.json` records the measured artifacts and processor settings.
+
+The serial pytest command passed all five scenarios in 566.73 seconds. After a valid approval, the race fixture paused after the source and artifact checks, discarded the grant, then resumed. Batch `18821321-e206-584e-b117-eae0bfe9931b` recorded `stale_state` and zero command receipts. There was no new Undo entry. The other stale refusals covered normalization, crossfade, same-path replacement and ordinary lost preview. A decline issued no command. The fixture injected a candidate measurement failure and recorded `comparison_unavailable` after two attempts. A silent target over unchanged backing used three renders including the baseline and kept the original. The 28-second target returned `context_and_tail_exceed_native_budget` before a render. Each decision and its receipts are in `midi_stale_v21/verification.json`.
+
+### Listening and hosted gates
+
+The versioned blind pilot was regenerated from all twelve current comparisons. The public corpus ID is `fa8abaffaf414f79df3e4174c18b0e52bd2cf23f4c96a2693ece50d5be092506`. JavaScript syntax and every manifest SHA-256 were checked against the 24 raw and 24 level-matched WAVs. The new answer key is private and the V2.1 pilot remains at its original path. `no-human-ratings.json` reports zero judgments, all twelve excerpts missing, and `pilot_complete=false`. Collection requires three independent submissions per excerpt. Judgments that cannot be scored may still leave insufficient preference evidence. Unseen material remains a separate quality gate.
+
+The original eight OpenAI budget runs and the focused bass/kick and chord-voicing probes are prepared and pending. Both configured token ceilings were confirmed directly in the backend settings without invoking a model. The proposed estimated caps are USD 4 for the original eight runs and USD 1 for the two focused runs, at USD 0.50 each. No paid calls or human ratings were collected. [Authorized commands and prerequisites](MUSIC_INTELLIGENCE_V2.md#v21-hosted-smoke-procedure)
