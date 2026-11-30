@@ -1560,6 +1560,7 @@ class JuceAudioEngine {
     bool preserveRealtimePlayback = false,
     double timelineStartSeconds = 0.0,
     double? analysisDurationSeconds,
+    bool analysisWithProjectHistory = false,
     int? isolatedRowGainId,
     double? isolatedRowGainUi,
   }) async {
@@ -1580,6 +1581,7 @@ class JuceAudioEngine {
           'timelineStartSeconds': timelineStartSeconds,
           if (analysisDurationSeconds != null)
             'analysisDurationSeconds': analysisDurationSeconds,
+          if (analysisWithProjectHistory) 'analysisWithProjectHistory': true,
           if (isolatedRowGainId != null && isolatedRowGainUi != null) ...{
             'isolatedRowGainId': isolatedRowGainId,
             'isolatedRowGainUi': isolatedRowGainUi,

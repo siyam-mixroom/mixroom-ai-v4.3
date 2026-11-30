@@ -4,19 +4,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/ai_agent/ai_agent_midi_render_state.dart';
 
 void main() {
-  test('canonical capture ignores map insertion order and retains audio values', () {
-    final state = {
-      'clip': {'gain': 1.0, 'fade': .1},
-      'window': [0.0, 4.0],
-    };
-    expect(aiRenderFingerprint(state), aiRenderFingerprint({
-      'window': [0.0, 4.0],
-      'clip': {'fade': .1, 'gain': 1.0},
-    }));
-    expect(aiRenderFingerprint(state), isNot(aiRenderFingerprint({
-      ...state, 'clip': {'gain': 2.0, 'fade': .1},
-    })));
-  });
+  test(
+    'canonical capture ignores map insertion order and retains audio values',
+    () {
+      final state = {
+        'clip': {'gain': 1.0, 'fade': .1},
+        'window': [0.0, 4.0],
+      };
+      expect(
+        aiRenderFingerprint(state),
+        aiRenderFingerprint({
+          'window': [0.0, 4.0],
+          'clip': {'fade': .1, 'gain': 1.0},
+        }),
+      );
+      expect(
+        aiRenderFingerprint(state),
+        isNot(
+          aiRenderFingerprint({
+            ...state,
+            'clip': {'gain': 2.0, 'fade': .1},
+          }),
+        ),
+      );
+    },
+  );
 
   test('same-length replacement with preserved modification time changes the identity', () async {
     final root = await Directory.systemTemp.createTemp('midi-render-assets');

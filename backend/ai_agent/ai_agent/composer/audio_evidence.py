@@ -66,6 +66,10 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
             or any(not _hash(report.get(key)) for key in ("source_fingerprint", "render_fingerprint", "pcm_sha256"))
             or report.get("pcm_layout") != ("mono" if channels == 1 else "stereo_lr")
             or (args.get("source_fingerprint") and args["source_fingerprint"] != report["source_fingerprint"])
+            or (args.get("retain_preview") is True and (
+                not isinstance(report.get("preview_ref"), str) or not 1 <= len(report["preview_ref"]) <= 128
+                or type(report.get("preview_expires_at_ms")) is not int
+            ))
         ):
             continue
         data["waveform"] = {**report, "scope": scope, "run_id": run_id, "query_id": query_id}

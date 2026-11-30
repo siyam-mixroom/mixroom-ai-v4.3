@@ -16,6 +16,7 @@ from ...bridge.daw_bridge import DawBridge
 from ...composer.audio_evidence import MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY
 from ...composer.brief import ROLES
 from ...composer.motifs import KINDS
+from ...composer.refinement_operators import RefinementRequest
 from ...config import get_settings
 from ...contracts import Contracts, get_contracts
 from ...docs.search import DocStore
@@ -37,6 +38,7 @@ PROJECT_COMPARE = "project_compare"
 EVALUATE_MIDI = "evaluate_midi"
 REFINE_TRUE_PEAK = "refine_true_peak"
 REFINE_MIDI = "refine_midi"
+VERIFY_MIDI_REFINEMENT = "verify_midi_refinement"
 RESUME_PRODUCTION = "resume_production"
 
 _COMPOSITION = get_contracts().schemas["composition.schema.json"]["$defs"]
@@ -275,14 +277,21 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
                            coroutine=_not_called, func=None),
         ])
     available = set(manifest.get("commands") or [])
+    if {MIDI_TRIAL_QUERY, "project.snapshot", "clip.notes"} <= set(manifest.get("queries") or []):
+        tools.append(StructuredTool(
+            name=VERIFY_MIDI_REFINEMENT,
+            description="Read-only retry of unavailable audio verification for a committed MIDI refinement in this conversation. Never replays the edit.",
+            args_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
     if mutable and "midi.replace_notes" in available and {MIDI_TRIAL_QUERY, "project.snapshot", "clip.notes"} <= set(manifest.get("queries") or []):
         tools.append(StructuredTool(
             name=REFINE_MIDI,
-            description=("When the user requests a variation of a repetitive melody, test a different phrase ending in offline audio. "
-                         "Works on one short, complete MIDI clip starting at beat zero. Preserves the pitches, onsets, and unrelated tracks. "
-                         "Pass the clip ID from evaluate_midi or the project snapshot."),
-            args_schema={"type": "object", "properties": {"clip_id": {"type": "string", "minLength": 1, "maxLength": 128}},
-                         "required": ["clip_id"], "additionalProperties": False},
+            description=("Compare requested improvements to one existing MIDI clip using isolated local audio. "
+                         "Choose exactly one requested objective and the allowed dimensions. Phrase and anchor beats are project beats. "
+                         "Use a complete read-only kick clip for bass alignment. For a style question or deliberately repeated groove, "
+                         "leave it unchanged. The original remains available at approval."),
+            args_schema=RefinementRequest.model_json_schema(),
             coroutine=_not_called, func=None,
         ))
     if mutable and "midi.create_clip" in available:

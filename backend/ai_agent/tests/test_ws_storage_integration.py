@@ -184,8 +184,44 @@ _HOSTED_REQUESTS = {
     "vlog": "Make a nice 2m background music for my YouTube vlog video.",
     "cinematic": "Create a 30-second emotional cinematic piano and strings piece.",
     "house": "Generate an energetic house loop with a bassline and drums.",
-    "preserve": "Improve this existing arrangement without replacing its main melody.",
+    "preserve": "Improve the repeated melody using accents. Keep the melody's pitches and attacks and leave the unrelated audio intact.",
 }
+
+
+_V21_REQUESTS = {
+    "midi_phrase_v21": "Develop the repeated melody with accents, keeping all pitches and attacks.",
+    "midi_bass_v21": "Bring the selected bass attacks closer to the kick without changing the pitches or the kick.",
+    "midi_chord_v21": "Open up the crowded low chords with octave voicing while locking the bass voice.",
+}
+_STALE_V21 = "Prepare a MIDI variation for the "
+
+
+def _native_v21(tools, request):
+    if "refine_midi" in tools:
+        result = json.loads(tools["refine_midi"].content)
+        if request.startswith(_STALE_V21):
+            assert not result.get("applied"), result
+            return AIMessage(content="Kept the original after the preview changed.")
+        assert result.get("decision") == "verified_applied" and result["applied"], result
+        assert result["final"]["pcm_sha256"] == result["candidate"]["pcm_sha256"]
+        assert result["final"]["render_fingerprint"] == result["candidate"]["render_fingerprint"]
+        assert result["baseline"]["pcm_sha256"] != result["final"]["pcm_sha256"]
+        assert 2 <= result["search"]["render_attempts"] <= 4, result
+        return AIMessage(content="Verified the approved MIDI variation.")
+    if "evaluate_midi" not in tools:
+        return _native_call("evaluate_midi", {"scope": "clip", "clip_id": "midi_target"}, "evaluate-source")
+    material = json.loads(tools["evaluate_midi"].content)
+    assert material["ok"] and material["evaluated_parts"] == 1, material
+    args = {"clip_id": "midi_target"}
+    if request.startswith(_V21_REQUESTS["midi_bass_v21"]):
+        args.update(objective="bass_kick", editable=["onset"], reference_clip_ids=["kick_reference"])
+    elif request.startswith(_V21_REQUESTS["midi_chord_v21"]):
+        args.update(objective="chord_voicing", editable=["octave"], preservation={"lock_bass_voice": True})
+    else:
+        args.update(objective="phrase_development", editable=["velocity"])
+        if not request.startswith(_STALE_V21):
+            args["phrase_range"] = {"start_beat": 8, "end_beat": 12}
+    return _native_call("refine_midi", args, "iso-v21")
 
 
 def _native_phrase(tools, request, effects):
@@ -211,10 +247,11 @@ def _native_phrase(tools, request, effects):
     assert finding["clip_id"] == clip_id and finding["beats"] == [4.0], finding
     assert finding["coverage"]["scope"] == "full_clip"
     if "refine_midi" not in tools:
-        return _native_call("refine_midi", {"clip_id": clip_id}, "phrase-compare")
+        return _native_call("refine_midi", {"clip_id": clip_id, "objective": "phrase_development", "editable": ["velocity"],
+                                          "phrase_range": {"start_beat": 4, "end_beat": 8}}, "phrase-compare")
     result = json.loads(tools["refine_midi"].content)
     assert result["ok"] and result["applied"] and result["verified"], result
-    assert result["musical_evidence"]["before"] == 1 and result["musical_evidence"]["after"] == 0
+    assert result["musical_evidence"]["improvement"] >= .06
     assert result["baseline"]["pcm_sha256"] != result["candidate"]["pcm_sha256"]
     assert result["candidate"]["pcm_sha256"] == result["final"]["pcm_sha256"]
     assert result["candidate"]["render_fingerprint"] == result["final"]["render_fingerprint"]
@@ -401,6 +438,8 @@ class ScriptedNative(ScriptedTempo):
                     return _native_peak(tools, request=message.content, effects=self.effects)
                 if message.content in {_PHRASE_EQ, _PHRASE}:
                     return _native_phrase(tools, message.content, self.effects)
+                if isinstance(message.content, str) and message.content.startswith((*_V21_REQUESTS.values(), _STALE_V21)):
+                    return _native_v21(tools, message.content)
                 if message.content == _DENSE_MIDI:
                     if "compose" in tools:
                         result = json.loads(tools["compose"].content)
@@ -878,7 +917,8 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
 @pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak",
-                                     "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "hosted_acceptance"])
+                                     "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "hosted_acceptance",
+                                     *_V21_REQUESTS, "midi_stale_v21"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     if scenario == "hosted_acceptance":
         if os.environ.get("AI_AGENT_NATIVE_HOSTED_OPENAI") != "1":
@@ -897,10 +937,17 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     hosted = scenario == "hosted_acceptance"
     hosted_case = os.environ.get("AI_AGENT_NATIVE_HOSTED_CASE", "")
     hosted_cap = 0.0
-    midi_capture = os.environ.get("AI_AGENT_NATIVE_MIDI_CAPTURE") if scenario == "phrase_refinement" else None
+    hosted_assets = None
+    pilot = scenario in _V21_REQUESTS and os.environ.get("AI_AGENT_NATIVE_MIDI_PILOT") == "1"
+    midi_capture = os.environ.get("AI_AGENT_NATIVE_MIDI_CAPTURE") if scenario in _V21_REQUESTS | {"phrase_refinement": ""} else None
     if midi_capture:
         path = Path(midi_capture)
-        assert path.is_absolute() and await asyncio.to_thread(lambda: path.is_dir() and not any(path.iterdir()))
+        assert path.is_absolute()
+        if scenario in _V21_REQUESTS:
+            path = path / scenario
+            await asyncio.to_thread(path.mkdir)
+            midi_capture = str(path)
+        assert await asyncio.to_thread(lambda: path.is_dir() and not any(path.iterdir()))
     if hosted:
         from ai_agent.llm.registry import get_registry
 
@@ -917,10 +964,13 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         hosted_details["registry_sha256"] = hashlib.sha256(json.dumps(routing, sort_keys=True).encode()).hexdigest()
         hosted_details["effective_estimated_cost_cap_usd"] = hosted_cap
         hosted_details["effective_token_cap"] = settings.agent_token_budget
+        report_path = Path(os.environ["AI_AGENT_NATIVE_HOSTED_REPORT"])
+        hosted_assets = report_path.with_name(report_path.stem + "-artifacts")
+        await asyncio.to_thread(hosted_assets.mkdir)
     if scenario == "midi_llm" and (os.environ.get("AI_AGENT_NATIVE_MIDI_LLM") != "1" or device != "macos"):
         pytest.skip("requires opt-in local MIDI-LLM and macOS")
     waveform_tools = {name: os.environ.get(name) for name in ("AI_AGENT_WAVEFORM_PYTHON", "AI_AGENT_WAVEFORM_FFMPEG")}
-    needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement"}
+    needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "midi_stale_v21", *_V21_REQUESTS}
     if needs_waveform and (device != "macos" or not all(waveform_tools.values())):
         pytest.skip("requires macOS and explicit paths to the local waveform tools")
     hosts = {"localhost", "127.0.0.1", "::1"}
@@ -939,6 +989,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     native_requests = {}
     production_outcomes = {}
     refinement_outcomes = {}
+    repeat_controls = {}
 
     async def before_midi():
         if scenario == "standard" and not interrupted.is_set():
@@ -970,6 +1021,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         outcome = await handler(ctx)
         if production := (outcome.details or {}).get("production"):
             production_outcomes[ctx.run_id] = production
+        if refinement := (outcome.details or {}).get("midi_refinement"):
+            refinement_outcomes[ctx.run_id] = refinement
         return outcome
 
     async def scripted(ctx):
@@ -978,6 +1031,16 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         native_requests[ctx.run_id] = text
         if "four-beat MIDI clip" in text:
             interrupted_run = ctx.run_id
+        if scenario in _V21_REQUESTS:
+            from ai_agent.composer.midi_refinement import render_midi_trial
+
+            snapshot = await ctx.bridge.snapshot()
+            start = 7.0 if scenario == "midi_phrase_v21" else 3.0
+            reports = [await render_midi_trial(ctx.bridge, "midi_target", snapshot["state_digest"], 13.5, start=start)
+                       for _ in range(2)]
+            repeat_controls[ctx.run_id] = reports
+            assert reports[0]["pcm_sha256"] == reports[1]["pcm_sha256"]
+            assert reports[0]["render_fingerprint"] == reports[1]["render_fingerprint"]
         return await configure(ctx, run_agent)
 
     async def scripted_resume(ctx):
@@ -1000,7 +1063,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
 
     async def drop_first_receipt(session, raw):
         frame = json.loads(raw)
-        if (hosted or scenario in {"peak", "phrase_refinement"}) and frame.get("type") == "query.result":
+        if (hosted or scenario in {"peak", "phrase_refinement", "midi_stale_v21", *_V21_REQUESTS}) and frame.get("type") == "query.result":
             result = frame.get("result") or {}
             if isinstance(result, dict) and ("analysis" in result or "state_digest" in result):
                 peak_query_reports.append({"snapshot": result.get("state_digest"),
@@ -1072,18 +1135,20 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         with await asyncio.to_thread(capture.open, "wb") as output:
             app = await asyncio.create_subprocess_exec(
                 "flutter", "test", "--no-pub", "-d", device, "--timeout",
-                "8m" if hosted else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes"} else "2m",
+                "8m" if hosted or pilot else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21"} else "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
                 f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
                 *([f"--dart-define=AI_AGENT_HOSTED_CASE={hosted_case}",
-                   f"--dart-define=AI_AGENT_HOSTED_REQUEST={_HOSTED_REQUESTS[hosted_case]}"] if hosted else []),
+                   f"--dart-define=AI_AGENT_HOSTED_REQUEST={_HOSTED_REQUESTS[hosted_case]}",
+                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARTIFACTS={hosted_assets}"] if hosted else []),
                 *([f"--dart-define={key}={value}" for key, value in waveform_tools.items()] if needs_waveform else []),
                 *([f"--dart-define=AI_AGENT_NATIVE_MIDI_CAPTURE={midi_capture}"] if midi_capture else []),
+                *(["--dart-define=AI_AGENT_NATIVE_MIDI_PILOT=true"] if pilot else []),
                 *([f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=terminate"]
                   if scenario == "restart" else []),
                 "integration_test/ai_agent_full_stack_test.dart", cwd=_REPO_ROOT, stdout=output, stderr=asyncio.subprocess.STDOUT,
             )
-            result = await asyncio.wait_for(app.wait(), timeout=650 if hosted else 480)
+            result = await asyncio.wait_for(app.wait(), timeout=650 if hosted or pilot else 480)
             log = (await asyncio.to_thread(capture.read_text))[-7000:]
             if scenario == "restart":
                 assert result != 0 and (tmp_path / "terminated-before-chat-save").exists(), log
@@ -1124,7 +1189,12 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             hosted_details.update(report)
             hosted_details["command_receipts"] = command_receipts
             hosted_details["approval_receipts"] = approval
-            hosted_details["technical_completion"] = "completed" if run.status == "done" and result == 0 else "failed"
+            hosted_details["technical_completion"] = "completed" if run.status == "done" else "failed"
+            refinement = refinement_outcomes.get(run_id, {})
+            if hosted_case == "preserve":
+                hosted_details["refinement"] = refinement
+                if refinement.get("decision") in {"safe_no_change", "unsupported"}:
+                    hosted_details["task_outcome"] = refinement["decision"]
             assert result == 0, log
             assert calls and all(call.provider == "openai" for call in calls)
             assert report["status"] == "done", report
@@ -1141,9 +1211,22 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                          and part["range_beats"][1] > part["range_beats"][0]}
                 hosted_details["verified_roles"] = sorted(roles)
                 assert {"bass", "drums"} <= roles, report
+                after = json.loads(await asyncio.to_thread((hosted_assets / "after.json").read_text))
+                clip_map = {clip["clip_id"]: clip for clip in after["clips"]}
+                scoped = {item["row_id"]: item.get("analysis", {}).get("waveform")
+                          for item in (after.get("row_audio") or {}).get("rows", [])}
+                for role in ("bass", "drums"):
+                    clips = {clip_id for part in placement["parts"] if part["role"] == role for clip_id in part["clip_ids"]}
+                    assert clips <= clip_map.keys()
+                    assert sum(len(clip_map[clip_id].get("midi_notes", [])) for clip_id in clips) >= 2
+                    measured = [scoped[clip_map[clip_id]["row_id"]] for clip_id in clips
+                                if scoped.get(clip_map[clip_id]["row_id"])]
+                    hosted_details.setdefault("scoped_audibility", {})[role] = {
+                        "measured": len(measured), "audible": any(item.get("loudness", {}).get("integrated_lufs") is not None for item in measured),
+                    }
+                    if measured:
+                        assert hosted_details["scoped_audibility"][role]["audible"]
             else:
-                refinement = refinement_outcomes.get(run_id, {})
-                hosted_details["refinement"] = refinement
                 decision = refinement.get("decision")
                 hosted_details["task_outcome"] = decision if decision in {"safe_no_change", "unsupported"} else "failed"
                 assert decision == "verified_applied", report
@@ -1153,6 +1236,37 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert await delivery.receipt(run_id, choice["question_id"]) == choice
                 assert refinement["candidate"]["pcm_sha256"] == refinement["final"]["pcm_sha256"]
             hosted_details["task_outcome"] = "success"
+            return
+        if scenario in _V21_REQUESTS:
+            count = 4 if pilot else 1
+            assert len(command_receipts) == len(approval) == len(refinement_outcomes) == count
+            records = []
+            for variant, (edit, choice) in enumerate(zip(command_receipts, approval, strict=True)):
+                run_id = edit["run_id"]
+                evidence = refinement_outcomes[run_id]
+                assert edit["ok"] and choice["run_id"] == run_id
+                assert await delivery.receipt(run_id, edit["batch_id"]) is not None
+                assert await delivery.receipt(run_id, choice["question_id"]) == choice
+                assert evidence["decision"] == "verified_applied" and evidence["observed"]["render_range"][0] > 0
+                assert native_requests[run_id] == f"{_V21_REQUESTS[scenario]} Fixture {variant}."
+                assert evidence["search"]["render_attempts"] <= 4
+                records.append({"variant": variant, "request": native_requests[run_id], "evidence": evidence,
+                                "repeat_controls": repeat_controls[run_id], "receipt": edit, "approval": choice})
+            if midi_capture:
+                def write_evidence():
+                    Path(midi_capture, "verification.json").write_text(json.dumps(records, indent=2, allow_nan=False))
+
+                await asyncio.to_thread(write_evidence)
+            print("Verified V2.1 comparison evidence:", json.dumps(records))
+            return
+        if scenario == "midi_stale_v21":
+            refused = {native_requests[item["run_id"]]: item for item in command_receipts}
+            for action in ("normalize", "crossfade", "asset", "expire"):
+                receipt = refused[f"{_STALE_V21}{action} regression."]
+                assert not receipt["ok"] and receipt["error"]["code"] == "stale_state", receipt
+                assert not receipt.get("receipts")
+            assert f"{_STALE_V21}decline regression." not in refused
+            assert len(approval) == 5
             return
         if scenario == "phrase_refinement":
             effect, edit = command_receipts
@@ -1165,13 +1279,13 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             async with db.session() as session:
                 finished = await session.get(Run, edit["run_id"])
                 assert finished and finished.terminal_frame and finished.terminal_frame["text"] == "Verified the varied phrase ending."
-            baseline, candidate, final = [report["waveform"] for report in peak_query_reports
-                                         if (report["waveform"] or {}).get("render_config") == "juce_isolated_midi_pcm16_v2"]
+            proof = refinement_outcomes[edit["run_id"]]
+            baseline, candidate, final = (proof[key] for key in ("baseline", "candidate", "final"))
             assert baseline["project_revision"] == candidate["project_revision"] != final["project_revision"]
-            assert baseline["sha256"] != candidate["sha256"] == final["sha256"]
-            assert [report["frames"] / report["sample_rate"] for report in (baseline, candidate, final)] == [4.0] * 3
+            assert baseline["pcm_sha256"] != candidate["pcm_sha256"] == final["pcm_sha256"]
+            assert [report["frames"] / report["sample_rate"] for report in (baseline, candidate, final)] == [3.25] * 3
             print("MIDI phrase fixture (baseline, candidate, final):",
-                  [{key: report[key] for key in ("sha256", "loudness")} for report in (baseline, candidate, final)])
+                  [{key: report[key] for key in ("sha256", "pcm_sha256", "loudness")} for report in (baseline, candidate, final)])
             return
         if scenario == "peak":
             effect, calibration, trim = command_receipts
@@ -1286,9 +1400,15 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                     Run.user_text == "This write must be blocked.")) is None
     finally:
         if hosted:
-            hosted_details["artifacts"] = {
-                "native_log": await asyncio.to_thread(artifact, capture),
-            }
+            def record_artifacts():
+                if hosted_assets is None:
+                    return {"native_log": artifact(capture)}
+                receipt_path = hosted_assets / "delivery-receipts.json"
+                receipt_path.write_text(json.dumps({"commands": command_receipts, "approvals": approval}, indent=2))
+                return {"native_log": artifact(capture),
+                        "captures": [artifact(path) for path in sorted(hosted_assets.iterdir()) if path.is_file()]}
+
+            hosted_details["artifacts"] = await asyncio.to_thread(record_artifacts)
         if app is not None and app.returncode is None:
             app.terminate()
             await app.wait()

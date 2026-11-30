@@ -20,7 +20,9 @@ String aiRenderFingerprint(Object value) => sha256
 
 /// A capture caches each asset once across both virtual and source fingerprints.
 /// Each new capture rehashes mutable files even when their size and mtime agree.
-Future<Map<String, String>> aiRenderAssetVersions(Iterable<String> paths) async {
+Future<Map<String, String>> aiRenderAssetVersions(
+  Iterable<String> paths,
+) async {
   final assets = <String, String>{};
   var bytes = 0;
   for (final path in paths.toSet()) {

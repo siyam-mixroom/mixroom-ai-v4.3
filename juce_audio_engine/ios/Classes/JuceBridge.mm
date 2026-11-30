@@ -4812,6 +4812,9 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     NSNumber *analysisDurationSeconds = settings[@"analysisDurationSeconds"];
     if ([analysisDurationSeconds isKindOfClass:[NSNumber class]])
         options.analysisDurationSeconds = [analysisDurationSeconds doubleValue];
+    NSNumber *analysisWithProjectHistory = settings[@"analysisWithProjectHistory"];
+    if ([analysisWithProjectHistory isKindOfClass:[NSNumber class]])
+        options.analysisWithProjectHistory = [analysisWithProjectHistory boolValue];
     NSString *clipSnapshotJson = settings[@"clipSnapshotJson"];
     if ([clipSnapshotJson isKindOfClass:[NSString class]] && clipSnapshotJson.length > 0)
         options.clipSnapshotJson = juceStringFromNSString(clipSnapshotJson);

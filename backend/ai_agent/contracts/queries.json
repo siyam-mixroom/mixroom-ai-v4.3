@@ -91,6 +91,7 @@
           "operation": {"enum": ["render", "check", "discard"]},
           "source_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "retain_preview": {"type": "boolean"},
+          "verification": {"type": "boolean"},
           "end_beat": {"type": "number", "exclusiveMinimum": 0},
           "notes": {"anyOf": [
             {"type": "null"},

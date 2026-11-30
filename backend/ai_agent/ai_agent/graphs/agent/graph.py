@@ -51,6 +51,7 @@ from .tools import (
     REFINE_MIDI,
     REFINE_TRUE_PEAK,
     RESUME_PRODUCTION,
+    VERIFY_MIDI_REFINEMENT,
     AgentTools,
     agent_tools,
 )
@@ -86,6 +87,7 @@ class AgentState(TypedDict, total=False):
     peak_refinement_attempted: bool
     midi_refinement_attempted: bool
     midi_refinement_outcome: dict[str, Any] | None
+    midi_verification_retry: dict[str, Any] | None
     production_record: dict[str, Any] | None
     production_outcome: dict[str, Any] | None
     active_run_id: str
@@ -327,13 +329,33 @@ async def tools(state: AgentState) -> dict[str, Any]:
         if applied.get("snapshot_text") is not None:
             update["snapshot_text"] = applied["snapshot_text"]
         return update
+    if first := next((call for call in calls if call["name"] == VERIFY_MIDI_REFINEMENT), None):
+        retry = state.get("midi_verification_retry")
+        if (len(calls) != 1 or not retry or state.get("midi_refinement_attempted")
+                or not any(tool.name == VERIFY_MIDI_REFINEMENT for tool in kit.tools)
+                or operations + 3 > settings.agent_tool_operations):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "decision": "no_read_only_verification_pending"})}
+        from ...composer.midi_refinement import verify_phrase_ending
+
+        remaining = cfg["started"] + settings.agent_turn_timeout_seconds - time.monotonic()
+        try:
+            async with asyncio.timeout(max(0., min(45., remaining))):
+                proof = await verify_phrase_ending(ctx.bridge, retry["trial"], retry["revision"])
+        except (BridgeError, TimeoutError):
+            proof = {"status": "applied_verification_unavailable"}
+        decision = proof["status"]
+        report = {"ok": decision == "verified_applied", "decision": decision, "applied": True,
+                  "receipt_ids": retry["receipt_ids"], "final": proof}
+        return {**update, "messages": [_tool_message(first, report)], "tool_operations": operations + 3,
+                "midi_refinement_attempted": True, "midi_refinement_outcome": report,
+                "midi_verification_retry": retry if decision == "applied_verification_unavailable" else None}
     if first := next((call for call in calls if call["name"] == REFINE_MIDI), None):
         if (len(calls) != 1 or state.get("plan_pending") or state.get("midi_refinement_attempted")
-                or operations + 10 > settings.agent_tool_operations
+                or operations + 16 > settings.agent_tool_operations
                 or not any(tool.name == REFINE_MIDI for tool in kit.tools)):
             return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "midi_refinement_unavailable_or_budgeted"})}
         update["midi_refinement_attempted"] = True
-        update["tool_operations"] = operations + 10
+        update["tool_operations"] = operations + 16
         timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
         return {**update, **await _prepare_midi_refinement(ctx, first, rounds, deadline=cfg["started"] + timeout)}
     for name, kind, why in (
@@ -464,37 +486,87 @@ async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], roun
 
 async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any],
                                    round_no: int, *, deadline: float) -> dict[str, Any]:
-    from ...composer.midi_refinement import choose_phrase_ending
+    from pydantic import ValidationError
 
-    clip_id = (call.get("args") or {}).get("clip_id")
+    from ...composer.midi_refinement import choose_refinement
+    from ...composer.refinement_operators import RefinementRequest
+
+    args = call.get("args") or {}
+    clip_id = args.get("clip_id")
     if not isinstance(clip_id, str) or not 0 < len(clip_id) <= 128:
         return {"messages": [_tool_message(call, {"ok": False, "error": "invalid_clip_id"})]}
     try:
-        async with asyncio.timeout(min(85., max(0., deadline - time.monotonic()))):
-            result = await choose_phrase_ending(ctx.bridge, ctx.manifest, clip_id, ctx.meta.get("steering_seen") or [])
+        request = RefinementRequest.model_validate(args)
+        # Cap preparation separately and reserve time for commit and one final
+        # native render. Background approval waiting does not buy more renders.
+        preparation_deadline = min(time.monotonic() + 85., deadline - 40.)
+        if preparation_deadline - time.monotonic() < 5.:
+            result = {"ok": False, "decision": "budget_exhausted", "reason": "verification_reserve"}
+        else:
+            async with asyncio.timeout_at(preparation_deadline):
+                seen = ctx.meta.get("steering_seen") or []
+                result = await choose_refinement(ctx.bridge, ctx.manifest, request, seen, deadline=preparation_deadline)
+    except ValidationError as exc:
+        result = {"ok": False, "decision": "unsupported", "reason": exc.errors()[0]["msg"]}
     except TimeoutError:
-        result = {"ok": False, "error": "isolated_render_timeout"}
+        result = {"ok": False, "decision": "budget_exhausted", "reason": "isolated_render_timeout"}
     except BridgeError as exc:
         if await _cancelled(ctx):
             raise
-        result = {"ok": False, "error": exc.code, "message": exc.message}
+        result = {"ok": False, "decision": "stale" if exc.code == "stale_state" else "unsupported",
+                  "reason": exc.code, "message": exc.message}
     if "proposal" not in result:
-        return {"messages": [_tool_message(call, result)]}
-    if time.monotonic() >= deadline:
-        return {"messages": [_tool_message(call, {"ok": False, "error": "run_time_limit"})]}
+        await _discard_midi_auditions(ctx, clip_id)
+        return {"messages": [_tool_message(call, result)], "midi_refinement_outcome": result}
+    if deadline - time.monotonic() < 40.:
+        await _discard_midi_auditions(ctx, clip_id)
+        refused = {"ok": False, "decision": "budget_exhausted", "reason": "verification_reserve"}
+        return {"messages": [_tool_message(call, refused)], "midi_refinement_outcome": refused}
+    label, prompt = _midi_refinement_prompt(result)
+    left, right = result.get("render_window", (0., result["length_beats"]))
+    preview = result["candidate"]["preview_ref"]
+    options = [
+        {"option_id": "confirm", "label": "Apply", "preview_ref": preview},
+        {"option_id": "cancel", "label": "Keep original", "preview_ref": result["baseline"]["preview_ref"]},
+    ]
     # Preserve the existing durable approval for full MIDI-note replacement.
     # Only the already compared candidate and its exact revision can be applied.
     return {"pending": {
         "kind": "confirm", "question_id": stable_id(ctx.run_id, f"midi-refine:{round_no}"),
-        "prompt": "Apply the compared phrase ending? This changes one note's duration and keeps the melody's pitches and timing.",
+        "prompt": prompt, "options": options,
+        "preview_expiry_ms": min(result[name]["preview_expires_at_ms"] for name in ("baseline", "candidate")),
         "commands": [{"name": "midi.replace_notes", "args": result["proposal"]}], "digest": result["revision_before"],
-        "label": "Vary the repeated phrase ending", "round": round_no, "calls": [call], "midi_trial": result,
+        "label": label, "round": round_no, "calls": [call], "midi_trial": result,
         "midi_refinement": {
             "source_fingerprint": result["baseline"]["source_fingerprint"],
             "candidate_fingerprint": result["candidate"]["render_fingerprint"],
-            "start_beat": 0, "end_beat": result["length_beats"],
+            "start_beat": left, "end_beat": right,
+            "preview_ref": preview,
         },
     }}
+
+
+async def _discard_midi_auditions(ctx: dispatch.JobContext, clip_id: str) -> None:
+    from ...composer.audio_evidence import MIDI_TRIAL_QUERY
+
+    try:
+        await ctx.bridge.query(MIDI_TRIAL_QUERY, {"clip_id": clip_id, "expected_state_digest": "discard",
+                               "end_beat": 1, "notes": None, "operation": "discard"}, timeout_s=2.)
+    except BridgeError:
+        # The editor also expires its local artifacts independently.
+        pass
+
+
+def _midi_refinement_prompt(result: dict[str, Any]) -> tuple[str, str]:
+    objective = result["objective"]
+    title, preservation = {
+        "phrase_development": ("Develop the phrase", "Pitches and note count stay the same."),
+        "bass_kick": ("Refine bass against the kick", "Bass pitches, note count and the kick reference stay the same."),
+        "chord_voicing": ("Refine the chord voicing", "Chord pitch classes, attacks, durations and velocities stay the same."),
+    }[objective]
+    changed = len(result["musical_evidence"]["changed_note_indices"])
+    return title, (f"Apply the compared MIDI variation? {title} with changes to {changed} note(s). {preservation} "
+                   "The audio passed the render checks. The musical comparison is heuristic.")
 
 
 async def _verify_midi_refinement(ctx: dispatch.JobContext, pending: dict[str, Any], applied: dict[str, Any],
@@ -502,7 +574,14 @@ async def _verify_midi_refinement(ctx: dispatch.JobContext, pending: dict[str, A
     from ...composer.midi_refinement import verify_phrase_ending
 
     if not applied["receipts"]:
-        return applied
+        await _discard_midi_auditions(ctx, pending["midi_trial"]["proposal"]["clip_id"])
+        message = applied["messages"][0]
+        reason = json.loads(message.content) if isinstance(message.content, str) else {}
+        status = ("stale" if reason.get("error") in {"stale_state", "steered"} else
+                  "cancelled" if reason.get("declined") else "unsupported")
+        outcome = {**reason, "decision": status, "applied": False}
+        return {**applied, "messages": [_tool_message(pending["calls"][0], outcome)],
+                "midi_refinement_outcome": outcome}
     result = pending["midi_trial"]
     proof: dict[str, Any] = {"status": "applied_verification_unavailable", "reason": "render_or_readback_unavailable"}
     if final_revision := applied.get("revision_after"):
@@ -514,10 +593,14 @@ async def _verify_midi_refinement(ctx: dispatch.JobContext, pending: dict[str, A
     verified = proof["status"] == "verified_applied"
     summary = {"ok": verified, "applied": True, "verified": verified,
                "decision": proof["status"],
+               **{key: result[key] for key in ("objective", "observed", "constraints", "search", "evidence_limits") if key in result},
                "musical_evidence": result["musical_evidence"], "baseline": result["baseline"],
                "candidate": result["candidate"], "final": proof or None, "revision_after": final_revision,
                "receipt_ids": [receipt["command_id"] for receipt in applied["receipts"]]}
+    retry = ({"trial": result, "revision": final_revision, "receipt_ids": summary["receipt_ids"]}
+             if proof["status"] == "applied_verification_unavailable" and final_revision else None)
     return {**applied, "messages": [_tool_message(pending["calls"][0], summary)], "midi_refinement_outcome": summary,
+            "midi_verification_retry": retry,
             **({"result_text": "The MIDI edit was saved, but the final result differs from the approved comparison. "
                                "Review the edited clip and use Undo if the edit is still your latest action.",
                 "stop": True} if proof["status"] == "applied_verification_mismatch" else {})}
@@ -692,23 +775,28 @@ async def confirm(state: AgentState) -> dict[str, Any]:
     pending = dict(state.get("pending") or {})
     answer = interrupt({
         "question_id": pending.get("question_id") or "confirm",
-        "kind": "confirm_destructive",
+        "kind": "pick_candidate" if pending.get("preview_expiry_ms") else "confirm_destructive",
         "prompt": pending.get("prompt") or "Apply this change?",
-        "options": CONFIRM_OPTIONS,
+        "options": pending.get("options") or CONFIRM_OPTIONS,
         "allow_free_text": False,
     })
     ctx: dispatch.JobContext = _cfg()["ctx"]
-    if not is_confirmed(answer):
-        declined = {"ok": False, "declined": True, "message": "The user said no. Nothing changed."}
-        messages = _answer_calls(pending.get("calls") or [], declined) + [AIMessage(content=CANCELLED)]
-        return {"messages": messages, "pending": None, "stop": True, "result_text": CANCELLED, "phase": "confirm"}
+    expired = bool(pending.get("midi_trial") and (
+        not pending.get("preview_expiry_ms") or time.time() * 1000 >= pending["preview_expiry_ms"]
+    ))
+    if expired or not is_confirmed(answer):
+        text = "The MIDI audition expired. The original is unchanged." if expired else CANCELLED
+        declined = {"ok": False, "declined": True, "decision": "stale" if expired else "cancelled", "message": text}
+        messages = _answer_calls(pending.get("calls") or [], declined) + [AIMessage(content=text)]
+        return {"messages": messages, "pending": None, "stop": True, "result_text": text, "phase": "confirm",
+                **({"midi_refinement_outcome": declined} if pending.get("midi_trial") else {})}
     if pending.get("midi_trial"):
         cfg = _cfg()
         settings = get_settings()
         timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
         deadline = cfg["started"] + timeout
         budget_reason = cfg["usage"].limit_reason()
-        if time.monotonic() >= deadline or budget_reason:
+        if deadline - time.monotonic() < 35. or budget_reason:
             return {"pending": None, **await limit({**state, "budget_reason": budget_reason or "The run reached its time limit."})}
         applied = await _apply(ctx, pending, confirmed=True)
         applied = await _verify_midi_refinement(ctx, pending, applied, deadline=deadline)
@@ -719,6 +807,7 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         "pending": None,
         "receipts": list(state.get("receipts") or []) + applied["receipts"],
         "phase": "confirm",
+        **({"midi_verification_retry": applied["midi_verification_retry"]} if "midi_verification_retry" in applied else {}),
         **({"stop": True, "result_text": applied["result_text"]} if applied.get("stop") else {}),
         **({"midi_refinement_outcome": applied["midi_refinement_outcome"]} if applied.get("midi_refinement_outcome") else {}),
     }

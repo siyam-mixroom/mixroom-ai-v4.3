@@ -79,3 +79,50 @@ def test_final_verification_requires_exact_signal_and_virtual_state():
     assert result["status"] == "applied_verification_mismatch" and result["differing_fields"] == ["pcm_sha256"]
     assert midi_refinement.verify_pcm_match(trial, {**final, "render_fingerprint": "another state"})["status"] == "applied_verification_mismatch"
     assert midi_refinement.verify_pcm_match(trial, {})["status"] == "applied_verification_unavailable"
+
+
+@pytest.mark.parametrize(("render_failure", "deadline_seconds", "decision", "attempts"), [
+    (False, 60., "candidate_selected", 4),
+    (True, 60., "safe_no_change", 2),
+    (False, 1., "budget_exhausted", 0),
+])
+async def test_candidate_search_counts_failed_attempts_reserves_final_and_keeps_baseline(
+    monkeypatch, render_failure, deadline_seconds, decision, attempts,
+):
+    from time import monotonic
+
+    from ai_agent.bridge.daw_bridge import BridgeError
+    from ai_agent.composer.refinement_operators import RefinementRequest
+
+    source = [note.model_dump() for note in _notes()]
+    bridge = AsyncMock()
+    bridge.snapshot.return_value = {
+        "state_digest": "before", "project": {"tempo_bpm": 120, "meter": {"numerator": 4, "denominator": 4}},
+        "clips": [{"clip_id": "clip", "kind": "midi", "start_beat": 4, "length_beats": 8, "row_id": 1,
+                   "note_count": len(source), "midi_notes": source}],
+        "rows": [{"row_id": 1, "instrument_id": "piano"}],
+    }
+    bridge.steering.return_value = []
+    calls = []
+
+    async def render(_bridge, _clip, revision, end, notes=None, *, source=None, start, retain, seconds):
+        calls.append((revision, start, end, notes, source, retain, seconds))
+        assert revision == "before" and start == 3 and end == 13.5 and retain and seconds <= 35
+        baseline = {**_BASELINE, "range_beats": [start, end], "preview_ref": "ref", "preview_expires_at_ms": 999_999,
+                    "render_fingerprint": "after" if notes else "original-state"}
+        if not notes:
+            return baseline
+        if render_failure:
+            raise BridgeError("query_failed", "Fixture render failed")
+        return {**baseline, "sha256": f"wav{len(calls)}", "pcm_sha256": f"pcm{len(calls)}"}
+
+    bridge.query.return_value = {"render_fingerprint": "after"}
+    monkeypatch.setattr(midi_refinement, "render_midi_trial", render)
+    request = RefinementRequest(clip_id="clip", objective="phrase_development", editable=["onset"])
+    result = await midi_refinement.choose_refinement(
+        bridge, {"instruments": [{"instrument_id": "piano", "kind": "builtin"}]}, request, [],
+        deadline=monotonic() + deadline_seconds,
+    )
+    assert result["decision"] == decision and len(calls) == attempts
+    assert ("proposal" in result) is (decision == "candidate_selected")
+    bridge.batch.assert_not_awaited()

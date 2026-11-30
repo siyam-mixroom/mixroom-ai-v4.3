@@ -8,6 +8,7 @@ from ..bridge.daw_bridge import DawBridge
 from .audio_evidence import MIDI_TRIAL_QUERY
 from .models import MidiNote
 from .refine import vary_repeated_ending
+from .refinement_operators import Alternative, RefinementRequest, alternatives, canonical_notes
 from .source import IncompleteSource, note_limit, parse_notes, source_notes
 from .theory import beats_per_bar
 from .voice_leading import pitch_ranges
@@ -80,10 +81,12 @@ async def choose_phrase_ending(bridge: DawBridge, manifest: dict[str, Any], clip
 
 
 async def render_midi_trial(bridge: DawBridge, clip_id: str, revision: str, length: float,
-                           notes: list[MidiNote] | None = None, *, source: str | None = None) -> dict[str, Any]:
-    response = await bridge.query(MIDI_TRIAL_QUERY, {"clip_id": clip_id, "expected_state_digest": revision, "end_beat": length,
+                           notes: list[MidiNote] | None = None, *, source: str | None = None,
+                           start: float = 0., retain: bool = False, seconds: float = 35., verification: bool = False) -> dict[str, Any]:
+    response = await bridge.query(MIDI_TRIAL_QUERY, {"clip_id": clip_id, "expected_state_digest": revision,
+                                  "start_beat": start, "end_beat": length, "retain_preview": retain, "verification": verification,
                                   "notes": None if notes is None else [note.model_dump() for note in notes],
-                                  **({"source_fingerprint": source} if source else {})}, timeout_s=35.)
+                                  **({"source_fingerprint": source} if source else {})}, timeout_s=seconds)
     analysis = response.get("analysis") if isinstance(response, dict) else None
     waveform = analysis.get("waveform") if isinstance(analysis, dict) else None
     return waveform if isinstance(waveform, dict) else {}
@@ -93,6 +96,7 @@ def render_evidence(report: dict[str, Any]) -> dict[str, Any]:
     return {key: report[key] for key in (
         "sha256", "pcm_sha256", "pcm_layout", "loudness", "range_beats", "project_revision", "query_id",
         "sample_rate", "channels", "frames", "render_config", "source_fingerprint", "render_fingerprint",
+        "preview_ref", "preview_expires_at_ms",
     ) if key in report}
 
 
@@ -123,7 +127,8 @@ async def verify_phrase_ending(bridge: DawBridge, chosen: dict[str, Any], revisi
 
     if sorted(map(identity, actual)) != sorted(map(identity, wanted)):
         return {"status": "applied_verification_mismatch", "reason": "note_diff"}
-    waveform = await render_midi_trial(bridge, clip_id, revision, length)
+    left, right = chosen.get("render_window", (0., length))
+    waveform = await render_midi_trial(bridge, clip_id, revision, right, start=left, verification=True)
     return {**verify_pcm_match(chosen["candidate"], waveform), "midi_note_count": len(actual)}
 
 
@@ -156,3 +161,165 @@ def compare_midi_audio(baseline: dict[str, Any], trial: dict[str, Any]) -> str |
     if after["true_peak_dbtp"] > max(-1.0, before["true_peak_dbtp"]):
         return "candidate_exceeds_true_peak_ceiling"
     return None
+
+
+async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request: RefinementRequest,
+                            seen_steering: list[str], *, deadline: float) -> dict[str, Any]:
+    """Compare original and up to three independently generated alternatives."""
+    from time import monotonic
+
+    from ..bridge.daw_bridge import BridgeError
+
+    def refused(decision: str, reason: str, **evidence: Any) -> dict[str, Any]:
+        return {"ok": decision == "safe_no_change", "applied": False, "decision": decision,
+                "reason": reason, "objective": request.objective, **evidence}
+
+    snapshot = await bridge.snapshot("essential")
+    revision = snapshot.get("state_digest")
+    project = snapshot.get("project") or {}
+    tempo, meter = project.get("tempo_bpm"), project.get("meter")
+    clips = {item["clip_id"]: item for item in snapshot.get("clips") or []}
+    rows = {item["row_id"]: item for item in snapshot.get("rows") or []}
+    clip = clips.get(request.clip_id, {})
+    start, length, count = (clip.get(key) for key in ("start_beat", "length_beats", "note_count"))
+    if (not revision or not isinstance(tempo, (int, float)) or not _unwarped(clip, tempo) or clip.get("muted")
+            or rows.get(clip.get("row_id"), {}).get("muted")
+            or not isinstance(start, (int, float)) or not isinstance(length, (int, float)) or length <= 0
+            or type(count) is not int or not 2 <= count <= min(MAX_TRIAL_NOTES, note_limit(manifest))
+            or not isinstance(meter, dict)):
+        return refused("unsupported", "incomplete_or_transformed_target")
+
+    def instrument_for(item: dict[str, Any]) -> dict[str, Any]:
+        identifier = item.get("instrument_id") or rows.get(item.get("row_id"), {}).get("instrument_id")
+        return next((instrument for instrument in manifest.get("instruments", []) if instrument.get("instrument_id") == identifier), {})
+
+    instrument = instrument_for(clip)
+    if (instrument.get("kind") not in {"builtin", "sfz"} or _kick_pitches(instrument)
+            or rows.get(clip.get("row_id"), {}).get("musical_role") == "drums"):
+        return refused("unsupported", "target_is_not_a_supported_pitched_instrument")
+    ranges = pitch_ranges(instrument)
+    pitches = {pitch for lower, upper in ranges for pitch in range(lower, upper + 1)}
+    if not pitches and instrument.get("kind") == "builtin":
+        pitches = set(range(128))
+
+    async def read_notes(target: str) -> Any:
+        return await bridge.query("clip.notes", {"clip_id": target})
+
+    try:
+        original = canonical_notes(await source_notes(clip, read_notes))
+        kick_beats: set[float] = set()
+        references = []
+        for identifier in request.reference_clip_ids:
+            reference = clips.get(identifier, {})
+            size = reference.get("note_count")
+            origin = reference.get("start_beat")
+            if (not _unwarped(reference, tempo) or type(size) is not int or not 1 <= size <= MAX_TRIAL_NOTES
+                    or not isinstance(origin, (int, float)) or reference.get("muted")
+                    or rows.get(reference.get("row_id"), {}).get("muted")):
+                return refused("unsupported", "incomplete_or_transformed_reference")
+            events = await source_notes(reference, read_notes)
+            references.append({"clip_id": identifier, "observed_notes": len(events), "coverage": "complete_clip"})
+            if request.objective == "bass_kick":
+                kicks = _kick_pitches(instrument_for(reference))
+                if not kicks:
+                    return refused("unsupported", "missing_reliable_kick_mapping")
+                kick_beats.update(round(origin + event.start_beat - start, 5) for event in events if event.pitch in kicks)
+    except IncompleteSource:
+        return refused("unsupported", "incomplete_midi")
+
+    bar = beats_per_bar(meter)
+    if request.objective == "bass_kick" and not kick_beats:
+        return refused("unsupported", "no_observed_kick_attacks", references=references)
+    proposals, reason = alternatives(request, original, clip_start=start, length=length, bar=bar,
+                                     pitches=pitches, kicks=tuple(sorted(kick_beats)))
+    if not proposals:
+        return refused("unsupported" if reason.startswith(("unsupported", "invalid", "uncertain")) else "safe_no_change",
+                       reason, references=references, render_attempts=0)
+    requested = request.phrase_range
+    edit = (requested.start_beat, requested.end_beat) if requested else (float(start), float(start + length))
+    window = (max(0., edit[0] - min(1., bar)), round(edit[1] + .75 * tempo / 60., 6))
+    # Native startup costs up to four seconds plus a partial internal block.
+    if window[1] * 60. / tempo > 25.9 or (window[1] - window[0]) * 60. / tempo < .4:
+        return refused("unsupported", "context_and_tail_exceed_native_budget", editable_range=list(edit))
+    if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
+        return refused("stale", "project_or_request_changed")
+
+    searches: list[dict[str, Any]] = []
+    if deadline - monotonic() < 5.:
+        return refused("budget_exhausted", "no_time_for_baseline", render_attempts=0)
+    try:
+        baseline = await render_midi_trial(bridge, request.clip_id, revision, window[1], start=window[0],
+                                          retain=True, seconds=min(35., deadline - monotonic()))
+    except (BridgeError, TimeoutError):
+        return refused("unsupported", "baseline_render_unavailable", render_attempts=1)
+    if not baseline.get("source_fingerprint") or not baseline.get("preview_ref"):
+        return refused("unsupported", "baseline_render_unavailable", render_attempts=1)
+    winner: tuple[Alternative, dict[str, Any]] | None = None
+    search_stop = "alternatives_exhausted"
+    for number, proposal in enumerate(proposals, 1):
+        if await bridge.steering(seen_steering):
+            return refused("stale", "request_steered", render_attempts=1 + len(searches))
+        remaining = deadline - monotonic()
+        if remaining < 5.:
+            search_stop = "time_reserved_for_verification"
+            break
+        try:
+            report = await render_midi_trial(bridge, request.clip_id, revision, window[1], canonical_notes(proposal.notes),
+                                           start=window[0], source=baseline["source_fingerprint"],
+                                           retain=True, seconds=min(35., remaining))
+        except (BridgeError, TimeoutError) as exc:
+            if isinstance(exc, BridgeError) and exc.code == "cancelled":
+                raise
+            searches.append({"alternative": number, "decision": "render_unavailable"})
+            search_stop = "render_failed"
+            break
+        reason = compare_midi_audio(baseline, report)
+        if reason is None and not report.get("preview_ref"):
+            reason = "candidate_audition_unavailable"
+        if report.get("pcm_sha256") and any(review.get("pcm_sha256") == report["pcm_sha256"] for review in searches):
+            reason = "duplicate_candidate_audio"
+        searches.append({"alternative": number, "decision": reason or "accepted", "pcm_sha256": report.get("pcm_sha256"),
+                         "musical_heuristic": proposal.evidence()})
+        if reason is None and winner is None:
+            winner = proposal, report
+    measurements = {"render_attempts": 1 + len(searches), "alternatives": searches, "search_stop": search_stop,
+                    "cycles": 1, "reserved_final_render_attempts": 1}
+    if winner is None:
+        outcome = "budget_exhausted" if search_stop == "time_reserved_for_verification" else "safe_no_change"
+        return refused(outcome, "unchanged_baseline_selected", search=measurements, baseline=render_evidence(baseline))
+    proposal, selected = winner
+    if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
+        return refused("stale", "project_or_request_changed", search=measurements)
+
+    accepted_notes = [event.model_dump() for event in canonical_notes(proposal.notes)]
+    checked = await bridge.query(MIDI_TRIAL_QUERY, {
+        "clip_id": request.clip_id, "expected_state_digest": revision, "start_beat": window[0], "end_beat": window[1],
+        "operation": "check", "source_fingerprint": baseline["source_fingerprint"], "notes": accepted_notes,
+    }, timeout_s=min(15., max(1., deadline - monotonic())))
+    if not isinstance(checked, dict) or checked.get("render_fingerprint") != selected["render_fingerprint"]:
+        return refused("stale", "selected_candidate_changed", search=measurements)
+    evidence = proposal.evidence()
+    evidence["changed_notes"] = [{"before": original[index].model_dump(), "candidate": proposal.notes[index].model_dump()}
+                                 for index in proposal.changed]
+    return {"ok": True, "decision": "candidate_selected", "objective": request.objective, "musical_evidence": evidence,
+            "observed": {"editable_range": list(edit), "render_range": list(window), "context_start_beat": 0,
+                         "reference_coverage": references, "source_notes": len(original)},
+            "constraints": request.model_dump()["preservation"], "editable": request.editable,
+            "evidence_limits": ["musical heuristics", "no human preference measurement", "bounded release tail"],
+            "baseline": render_evidence(baseline), "candidate": render_evidence(selected), "search": measurements,
+            "proposal": {"clip_id": request.clip_id, "notes": accepted_notes}, "length_beats": length,
+            "clip_start_beat": start, "render_window": window, "revision_before": revision}
+
+
+def _unwarped(clip: dict[str, Any], tempo: Any) -> bool:
+    source_tempo = clip.get("source_tempo_bpm")
+    return (clip.get("kind") == "midi" and isinstance(tempo, (int, float)) and 20 <= tempo <= 400
+            and (source_tempo is None or isinstance(source_tempo, (int, float)) and abs(source_tempo - tempo) <= .01)
+            and not clip.get("is_reversed") and abs(clip.get("pitch_semitones", 0) or 0) <= 1e-6
+            and not clip.get("trim_start_ms"))
+
+
+def _kick_pitches(instrument: dict[str, Any]) -> set[int]:
+    return {int(pitch) for pitch, name in (instrument.get("note_names") or {}).items()
+            if pitch.isdigit() and int(pitch) <= 127 and isinstance(name, str)
+            and ("kick" in name.lower().split() or "bass drum" in name.lower())}

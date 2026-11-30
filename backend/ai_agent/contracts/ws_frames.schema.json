@@ -594,7 +594,7 @@
         "midi_refinement": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["source_fingerprint", "candidate_fingerprint", "start_beat", "end_beat"],
+          "required": ["source_fingerprint", "candidate_fingerprint", "start_beat", "end_beat", "preview_ref"],
           "properties": {
             "source_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
             "candidate_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},

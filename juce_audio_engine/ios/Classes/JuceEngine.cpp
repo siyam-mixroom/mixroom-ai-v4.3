@@ -8812,7 +8812,17 @@ juce::String renderOfflineSnapshotToFile(
     const int64 prerollSamples =
         ((minPrerollSamples + (int64)clampedBlockSize - 1) / (int64)clampedBlockSize) *
         (int64)clampedBlockSize;
-    const int64 totalRenderSamples = prerollSamples + totalSamples;
+    // Refined MIDI auditions reproduce the full effect history from beat
+    // zero and discard the prefix from the artifact instead of shifting clips.
+    const int64 projectPrefixSamples = options.analysisWithProjectHistory
+        ? (int64)std::llround(options.timelineStartSeconds * sampleRate) : 0;
+    const int64 firstWrittenSample = prerollSamples + projectPrefixSamples;
+    const int64 totalRenderSamples = firstWrittenSample + totalSamples;
+    if (options.analysisWithProjectHistory && totalRenderSamples > (int64)(30.0 * sampleRate))
+    {
+        releaseContext();
+        return {};
+    }
     double transportSeconds = -((double)prerollSamples / sampleRate);
 
     context->blockTransportStartSec.store(transportSeconds, std::memory_order_relaxed);
@@ -8846,7 +8856,7 @@ juce::String renderOfflineSnapshotToFile(
         // concepts separate so a stem printed from bar 17 starts with the
         // same automated parameter values it had at bar 17.
         const double sourceProjectSeconds =
-            hostTransportSeconds + options.timelineStartSeconds;
+            hostTransportSeconds + (options.analysisWithProjectHistory ? 0.0 : options.timelineStartSeconds);
         mixroom::fx::setGlobalTransportSeconds(sourceProjectSeconds);
         mixroom::fx::setGlobalTransportPlaying(hostIsPlaying);
         const double automationSeconds = sourceProjectSeconds;
@@ -8856,10 +8866,10 @@ juce::String renderOfflineSnapshotToFile(
 
         const int64 validStartSample = std::max<int64>(
             0,
-            prerollSamples - rendered);
+            firstWrittenSample - rendered);
         const int64 validEndSample = std::min<int64>(
             (int64)samplesThisBlock,
-            (prerollSamples + totalSamples) - rendered);
+            totalRenderSamples - rendered);
         const int validCount = (int)std::max<int64>(
             0,
             validEndSample - validStartSample);
@@ -9069,9 +9079,13 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
     if (!std::isfinite(options.analysisDurationSeconds) || options.analysisDurationSeconds < 0.0 ||
         options.analysisDurationSeconds > 30.0 || (analysis && !options.preserveRealtimePlayback))
         return {};
+    if (options.analysisWithProjectHistory && (!isolated || !analysis ||
+            !std::isfinite(options.timelineStartSeconds) ||
+            options.timelineStartSeconds + options.analysisDurationSeconds > 26.0))
+        return {};
     if (isolated && (!options.preserveRealtimePlayback || options.bypassMasterProcessing ||
                      options.bypassGroupProcessing || options.dryClipRender ||
-                     !analysis || options.timelineStartSeconds != 0.0 ||
+                     !analysis || (!options.analysisWithProjectHistory && options.timelineStartSeconds != 0.0) ||
                      !std::isfinite(options.isolatedRowGainUi) || options.isolatedRowGainUi < 0.0 ||
                      options.isolatedRowGainUi > 3.0 || isTransportPlaying() || isRecording()))
         return {};
@@ -9335,7 +9349,7 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
             clip.muted = clip.muted || !options.audibleClipIds.contains(clip.clipId);
     }
 
-    if (options.timelineStartSeconds > 0.0)
+    if (options.timelineStartSeconds > 0.0 && !options.analysisWithProjectHistory)
     {
         for (auto &clip : snapshot.clips)
             clip.startSec -= options.timelineStartSeconds;

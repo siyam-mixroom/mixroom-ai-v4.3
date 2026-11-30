@@ -202,6 +202,7 @@ import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/ai_agent/ai_agent_waveform_evaluator.dart';
 import 'package:mixroom/ai_agent/ai_agent_midi_render_state.dart';
+import 'package:mixroom/ai_agent/ai_agent_midi_preview.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
 import 'package:mixroom/ai_agent/ai_agent_task_plan.dart';
 import 'package:mixroom/widgets/ai_agent_task_progress.dart';
@@ -4260,6 +4261,7 @@ class AudioEditorEvaluationController {
     this.beforeApplyAiBatch,
     this.beforeVerifyAiBatch,
     this.onIsolatedMidiRender,
+    this.onWaveformCapture,
   });
 
   final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
@@ -4269,6 +4271,8 @@ class AudioEditorEvaluationController {
   final Future<void> Function()? beforeVerifyAiBatch;
   final Future<void> Function(File wav, Map<String, dynamic> measurements)?
       onIsolatedMidiRender;
+  final Future<void> Function(File wav, Map<String, dynamic> measurements)?
+      onWaveformCapture;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
   void Function(String)? _removeSampleFolder;
@@ -4289,6 +4293,13 @@ class AudioEditorEvaluationController {
     final callback = _removeSampleFolder;
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
     callback(path);
+  }
+
+  Future<Map<String, Object?>?> Function(String)? _midiFixture;
+  Future<Map<String, Object?>?> midiFixture(String action) async {
+    final callback = _midiFixture;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    return callback(action);
   }
 
   Future<void> Function(String prompt)? _submit;
@@ -4405,6 +4416,7 @@ class AudioEditorEvaluationController {
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
+    required Future<Map<String, Object?>?> Function(String) midiFixture,
     required Future<void> Function(String prompt) sendChatInput,
     required VoidCallback stopChat,
     required VoidCallback freezeSourceWrites,
@@ -4428,6 +4440,7 @@ class AudioEditorEvaluationController {
     _addSampleFolder = addSampleFolder;
     _removeSampleFolder = removeSampleFolder;
     _submit = submit;
+    _midiFixture = midiFixture;
     _sendChatInput = sendChatInput;
     _stopChat = stopChat;
     _freezeSourceWrites = freezeSourceWrites;
@@ -4451,6 +4464,7 @@ class AudioEditorEvaluationController {
     _addSampleFolder = null;
     _removeSampleFolder = null;
     _submit = null;
+    _midiFixture = null;
     _sendChatInput = null;
     _stopChat = null;
     _freezeSourceWrites = null;
@@ -5664,6 +5678,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final auth = _mismatchAuth;
     if (auth == null || _mismatchSession == auth.sessionGeneration) return;
     _mismatchSession = auth.sessionGeneration;
+    _clearAiMidiAudition();
+    _aiMidiPreviews.clear();
     if (_accountMismatch != null)
       _cloudAutoSyncPausedAfterTerminalFailure = false;
     _accountMismatch = null;
@@ -12626,6 +12642,41 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       removeSampleFolder: _removeSampleBrowserRoot,
       performanceAction: _runPerformanceTestAction,
       submit: _submitChatPrompt,
+      midiFixture: (action) async {
+        if (action == 'save') {
+          await _performAutosaveWrite();
+        } else if (action == 'normalize') {
+          await _handleToggleClipNormalize(
+            _clipIndexForPersistentId('unrelated_reference'), false,
+          );
+        } else if (action == 'crossfade') {
+          _setStateAndRefreshProjectSettings(() => _projectCrossfadeMode = 'linear');
+          await _syncAllClipFadesToEngine();
+          _scheduleProjectAutosave();
+        } else if (action == 'expire') {
+          _aiMidiPreviews.clear();
+        } else if (action == 'hosted_row_evidence') {
+          final requestedRows = _rows
+              .where((row) => RegExp(r'\bbass\b|\bdrums?\b', caseSensitive: false)
+                  .hasMatch(row.name) || {'bass', 'drums'}.contains(row.roleOverride))
+              .map((row) => row.rowId)
+              .take(_aiAgentMaxMeasuredRows)
+              .toList();
+          if (requestedRows.isEmpty) return null;
+          final response = await _answerAiAgentQuery('analysis.rows', {'row_ids': requestedRows});
+          return response is Map<String, Object?> ? response : null;
+        } else if (action == 'audition') {
+          final pair = _aiMidiAudition;
+          if (pair == null) return null;
+          return {
+            'original': pair.$1.sha,
+            'candidate': pair.$2.sha,
+            'valid': await pair.$1.matchesArtifact() && await pair.$2.matchesArtifact(),
+            'run_id': pair.$1.run,
+          };
+        }
+        return null;
+      },
       sendChatInput: (text) async {
         _chatTextController.text = text;
         await _submitBottomChatPrompt();
@@ -17196,6 +17247,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    _aiMidiPreviews.close();
+    unawaited(_aiMidiAuditionPlayer?.dispose());
     _dawPet.dispose();
     _mismatchAuth?.removeListener(_accountSessionChanged);
     _transportStartVerificationTimer?.cancel();
@@ -47087,6 +47140,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                                           height:
                                                                               12,
                                                                         ),
+                                                                        if (metadata?['midi_audition_ref'] is String)
+                                                                          _buildAiMidiAudition(metadata!['midi_audition_ref'] as String),
                                                                         AiV3ClarificationOptions(
                                                                           key: ValueKey<String>(
                                                                             clarificationId,
@@ -77047,6 +77102,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _stopActiveChatFlow() {
+    _clearAiMidiAudition();
+    _aiMidiPreviews.clear();
     _aiAgentFollowUps.clear();
     final pendingChoice = _aiAgentChoice;
     if (pendingChoice != null && !pendingChoice.isCompleted) {
@@ -77590,6 +77647,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_isProjectLoading &&
         !_isLoadingNextScreen,
     'tempo_bpm': _tempo,
+    'crossfade_mode': _projectCrossfadeMode,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
     'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
@@ -77643,6 +77701,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           'trim_end_ms': _audioTracks[index].trimEnd.inMilliseconds.toDouble(),
           'alignment_offset_ms': _audioTracks[index].alignmentOffsetMs,
           'gain': _audioTracks[index].gain,
+          'normalization_gain': _clipNormalizeGainLinear(_audioTracks[index]),
           'pitch_semitones': _audioTracks[index].pitchSemitones,
           'source_tempo_bpm': _audioTracks[index].sourceTempoBpm,
           'stretch_to_project_tempo': _audioTracks[index].stretchToProjectTempo,
@@ -83198,6 +83257,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'display_name': value.displayName,
       'bypassed': value.bypassed,
       'params': stableValue(value.params),
+      'processor_state': value.stateBase64,
     };
 
     final state = <String, dynamic>{
@@ -86374,6 +86434,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         entry.key: List<String>.from(entry.value),
     };
     final answer = aiAgentQueryResult(data, name, args);
+    if (name == 'project.snapshot' && answer is Map && answer['clips'] is List) {
+      for (final item in (answer['clips'] as List).whereType<Map>()) {
+        final index = _clipIndexForPersistentId(item['clip_id']?.toString() ?? '');
+        if (index < 0 || item['kind'] != 'midi') continue;
+        final clip = _audioTracks[index];
+        item.addAll(<String, dynamic>{
+          'source_tempo_bpm': _resolvedClipSourceTempoBpm(clip),
+          'pitch_semitones': _effectiveClipPitchSemitones(clip),
+          'trim_start_ms': clip.trimStart.inMilliseconds,
+          'is_reversed': clip.isReversed,
+        });
+      }
+    }
     if (name == 'analysis.clip') {
       final measured = await _measureAiAgentClip(
         args['clip_id']?.toString() ?? '',
@@ -86388,6 +86461,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   static const double _aiAgentMaxRenderSeconds = 30.0;
   static const int _aiAgentMaxMeasuredRows = 8;
+
+  void _invalidateAiMidiRenderFacts() {
+    _aiAgentFacts = null;
+    _aiAgentFactsDigest = null;
+    _aiAgentRowRenderRevision = null;
+    _aiAgentRowRenders.clear();
+  }
   String? _aiAgentRowRenderRevision;
   final _aiAgentRowRenders = <String, Map<String, dynamic>>{};
 
@@ -86547,6 +86627,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double? trialGainDb,
     ({
       String clipId,
+      String? previewRun,
+      double startBeat,
+      double endBeat,
       int rowId,
       double gainUi,
       String source,
@@ -86562,11 +86645,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final revision = _freshAiV3StateFingerprint();
     final sampleRate = _preferredDawSampleRate;
     final tempo = _tempo <= 0 ? 120.0 : _tempo;
-    final range = [startSec * tempo / 60.0, endSec * tempo / 60.0];
+    final range = midiTrial == null
+        ? [startSec * tempo / 60.0, endSec * tempo / 60.0]
+        : [midiTrial.startBeat, midiTrial.endBeat];
     final duration = endSec - startSec;
     final master = audibleEngineClipIds == null;
     final gateway = LlmConfig.aiAgentBaseUrl.trim();
     final localMeter = AiAgentWaveformEvaluator.enabled(gateway);
+    final flowId = _activeChatFlowId;
     Directory? directory;
     try {
       directory = await AiAgentWaveformEvaluator.createRenderDirectory(
@@ -86591,6 +86677,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         preserveRealtimePlayback: true,
         timelineStartSeconds: startSec,
         analysisDurationSeconds: localMeter ? duration : null,
+        analysisWithProjectHistory: midiTrial != null,
         // The existing isolated route captures supported processors without
         // touching the live graph. A MIDI trial passes the unchanged row gain.
         isolatedRowGainId: midiTrial?.rowId ?? trialRowId,
@@ -86638,11 +86725,34 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
         if (current.source != midiTrial.source ||
             current.candidate != midiTrial.candidate) {
+          _invalidateAiMidiRenderFacts();
           throw const AiAgentQueryException('The render inputs changed.');
         }
         waveform['source_fingerprint'] = midiTrial.source;
         waveform['render_fingerprint'] = midiTrial.candidate;
+        final run = midiTrial.previewRun;
+        if (run != null) {
+          if (!mounted || flowId == null || flowId != _activeChatFlowId) {
+            throw const AiAgentQueryException('The request is no longer active.');
+          }
+          final scope = _aiMidiPreviewScope();
+          final item = await _aiMidiPreviews.retain(
+            output, await getTemporaryDirectory(),
+            run: run, scope: scope, source: midiTrial.source,
+            fingerprint: midiTrial.candidate, sha: waveform['sha256'] as String,
+          );
+          if (item == null || !mounted || flowId != _activeChatFlowId ||
+              scope != _aiMidiPreviewScope()) {
+            if (item != null) _aiMidiPreviews.discard(item.ref);
+            throw const AiAgentQueryException('The audition could not be retained.');
+          }
+          waveform['preview_ref'] = item.ref;
+          waveform['preview_expires_at_ms'] = item.expiration.millisecondsSinceEpoch;
+        }
         await widget.evaluationController?.onIsolatedMidiRender?.call(output, waveform);
+      }
+      if (waveform != null) {
+        await widget.evaluationController?.onWaveformCapture?.call(output, waveform);
       }
       return {
         ...measured,
@@ -86704,11 +86814,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<Map<String, dynamic>> _measureAiAgentMidiTrial(
     Map<String, dynamic> args,
   ) async {
+    final run = args['_run_id'];
+    if (args['operation'] == 'discard') {
+      if (run is String) _aiMidiPreviews.discardRun(run);
+      return {'discarded': true};
+    }
     final revision = args['expected_state_digest'];
+    final readOnly = args['verification'] == true && args['notes'] == null &&
+        args['retain_preview'] != true && args['operation'] != 'check';
     bool canCompare() =>
         AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()) &&
         _liveMidiEventPlaybackSupported &&
-        _canMutateProject &&
+        (_canMutateProject || readOnly) &&
         !_isPlaying &&
         !_isRecording &&
         !_recordStartVisualPending &&
@@ -86717,16 +86834,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       throw const AiAgentQueryException('Isolated MIDI comparison is unavailable for this project state.');
     }
     final clipId = args['clip_id'];
+    final start = args['start_beat'] ?? 0;
     final end = args['end_beat'];
     final index = clipId is String ? _clipIndexForPersistentId(clipId) : -1;
-    if (index < 0 || end is! num || !end.isFinite || end <= 0 ||
-        _tempo <= 0 || end * 60 / _tempo > _aiAgentMaxRenderSeconds) {
+    if (index < 0 || start is! num || end is! num || !start.isFinite ||
+        !end.isFinite || start < 0 || end <= start || _tempo <= 0 ||
+        end * 60 / _tempo > 25.9) {
       throw const AiAgentQueryException('The isolated MIDI clip or window is unavailable.');
     }
     final clip = _audioTracks[index];
     final rowIndex = _rowIndexForId(clip.rowId);
-    if (!clip.isMidi || clip.offset.abs() > .001 ||
-        (_clipTimelineDurationSec(clip) * _tempo / 60 - end).abs() > .002 ||
+    final clipStart = clip.offset * _tempo / 60;
+    final clipLength = _clipTimelineDurationSec(clip) * _tempo / 60;
+    if (!clip.isMidi || clip.offset < 0 || start >= clipStart + clipLength ||
+        end <= clipStart ||
         clip.trimStart != Duration.zero || clip.isReversed ||
         _effectiveClipPitchSemitones(clip) != 0 ||
         (_resolvedClipSourceTempoBpm(clip) - _tempo).abs() > .01 ||
@@ -86735,7 +86856,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         clip.midiNotes.isEmpty || clip.midiNotes.length > 128 ||
         _audioTracks.any((item) =>
             item.engineClipId < 0 || _clipUsesExternalPluginInstrument(item))) {
-      throw const AiAgentQueryException('The isolated MIDI comparison needs a complete built-in instrument clip at beat zero.');
+      throw const AiAgentQueryException('The isolated MIDI comparison needs a complete built-in instrument clip without timing or pitch transforms.');
     }
 
     List<MidiNote>? notes;
@@ -86753,7 +86874,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (pitch is! int || pitch < 0 || pitch > 127 ||
             start is! num || !start.isFinite || start < 0 ||
             length is! num || !length.isFinite || length < .0625 ||
-            start + length > end + .000001 ||
+            start + length > clipLength + .000001 ||
             velocity is! num || !velocity.isFinite || velocity < 0 || velocity > 1) {
           throw const AiAgentQueryException('The isolated MIDI candidate contains an invalid note.');
         }
@@ -86776,22 +86897,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!mounted || !canCompare()) {
       throw const AiAgentQueryException('The project changed before the isolated MIDI render.');
     }
-    final capture = await _captureAiMidiRenderState(clipId as String, 0, end.toDouble(), notes: notes);
+    final capture = await _captureAiMidiRenderState(clipId as String, start.toDouble(), end.toDouble(), notes: notes);
     if (!mounted || !canCompare() ||
         (args['source_fingerprint'] != null && args['source_fingerprint'] != capture.source)) {
-      _aiAgentFacts = null;
-      _aiAgentFactsDigest = null;
+      _invalidateAiMidiRenderFacts();
       throw const AiAgentQueryException('The render inputs changed.');
     }
     if (args['operation'] == 'check') {
       return {'source_fingerprint': capture.source, 'render_fingerprint': capture.candidate};
     }
     final measured = await _renderAndMeasureAiAgent(
-      startSec: 0,
+      startSec: start * 60 / _tempo,
       endSec: end * 60 / _tempo,
       label: 'midi_trial',
       midiTrial: (
         clipId: clipId,
+        previewRun: args['retain_preview'] == true && run is String ? run : null,
+        startBeat: start.toDouble(),
+        endBeat: end.toDouble(),
         rowId: clip.rowId,
         gainUi: _rowGain[rowIndex],
         notes: notes,
@@ -86849,7 +86972,86 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return {'analysis': measured};
   }
 
+  final _aiMidiPreviews = AiMidiPreviewStore();
+  (AiMidiPreview, AiMidiPreview)? _aiMidiAudition;
+  ja.AudioPlayer? _aiMidiAuditionPlayer;
+  int _aiMidiAuditionGeneration = 0;
+
+  String _aiMidiPreviewScope() => _aiAgentJournalScope(_projectDir.path);
+
+  void _clearAiMidiAudition() {
+    _aiMidiAuditionGeneration++;
+    _aiMidiAudition = null;
+    unawaited(_aiMidiAuditionPlayer?.stop());
+  }
+
+  Future<void> _playAiMidiAudition(AiMidiPreview item) async {
+    final generation = ++_aiMidiAuditionGeneration;
+    bool current() => mounted && generation == _aiMidiAuditionGeneration &&
+        !_isPlaying && !_isRecording && _aiMidiAudition != null &&
+        _aiMidiPreviews.resolve(item.ref, run: item.run, scope: _aiMidiPreviewScope()) != null;
+    if (!current() || !await item.matchesArtifact() || !current()) return;
+    try {
+      await _stopSampleAudition();
+      if (!current()) return;
+      final player = _aiMidiAuditionPlayer ??= ja.AudioPlayer(handleAudioSessionActivation: false);
+      await player.stop();
+      if (!current()) return;
+      await player.setFilePath(item.wave.path);
+      if (current()) unawaited(player.play().catchError((Object _) {}));
+    } on Exception {
+      if (mounted) _insertSystemChatText('This MIDI audition is unavailable.');
+    }
+  }
+
+  Widget _buildAiMidiAudition(String? ref) {
+    final pair = _aiMidiAudition;
+    if (pair == null || pair.$2.ref != ref) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 8,
+      children: [
+        TextButton.icon(
+          onPressed: () => unawaited(_playAiMidiAudition(pair.$1)),
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: const Text('Original A'),
+        ),
+        TextButton.icon(
+          onPressed: () => unawaited(_playAiMidiAudition(pair.$2)),
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: const Text('Candidate B'),
+        ),
+        IconButton(
+          tooltip: 'Stop audition',
+          onPressed: () {
+            _aiMidiAuditionGeneration++;
+            unawaited(_aiMidiAuditionPlayer?.stop());
+          },
+          icon: const Icon(Icons.stop_rounded),
+        ),
+      ],
+    );
+  }
+
   Future<AiAgentUserReply> _askAiAgent(Map<String, dynamic> frame) async {
+    final run = frame['run_id']?.toString() ?? '';
+    final options = (frame['options'] as List? ?? const []).whereType<Map>();
+    AiMidiPreview? original;
+    AiMidiPreview? candidate;
+    if (frame['kind'] == 'pick_candidate') {
+      for (final option in options) {
+        final item = _aiMidiPreviews.resolve(
+          option['preview_ref'], run: run, scope: _aiMidiPreviewScope(),
+        );
+        if (option['option_id'] == 'confirm') candidate = item;
+        if (option['option_id'] == 'cancel') original = item;
+      }
+      if (original == null || candidate == null || original.source != candidate.source) {
+        _aiMidiPreviews.discardRun(run);
+        _insertSystemChatText('This MIDI audition expired. Ask for a fresh comparison.');
+        return const AiAgentUserReply.cancelled();
+      }
+      _aiMidiAudition = (original, candidate);
+    }
     final labels = aiAgentOptionLabels(frame);
     final prompt = aiAgentQuestionText(frame);
     if (labels.isNotEmpty) {
@@ -86863,6 +87065,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           'clarification_id': clarificationId,
           'question': prompt,
           'question_options': labels,
+          if (candidate != null) 'midi_audition_ref': candidate.ref,
         },
       );
     } else if (prompt.isNotEmpty) {
@@ -86871,7 +87074,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final pending = Completer<AiAgentUserReply>();
     _aiAgentChoice = pending;
     if (mounted) setState(() => _isThinking = false);
-    final reply = await pending.future;
+    final cutoff = original != null && candidate != null
+        ? (original.expiration.isBefore(candidate.expiration) ? original.expiration : candidate.expiration)
+        : null;
+    final reply = cutoff == null ? await pending.future : await pending.future.timeout(
+      cutoff.difference(DateTime.now()),
+      onTimeout: () {
+        if (!pending.isCompleted) pending.complete(const AiAgentUserReply.cancelled());
+        if (mounted) _insertSystemChatText('This MIDI audition expired. Ask for a fresh comparison.');
+        return const AiAgentUserReply.cancelled();
+      },
+    );
+    if (candidate != null) {
+      _clearAiMidiAudition();
+      final valid = !reply.cancelled && reply.text.trim().toLowerCase() == 'apply' &&
+          mounted && _aiMidiPreviews.resolve(candidate.ref, run: run, scope: _aiMidiPreviewScope()) != null;
+      candidate.approved = valid;
+      _aiMidiPreviews.discardRun(run, keep: valid ? candidate.ref : null);
+    }
     _aiAgentChoice = null;
     if (mounted && _activeChatFlowId != null) {
       setState(() => _isThinking = true);
@@ -87162,6 +87382,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           throw const AiAgentQueryException('Invalid MIDI approval.');
         }
         final args = (command['args'] as Map).cast<String, dynamic>();
+        final run = frame['run_id']?.toString() ?? '';
+        final ref = refinement['preview_ref'];
+        final artifact = _aiMidiPreviews.resolve(ref, run: run, scope: _aiMidiPreviewScope());
+        if (artifact == null || !artifact.approved ||
+            artifact.source != refinement['source_fingerprint'] ||
+            artifact.fingerprint != refinement['candidate_fingerprint'] ||
+            !await artifact.matchesArtifact()) {
+          throw const AiAgentQueryException('The approved audition expired.');
+        }
         final checked = await _measureAiAgentMidiTrial({
           ...args,
           'operation': 'check',
@@ -87177,8 +87406,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } on Exception {
         // A missing asset or stale render input never authorizes an edit.
       }
-      _aiAgentFacts = null;
-      _aiAgentFactsDigest = null;
+      _invalidateAiMidiRenderFacts();
       staleRefinement = true;
       return false;
     }
@@ -87202,6 +87430,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     } finally {
       _setV3ExecutionInProgress(false);
+      if (refinement != null) {
+        _aiMidiPreviews.discardRun(frame['run_id']?.toString() ?? '');
+      }
     }
     if (staleRefinement && report?['status'] != 'failed_rollback_incomplete') {
       return aiAgentCommandResult(

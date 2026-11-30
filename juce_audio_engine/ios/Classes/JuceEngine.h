@@ -6239,6 +6239,7 @@ public:
         // the source clip's absolute placement in its caller.
         double timelineStartSeconds{0.0};
         double analysisDurationSeconds{0.0};
+        bool analysisWithProjectHistory{false};
     };
 
     static JuceEngine &get();

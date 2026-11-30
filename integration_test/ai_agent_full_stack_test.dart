@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -27,8 +28,14 @@ void main() {
   const hostedCase = String.fromEnvironment('AI_AGENT_HOSTED_CASE');
   const hostedRequest = String.fromEnvironment('AI_AGENT_HOSTED_REQUEST');
   const midiCapture = String.fromEnvironment('AI_AGENT_NATIVE_MIDI_CAPTURE');
+  const hostedArtifacts = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARTIFACTS');
 
-  testWidgets('native editor uses the real assistant gateway and worker', (
+  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21'}.contains(scenario);
+  final regressionFixture = scenario == 'midi_stale_v21';
+  const pilot = bool.fromEnvironment('AI_AGENT_NATIVE_MIDI_PILOT');
+  for (var number = 0; number < (objectiveFixture && pilot ? 4 : 1); number++) {
+    final variant = number;
+    testWidgets('native editor uses the real assistant gateway and worker, variant $variant', (
     tester,
   ) async {
     final root = restartStage.isEmpty
@@ -42,9 +49,11 @@ void main() {
             switch (scenario) {
               'peak' || 'mix_scopes' => 'peak_refinement',
               'phrase_refinement' => 'phrase_refinement',
-              'hosted_acceptance' when hostedCase == 'preserve' => 'phrase_refinement',
+              'hosted_acceptance' when hostedCase == 'preserve' => 'midi_phrase_v21',
+              _ when objectiveFixture || regressionFixture => scenario,
               _ => 'empty_one_row',
             },
+            refinementVariant: variant,
           )).directory;
     if (restartStage == 'terminate') {
       await location.writeAsString(directory.path);
@@ -61,10 +70,17 @@ void main() {
     var capturedRenders = 0;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
-      onIsolatedMidiRender: scenario != 'phrase_refinement' || midiCapture.isEmpty
+      onWaveformCapture: hostedArtifacts.isEmpty ? null : (wav, measurements) async {
+        final prefix = '$hostedArtifacts/render-${capturedRenders++}';
+        await wav.copy('$prefix.wav');
+        await File('$prefix.json').writeAsString(jsonEncode(measurements));
+      },
+      onIsolatedMidiRender: (scenario != 'phrase_refinement' && !objectiveFixture) || midiCapture.isEmpty
           ? null
           : (wav, measurements) async {
-              final stem = '$midiCapture/phrase-${capturedRenders++}';
+              final stem = objectiveFixture
+                  ? '$midiCapture/variant-$variant-render-${capturedRenders++}'
+                  : '$midiCapture/phrase-${capturedRenders++}';
               await wav.copy('$stem.wav');
               await File('$stem.json').writeAsString(jsonEncode(measurements));
             },
@@ -82,7 +98,7 @@ void main() {
           expect(_savedAudioState(projectFile), savedCalibration);
         }
         if (scenario == 'phrase_refinement' &&
-            frame['label'] == 'Vary the repeated phrase ending') {
+            frame['label'] == 'Develop the phrase') {
           phraseBatchCount++;
           expect(commands.single['name'], 'midi.replace_notes');
           expect(frame['expected_state_digest'], editor.stateDigest);
@@ -155,9 +171,135 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (objectiveFixture || regressionFixture) {
+        final sourceClips = (start['clips'] as List).cast<Map>();
+        final source = sourceClips.singleWhere((clip) => clip['clip_id'] == 'midi_target');
+        final sourceNotes = (source['midi_notes'] as List).cast<Map>();
+        await tester.runAsync(() => editor.midiFixture('save'));
+        final originalAudio = _savedAudioState(projectFile);
+        final applied = <Map>[];
+        await tester.runAsync(() async {
+          if (objectiveFixture) {
+            final request = switch (scenario) {
+              'midi_phrase_v21' => 'Develop the repeated melody with accents, keeping all pitches and attacks.',
+              'midi_bass_v21' => 'Bring the selected bass attacks closer to the kick without changing the pitches or the kick.',
+              _ => 'Open up the crowded low chords with octave voicing while locking the bass voice.',
+            };
+            var terminal = false;
+            final editing = editor.submit('$request Fixture $variant.')
+                .whenComplete(() => terminal = true);
+            await _waitFor(() => terminal || editor.snapshot()['waiting_for_ai_choice'] == true);
+            expect(editor.snapshot()['waiting_for_ai_choice'], true,
+                reason: _chatMessages(projectFile).map((message) => message['text']).join(' | '));
+            final audition = await editor.midiFixture('audition');
+            expect(audition?['valid'], true);
+            expect(audition?['original'], isNot(audition?['candidate']));
+            expect(editor.snapshot()['clips'], sourceClips);
+            expect(editor.snapshot()['transport'], start['transport']);
+            expect(editor.snapshot()['undo_depth'], undoDepth);
+            expect(_savedAudioState(projectFile), originalAudio);
+            await editor.submit('Apply');
+            await editing.timeout(const Duration(minutes: 2));
+            await _waitFor(() => _chatMessages(projectFile).any(
+              (message) => message['text'] == 'Verified the approved MIDI variation.',
+            ));
+            applied.addAll((editor.snapshot()['clips'] as List).cast<Map>());
+            final revised = applied.singleWhere((clip) => clip['clip_id'] == 'midi_target');
+            final notes = (revised['midi_notes'] as List).cast<Map>();
+            expect(notes, hasLength(sourceNotes.length));
+            expect(notes, isNot(sourceNotes));
+            if (scenario == 'midi_phrase_v21') {
+              expect(notes.take(4), sourceNotes.take(4));
+              for (var i = 0; i < notes.length; i++) {
+                expect(notes[i]['pitch'], sourceNotes[i]['pitch']);
+                expect(notes[i]['start_beat'], sourceNotes[i]['start_beat']);
+                expect(notes[i]['length_beats'], sourceNotes[i]['length_beats']);
+              }
+            } else if (scenario == 'midi_bass_v21') {
+              expect(notes.map((note) => note['pitch']), sourceNotes.map((note) => note['pitch']));
+              expect(applied.singleWhere((clip) => clip['clip_id'] == 'kick_reference'),
+                  sourceClips.singleWhere((clip) => clip['clip_id'] == 'kick_reference'));
+            } else {
+              List<String> harmony(List<Map> values) => [
+                for (final note in values)
+                  '${note['start_beat']}:${(note['pitch'] as int) % 12}:${note['length_beats']}:${note['velocity']}',
+              ]..sort();
+              expect(harmony(notes), harmony(sourceNotes));
+            }
+            expect(applied.where((clip) => clip['clip_id'] != 'midi_target'),
+                sourceClips.where((clip) => clip['clip_id'] != 'midi_target'));
+            expect(editor.snapshot()['rows'], start['rows']);
+            expect(editor.snapshot()['groups'], start['groups']);
+            expect(editor.snapshot()['master_effects'], start['master_effects']);
+            expect(editor.snapshot()['transport'], start['transport']);
+            expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+            await editor.undo();
+            expect(editor.snapshot()['clips'], sourceClips);
+            expect(editor.snapshot()['undo_depth'], undoDepth);
+            if (midiCapture.isNotEmpty) {
+              await File('$midiCapture/variant-$variant-midi.json').writeAsString(jsonEncode({
+                'before': sourceNotes, 'committed': notes,
+                'undo': (editor.snapshot()['clips'] as List).cast<Map>()
+                    .singleWhere((clip) => clip['clip_id'] == 'midi_target')['midi_notes'],
+                'audition': audition,
+              }));
+            }
+          } else {
+            for (final action in ['normalize', 'crossfade', 'asset', 'expire', 'decline']) {
+              final editing = editor.submit('Prepare a MIDI variation for the $action regression.');
+              await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
+              final withheld = action == 'decline';
+              if (action == 'asset') {
+                final asset = File(sourceClips.singleWhere(
+                  (clip) => clip['clip_id'] == 'unrelated_reference',
+                )['file'] as String);
+                final mtime = await asset.lastModified();
+                final bytes = await asset.readAsBytes();
+                bytes[64] ^= 0x11;
+                await asset.writeAsBytes(bytes, flush: true);
+                await asset.setLastModified(mtime);
+              } else if (!withheld) {
+                await editor.midiFixture(action);
+              }
+              final afterUserEdit = editor.snapshot();
+              if (action == 'normalize') {
+                expect((afterUserEdit['clips'] as List).cast<Map>()
+                    .singleWhere((clip) => clip['clip_id'] == 'unrelated_reference')['normalization_gain'], 1.0);
+              }
+              if (action == 'crossfade') expect(afterUserEdit['crossfade_mode'], 'linear');
+              await editor.submit(withheld ? 'Keep original' : 'Apply');
+              await editing.timeout(const Duration(seconds: 45));
+              expect(editor.snapshot()['clips'], afterUserEdit['clips']);
+              expect(editor.snapshot()['undo_depth'], afterUserEdit['undo_depth']);
+              expect(editor.snapshot()['crossfade_mode'], afterUserEdit['crossfade_mode']);
+            }
+          }
+        });
+        return;
+      }
       if (scenario == 'hosted_acceptance') {
         expect(hostedRequest, isNotEmpty);
+        Future<void> recordHosted(String name, Map<String, dynamic> snapshot, {Object? rowEvidence}) async {
+          if (hostedArtifacts.isEmpty) return;
+          final clips = (snapshot['clips'] as List).cast<Map>();
+          final assets = <String, String>{};
+          for (final clip in clips.where((item) => item['kind'] == 'audio')) {
+            final file = File(clip['file'] as String);
+            if (await file.exists()) {
+              assets[clip['clip_id'] as String] = (await sha256.bind(file.openRead()).single).toString();
+            }
+          }
+          await File('$hostedArtifacts/$name.json').writeAsString(jsonEncode({
+            'tempo_bpm': snapshot['tempo_bpm'],
+            'rows': snapshot['rows'],
+            'clips': [for (final clip in clips) Map.of(clip)..remove('file')],
+            'asset_sha256_by_clip': assets,
+            if (rowEvidence != null) 'row_audio': rowEvidence,
+          }));
+        }
+
         await tester.runAsync(() async {
+          await recordHosted('start', start);
           var finished = false;
           final submission = editor.submit(hostedRequest).whenComplete(() => finished = true);
           final approve = () async {
@@ -169,7 +311,7 @@ void main() {
               }
               if (waiting && hostedCase == 'preserve' &&
                   _chatMessages(projectFile).any((message) => (message['text'] as String?)
-                      ?.startsWith('Apply the compared phrase ending?') == true)) {
+                      ?.startsWith('Apply the compared MIDI variation?') == true)) {
                 await editor.submit('Apply');
                 return;
               }
@@ -177,6 +319,10 @@ void main() {
             }
           }();
           await Future.wait([submission, approve]).timeout(const Duration(minutes: 7));
+        });
+        await tester.runAsync(() async {
+          final scope = hostedCase == 'house' ? await editor.midiFixture('hosted_row_evidence') : null;
+          await recordHosted('after', editor.snapshot(), rowEvidence: scope);
         });
         if (hostedCase == 'preserve') {
           final before = (start['clips'] as List).cast<Map>();
@@ -188,7 +334,14 @@ void main() {
           List<Object?> attacks(List<Map> notes) =>
               [for (final note in notes) (note['pitch'], note['start_beat'])];
           expect(attacks(revised), attacks(original));
-          expect(after, contains(before.singleWhere((clip) => clip['kind'] == 'audio')));
+          expect(after.where((clip) => clip['kind'] == 'audio'),
+              before.where((clip) => clip['kind'] == 'audio'));
+          expect(revised, isNot(original));
+          expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+          await tester.runAsync(editor.undo);
+          expect(editor.snapshot()['clips'], before);
+          expect(editor.snapshot()['undo_depth'], undoDepth);
+          await tester.runAsync(() => recordHosted('undo', editor.snapshot()));
         }
         return;
       }
@@ -228,8 +381,11 @@ void main() {
         final originalNotes = (before['midi_notes'] as List).cast<Map>();
         final revisedNotes = (after['midi_notes'] as List).cast<Map>();
         expect(originalNotes, hasLength(8));
-        expect(revisedNotes.take(7), originalNotes.take(7));
-        expect(revisedNotes.last, {...originalNotes.last, 'length_beats': 1.0});
+        expect(revisedNotes.take(4), originalNotes.take(4));
+        expect(revisedNotes.where((note) => !originalNotes.contains(note)), hasLength(2));
+        for (var index = 0; index < originalNotes.length; index++) {
+          expect({...revisedNotes[index], 'velocity': originalNotes[index]['velocity']}, originalNotes[index]);
+        }
         expect({...after, 'midi_notes': originalNotes}, before);
         expect(afterClips.singleWhere((clip) => clip['kind'] == 'audio'),
             beforeClips.singleWhere((clip) => clip['kind'] == 'audio'));
@@ -568,13 +724,14 @@ void main() {
       ProjectManager.setRootDirectoryForTesting(null);
       if (restartStage.isEmpty) await root.delete(recursive: true);
     }
-  }, skip: !enabled);
+    }, skip: !enabled);
+  }
 }
 
 Map<String, Object?> _savedAudioState(File projectFile) {
   final project = jsonDecode(projectFile.readAsStringSync()) as Map;
   return {
-    for (final key in ['rows', 'rowStates', 'rowEffects', 'tracks', 'master'])
+    for (final key in ['rows', 'rowStates', 'rowEffects', 'tracks', 'trackGroups', 'master'])
       key: project[key],
   };
 }
