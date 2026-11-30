@@ -1,4 +1,5 @@
 #define JUCE_GUI_BASICS_INCLUDE_ANDROID 1
+#include "../../../../ios/Classes/StandardMidiFile.h"
 #include "JuceEngine.h"
 #include "JuceBridge.h"
 #include "MixroomOboePlaybackV2.h"
@@ -1279,6 +1280,31 @@ void setJuceAndroidContext(JNIEnv *env, jobject context)
     juce::juceContext = juce::androidApkContext;
     ensureJuceAndroidRuntimeInitialised(env);
     __android_log_print(ANDROID_LOG_INFO, "JUCE", "✅ Global context set successfully.");
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_processStandardMidiFileJNI(
+    JNIEnv* env, jclass, jbyteArray bytes, jboolean importing)
+{
+    if (bytes == nullptr) return nullptr;
+    const auto count = env->GetArrayLength(bytes);
+    if (count > mixroom::smf::maxBytes) return nullptr;
+    try
+    {
+        std::vector<jbyte> input(static_cast<size_t>(count));
+        if (count > 0) env->GetByteArrayRegion(bytes, 0, count, input.data());
+        if (env->ExceptionCheck()) return nullptr;
+        const auto output = mixroom::smf::process(input.data(), input.size(), importing);
+        const auto outputSize = static_cast<jsize>(output.getSize());
+        auto result = env->NewByteArray(outputSize);
+        if (result != nullptr)
+            env->SetByteArrayRegion(result, 0, outputSize, static_cast<const jbyte*>(output.getData()));
+        return result;
+    }
+    catch (const std::exception&)
+    {
+        return nullptr;
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL

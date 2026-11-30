@@ -29,6 +29,7 @@
 
 #include "../ios/Classes/InstrumentRenderers.h"
 #include "../ios/Classes/JuceEngine.h"
+#include "../ios/Classes/StandardMidiFile.h"
 #include "WindowsRecordingRoute.h"
 
 namespace {
@@ -1367,6 +1368,25 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       CallOnMessageThreadSync(
           [seconds] { JuceEngine::get().seekVideoAudio(seconds); });
       result->Success(flutter::EncodableValue());
+      return;
+    }
+
+    if (method_call.method_name() == "processStandardMidiFile") {
+      const auto* value = FindValue(args, "bytes");
+      const auto* bytes = value == nullptr ? nullptr
+          : std::get_if<std::vector<uint8_t>>(value);
+      if (bytes == nullptr || bytes->size() > mixroom::smf::maxBytes) {
+        result->Error("invalid_midi_input");
+        return;
+      }
+      const auto* import_value = FindValue(args, "importing");
+      const auto* importing = import_value == nullptr ? nullptr
+          : std::get_if<bool>(import_value);
+      RunRecordingTask(std::move(result), [input = *bytes, decode = importing && *importing] {
+        const auto output = mixroom::smf::process(input.data(), input.size(), decode);
+        const auto* begin = static_cast<const uint8_t*>(output.getData());
+        return flutter::EncodableValue(std::vector<uint8_t>(begin, begin + output.getSize()));
+      });
       return;
     }
 

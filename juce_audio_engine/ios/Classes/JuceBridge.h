@@ -3,6 +3,8 @@
 
 @interface JuceBridge : NSObject
 
++ (NSData * _Nonnull)processStandardMidiFileObjC:(NSData * _Nonnull)data importing:(BOOL)importing;
+
 + (void)initialiseEngineObjC;
 // "V2" denotes Mixroom's coordinator-owned, verified route lifecycle, not a
 // JUCE API version. These calls serialize route mutation and prove the native

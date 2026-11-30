@@ -408,6 +408,17 @@ class AudioInputDeviceInfo {
 
 class JuceAudioEngine {
   static const _ch = MethodChannel('juce_audio_engine');
+
+  /// Local Standard MIDI File processing. The platform worker owns JUCE I/O
+  /// and receives only bytes explicitly selected by the editor.
+  static Future<Uint8List?> processStandardMidiFile(
+    Uint8List bytes, {
+    required bool importing,
+  }) => _ch.invokeMethod<Uint8List>('processStandardMidiFile', {
+    'bytes': bytes,
+    'importing': importing,
+  });
+
   static const _eventCh = EventChannel('juce_audio_engine/events');
   static const AudioRouteSnapshotProviderV2 _audioRouteSnapshotProviderV2 =
       MethodChannelAudioRouteSnapshotProviderV2();

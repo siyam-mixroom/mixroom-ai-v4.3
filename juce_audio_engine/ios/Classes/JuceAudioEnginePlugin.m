@@ -8343,6 +8343,21 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
     // ----------------------------------------
     // NEW CLIP-LEVEL API
     // ----------------------------------------
+    } else if ([call.method isEqualToString:@"processStandardMidiFile"]) {
+        FlutterStandardTypedData *bytes = args[@"bytes"];
+        if (![bytes isKindOfClass:[FlutterStandardTypedData class]]) {
+            result([FlutterError errorWithCode:@"invalid_midi_input" message:nil details:nil]);
+            return;
+        }
+        NSData *input = bytes.data;
+        const BOOL importing = [args[@"importing"] boolValue];
+        FlutterResult completion = [result copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSData *output = [JuceBridge processStandardMidiFileObjC:input importing:importing];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion([FlutterStandardTypedData typedDataWithBytes:output]);
+            });
+        });
     } else if ([call.method isEqualToString:@"supportsLiveMidiClipPlayback"]) {
         result(@([JuceBridge supportsLiveMidiClipPlaybackObjC]));
     } else if ([call.method isEqualToString:@"loadMidiClip"]) {

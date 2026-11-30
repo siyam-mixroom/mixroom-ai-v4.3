@@ -4374,6 +4374,17 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         "mountBundledSamplePacks" -> {
           result.success(extractBundledSamplePacks(applicationContext))
         }
+        "processStandardMidiFile" -> {
+          val bytes = call.argument<ByteArray>("bytes")
+          if (bytes == null || bytes.size > 8 * 1024 * 1024) {
+            result.error("invalid_midi_input", null, null)
+          } else {
+            val importing = call.argument<Boolean>("importing") == true
+            runMidiPreparationTask("processStandardMidiFile", result) {
+              JuceBridge.processStandardMidiFileJNI(bytes, importing)
+            }
+          }
+        }
         "loadMidiClip" -> {
           val clip = args.intValue("clip")
           val rowId = resolveRowId(args, 0)

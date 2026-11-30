@@ -16,6 +16,7 @@
 #import <AVFoundation/AVFoundation.h>
 #endif
 #include "InstrumentRenderers.h"
+#include "StandardMidiFile.h"
 #include "JuceHeader.h"
 #import "JuceAudioEnginePlugin.h" // To access debugLogChannel
 #import <TargetConditionals.h>
@@ -3783,6 +3784,13 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 #endif
 
 @implementation JuceBridge
+
++ (NSData *)processStandardMidiFileObjC:(NSData *)data importing:(BOOL)importing
+{
+    const auto output = mixroom::smf::process(data.bytes, data.length, importing);
+    return [NSData dataWithBytes:output.getData() length:output.getSize()];
+}
+
 
 + (void)setFlutterAssetRootObjC:(NSString *)rootPath
 {
