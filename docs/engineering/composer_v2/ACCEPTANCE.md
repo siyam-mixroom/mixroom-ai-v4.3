@@ -30,3 +30,16 @@ The [production reliability report](PRODUCTION_RELIABILITY.md) adds the manual i
 | Mixed native processing | The `mix_scopes` fixture verifies row, group and master edits, durable refusal of muted or silent targets and Undo. Missing instrument mapping and export failure have backend fault coverage. A physically missing instrument asset remains unverified in the native editor. |
 | Targeted continuation | The backend fixture proves a stale checkpoint refuses mutation and a current one places only the missing pad parts. An uncertain mutation is ineligible for replay. This continuation has backend coverage. |
 | Release acceptance | Live OpenAI token and cost comparison, producer ratings and mobile lifecycle remain open. The local reviewed budget override is for development. |
+
+## Music Intelligence V2
+
+The [implementation and experiment record](MUSIC_INTELLIGENCE_V2.md) describes the bounded workflow, the hosted runner and the remaining producer work. See the [test report](TEST_REPORT.md) for the native assertions and counts.
+
+| Gate | Verification | Remaining work |
+|---|---|---|
+| Production recovery and follow-up | `test_goal_graph.py` injects failures after the first physical segment in both composition and section copying. Continuation refuses each partial write. `test_agent_graph.py` exercises the post-build control choice. Both 120-second native production fixtures ran from the reviewed starting point. | Unsafe partial parts still need user reconciliation. Resuming individual segments requires stronger segment provenance. |
+| Standalone evaluation | `project_evaluation.py` adds located repetition, contour and low-voicing findings to existing sampled cross-track evidence. The observed scope and heuristic confidence accompany the new findings. The native fixture checks a full-clip repetition finding. | More contextual phrase, rhythmic and transition diagnosis is follow-up work. |
+| MIDI candidate comparison and edit | `midi_refinement.py` measures the baseline, one candidate and the applied result. Unit tests cover render identity, stale state, steering and insufficient evidence. `phrase_refinement` exercises native JUCE, the approval receipt, one edit, post-edit notes and Undo. | Release and mobile validation remain platform gates. More clip shapes, effects and bounded transformations remain engineering work. |
+| Hosted acceptance | The opt-in native case resolves the configured OpenAI roles and supports paired 100,000- and 300,000-token runs with duration, placement, audio and usage telemetry. The default run verifies the opt-in skip. | Actual hosted outcomes and cost comparison require separate authorization. |
+| Semantic alignment | The exact LAION-CLAP checkpoint and license declarations were rechecked. The experiment uses the existing semantic evidence interface and a separate local environment. | Loading, compatibility, memory, latency and descriptor separation are pending. Real inference remains disabled. |
+| Producer listening | Four existing pairs plus one level-matched multitrack variation are available on the same blind scoring page. | Broader coverage and human scores are required before calibrating preference rankings. |

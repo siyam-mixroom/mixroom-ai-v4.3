@@ -299,3 +299,5 @@ recording are retained without queued playback.
 V4 analyzes bounded 16-bit PCM from the local JUCE preview and reports sample peak, full-scale fraction and internal silence alongside the native loudness and spectral estimates. [Measurement coverage](composer_v2/EVALUATION_SPEC.md)
 
 V4 mixing can use bounded JUCE row renders for playable MIDI. When the local debug meter is advertised, production checks multiple revision-bound master windows and uses true peak in dBTP. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
+
+The development MIDI comparison reuses JUCE's isolated offline snapshot and supplies candidate notes for one existing clip. The baseline and candidate include the same mix routing, instrument and supported effects. The editor preserves the active project and sends the approved variation through the normal transactional executor. [MIDI comparison and verification scope](composer_v2/MUSIC_INTELLIGENCE_V2.md)

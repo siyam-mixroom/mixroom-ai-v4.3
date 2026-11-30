@@ -112,3 +112,42 @@ The native `waveform` regression passed with verified master, clip and row evide
 The macOS `vlog_pitch_range` case passed through a cold V4 session, approval, composition, arrangement, mix, measured mastering and Undo. The gateway received MIDI 60–79 for Tubular Bells. The native editor committed the arpeggio's 60 notes in that range and completed the 120-second scripted arrangement. The regression also confirms that rendering the same scripted notation without the range produces MIDI 81 and 82. No hosted model call was made.
 
 The backend suite passed 375 tests with 13 opt-in skips. The focused Flutter suite passed 489 tests with 4 skips. Python type checking and contract generation checks passed. The rebuilt standalone app was opened against the existing local V4 backend.
+
+## Music Intelligence V2
+
+The reviewed starting point is `71d09b4049d29f608d9724b178c0cd1d3202f044`. Its existing macOS `two_minutes` and `vlog_pitch_range` fixtures both passed. Each verified 120 seconds, 20 required and verified section parts, 24 clips and four audible contiguous native windows. The vlog fixture checked all 60 tubular-bell notes against the advertised 60–79 range.
+
+The fault-injection test `test_stopped_segmented_part_cannot_be_duplicated_by_continuation` commits the first physical segment and interrupts the next command for composition and section copying. The continuation attempt issues zero batches in each case. The production completion test checks whether the primary agent resumes after a verified build that includes additional requested work.
+
+The native `phrase_refinement` case scripted the model's tool selection. Flutter, native JUCE with the original upright piano and built-in EQ, FastAPI, WebSocket delivery, worker, PostgreSQL and Redis were real. The original two-bar melody has one exact adjacent repeat. The accepted candidate reduced that count to zero by extending the final note from 0.5 to 1.0 beats. The fixture checks the candidate and baseline share one revision, the final render has a new revision, and the candidate and final WAV hashes match. It checks settled disk and editor state before the write, the durable approval and exactly one edit receipt, the unrelated audio source, EQ parameters, transport, and one-step Undo.
+
+Each render is four seconds of 48 kHz stereo. All three measured −31.0 LUFS integrated and −19.1 dBTP. The level-matched new listening pair measured −23.0 LUFS in both takes. The original four listening pairs were retained. There are no human ratings. The existing `peak` fixture also passed with its calibration, rejection, accepted trim, saved state and Undo assertions.
+
+The first MIDI test exposed a client confirmation that could outlast the issued command. The final workflow uses the existing durable graph approval before issuing the command. The next run proved edit and Undo in Flutter and found an assertion reading duration from the wrong waveform field. The harness now checks frame count divided by sample rate.
+
+With the local waveform prerequisites above, run this fixture from `backend/ai_agent`. Set `AI_AGENT_NATIVE_MIDI_CAPTURE` only when retaining WAVs in a new empty local directory for the listening corpus.
+
+```sh
+AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 \
+  AI_AGENT_WAVEFORM_PYTHON="$PWD/.venv/bin/python" \
+  AI_AGENT_WAVEFORM_FFMPEG="$(command -v ffmpeg)" \
+  UV_PYTHON=3.12 uv run --locked pytest -q tests/test_ws_storage_integration.py \
+  -k 'real_native and (phrase_refinement or peak)'
+```
+
+Copy the existing listening corpus into a separate working directory and add the verified pair. The browser layer loads only the ten level-matched WAVs and the blank score form.
+
+```sh
+uv run --locked python -m ai_agent.evals.composer.native_listening \
+  "$COPIED_CORPUS" --phrase-capture "$AI_AGENT_NATIVE_MIDI_CAPTURE"
+```
+
+Share the HTML and level-matched WAV files together, keeping raw renders, evidence files and answer keys private. Local reports and the blind-only bundle are under `~/Desktop/MixRoom/composer-v2-evaluation/music-intelligence-v2/`.
+
+The live OpenAI runner skips by default. The authorized runner and comparison procedure are in the [implementation and experiment record](MUSIC_INTELLIGENCE_V2.md). Hosted usage, semantic inference, release builds and iOS/Android remain unverified.
+
+The local backend suite passed 398 tests, with 15 opt-in or platform skips and 9 subtests. V3 proxy passed 506 tests and 547 subtests. The focused Flutter suite passed 489 tests with 4 skips. Ruff, Python type checking, generated contracts, customer docs, knowledge, patterns and AI IP boundary checks passed. Type checking reported zero errors and warnings. The disposable migration reached `0009 (head)`.
+
+The repository-wide Flutter run had 4,596 passes, 28 skips and the same 26 failures as the archived production-reliability run. The comparison matched relative test path, name and outcome after normalizing the time-derived Invitation Destination fixture labels. It found zero added, removed or changed outcomes.
+
+The final standalone macOS phrase case passed in 78.20 seconds with the durable approval assertion and sampled-instrument asset check. The opt-in OpenAI case skipped. A rerun alongside the full Flutter suite saved the verified edit and Undo but stalled during fixture teardown. The serial run completed teardown successfully.

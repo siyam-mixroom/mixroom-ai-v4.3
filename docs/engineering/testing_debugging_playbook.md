@@ -3425,3 +3425,5 @@ Run `test_composer_v2.py` for MIDI preservation, source safety, seeded rendering
 The native V4 `two_minutes` fixture uses disposable PostgreSQL and Redis, scripted model responses and an actual debug JUCE render. Its reproduction command and evidence assertions are in the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
 
 Use the native V4 `vlog_pitch_range` scenario to reproduce a cold-session instrument capability mismatch. The fixture compares the advertised Tubular Bells range with the committed pitches and exercises the same production entry point as the editor. See the [run details](composer_v2/PRODUCTION_RELIABILITY.md).
+
+The Composer V2 native `phrase_refinement` fixture measures three real JUCE renders, exercises durable confirmation and verifies the single applied edit and Undo. The accompanying test report records the local meter prerequisites and optional WAV capture for listening. [Composer test report](composer_v2/TEST_REPORT.md)
