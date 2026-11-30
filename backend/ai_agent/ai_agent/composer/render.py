@@ -82,7 +82,9 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
     project = brief["project"]
     length = (brief.get("source") or {}).get("length_beats") or int(brief["target"]["length_bars"]) * beats_per_bar(project["meter"])
     kind = (spec.get("notation") or {}).get("kind")
-    if kind == "drums":
+    if kind == "phrases":
+        notes = _phrases(spec, brief, instrument, length)
+    elif kind == "drums":
         notes = _drums(spec["notation"]["drums"], instrument or {}, length, project["meter"], spec.get("performance") or {})
     elif kind == "chords":
         chords = spec["notation"]["chords"]
@@ -93,7 +95,7 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
         notes = _chords({**chords, "harmony": brief.get("harmony") or chords["harmony"]}, project, length, instrument,
                         spec.get("performance") or {}, observed=observed)
     elif kind == "line":
-        notes = _line(spec["notation"]["line"], project, length, spec.get("performance") or {})
+        notes = _line(spec["notation"]["line"], project, length, spec.get("performance") or {}, once=brief.get("single_phrase", False))
     elif kind == "arp":
         arp = spec["notation"]["arp"]
         notes = _arp({**arp, "seed": spec.get("seed") or brief.get("seed"), "harmony": brief.get("harmony") or arp["harmony"]}, project, length, instrument, spec.get("performance") or {})
@@ -112,7 +114,7 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
     if any(performance.get(key) for key in ("humanize", "swing", "velocity_curve", "timing_offset_ms", "strum_ms")):
         notes = [note.model_dump() for note in humanize(
             [MidiNote.model_validate(note) for note in notes], length=length, beat_seconds=60 / project["tempo_bpm"],
-            bar_beats=beats_per_bar(project["meter"]), seed=seed, controls=performance, percussion=kind == "drums",
+            bar_beats=beats_per_bar(project["meter"]), seed=seed, controls=performance, percussion=brief["role"] == "drums",
         )]
     return {
         "spec_id": spec.get("spec_id") or "",
@@ -123,6 +125,48 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
         "seed": int(spec.get("seed") or brief.get("seed") or 0),
         "warnings": [],
     }
+
+
+def _phrases(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, Any] | None, length: float) -> list[dict[str, Any]]:
+    bar = beats_per_bar(brief["project"]["meter"])
+    phrases = spec["notation"]["phrases"]
+    if abs(sum(item["bars"] for item in phrases) * bar - length) > 1e-6:
+        raise ValueError("phrase bars must cover the complete requested length")
+    harmony = harmony_spans(brief["harmony"], length) if brief.get("harmony") else []
+    performance = spec.get("performance") or {}
+    written: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
+    offset = 0.
+    for item in phrases:
+        duration = item["bars"] * bar
+        if "repeat_of" in item:
+            source = item["repeat_of"]
+            if not 0 <= source < len(written) or written[source]["bars"] != item["bars"]:
+                raise ValueError("a repeat needs an earlier equal-length phrase")
+            item = {**written[source], **item}
+        written.append(item)
+        notation = item["notation"]
+        if notation["kind"] != "rest":
+            direction = {**brief, "source": None, "single_phrase": True,
+                         "target": {**brief["target"], "length_bars": item["bars"]}}
+            if harmony:
+                spans = [{"chord": chord, "duration_beats": min(end, offset + duration) - max(start, offset)}
+                         for start, end, chord in harmony if start < offset + duration - 1e-6 and end > offset + 1e-6]
+                direction["harmony"] = {"harmonic_rhythm_beats": bar, "progression": spans}
+            drums = notation.get("drums") or {}
+            if drums and (any(len(pattern) > item["bars"] * drums["steps_per_bar"] for pattern in drums["lanes"].values())
+                          or any(fill["bar"] > item["bars"] for fill in drums.get("fills", []))):
+                raise ValueError("the written drum grid extends beyond its phrase")
+            if len((notation.get("chords") or {}).get("rhythm") or "") > item["bars"] * 16:
+                raise ValueError("the written chord rhythm extends beyond its phrase")
+            # Apply timing and articulation across the entire part in render().
+            controls = {"velocity": performance["velocity"]} if "velocity" in performance else {}
+            if "velocity" in item:
+                controls["velocity"] = item["velocity"]
+            phrase = render({**spec, "notation": notation, "performance": controls}, direction, instrument)
+            notes.extend({**note, "start_beat": round(note["start_beat"] + offset, 4)} for note in phrase["notes"])
+        offset += duration
+    return notes
 
 
 def drum_lane_pitches(instrument: dict[str, Any] | None, *, fallback: bool = False) -> dict[str, int]:
@@ -257,7 +301,7 @@ def _chords(chords: dict[str, Any], project: dict, length: float, instrument: di
     return notes
 
 
-def _line(line: dict[str, Any], project: dict, length: float, performance: dict) -> list[dict[str, Any]]:
+def _line(line: dict[str, Any], project: dict, length: float, performance: dict, *, once: bool = False) -> list[dict[str, Any]]:
     sixteenth = .25
     gate = {"staccato": .55, "legato": 1.0, "normal": .95}[line.get("articulation", "normal")]
     octave = int(line.get("octave_center") or 3)
@@ -287,6 +331,10 @@ def _line(line: dict[str, Any], project: dict, length: float, performance: dict)
         raise ValueError("the phrase ends on an unresolved tie")
     if cursor <= 0:
         raise ValueError("line has no timing")
+    if once:
+        if cursor > length + 1e-6:
+            raise ValueError("the written line extends beyond its phrase")
+        return cycle
     notes: list[dict[str, Any]] = []
     start = 0.0
     while start < length - 1e-6:

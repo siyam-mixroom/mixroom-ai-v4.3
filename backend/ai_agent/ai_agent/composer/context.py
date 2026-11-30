@@ -138,12 +138,29 @@ def harmony_spans(harmony: dict[str, Any], length: float, *, repeat: bool = True
 
 def describe_part(notes: list[MidiNote], *, role: str | None, start_beat: float, length_beats: float,
                   project_window: tuple[float, float], clip_id: str | None = None,
-                  kick_pitches: frozenset[int] = frozenset({35, 36})) -> dict[str, Any]:
+                  kick_pitches: frozenset[int] = frozenset({35, 36}), detailed: bool = False) -> dict[str, Any]:
     left, right = project_window
     overlapping = sorted((note for note in notes if start_beat + note.end_beat > left
                           and start_beat + note.start_beat < right), key=lambda note: (note.start_beat, note.pitch))
     pitch_counts = Counter(note.pitch % 12 for note in overlapping)
+    detail = {}
+    if detailed:
+        from .section_evaluation import occupancy
+
+        grid = occupancy(overlapping, start_beat, project_window)
+        cells = grid["pitches"]
+        width = max(1, math.ceil(len(cells) / 8))
+        windows = []
+        for index in range(0, len(cells), width):
+            bucket = cells[index:index + width]
+            pitches = [pitch for cell in bucket for pitch in cell]
+            windows.append({"from_beat": round(index * grid["step"], 2),
+                            "activity": round(sum(bool(cell) for cell in bucket) / len(bucket), 2),
+                            "attacks": sum(index <= cell < index + width for cell in grid["attacks"]),
+                            "register": [min(pitches), max(pitches)] if pitches else []})
+        detail = {"activity_windows": windows, "occupancy": grid}
     return {
+        **detail,
         "clip_id": clip_id, "role": role, "start_beat": start_beat, "length_beats": length_beats,
         "note_count": len(overlapping), "register": [min(note.pitch for note in overlapping), max(note.pitch for note in overlapping)] if overlapping else [],
         "pitch_classes": sorted(pitch_counts, key=lambda pitch: (-pitch_counts[pitch], pitch))[:8],
@@ -237,7 +254,7 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         origin = clip["start_beat"]
         part = describe_part(notes, role=role, start_beat=clip["start_beat"], length_beats=clip["length_beats"],
                              project_window=(origin, origin + min(length, clip["length_beats"])) if reference_only else (left, right),
-                             clip_id=clip["clip_id"])
+                             clip_id=clip["clip_id"], detailed=bool(brief.get("song_direction")))
         part["reference_only"] = reference_only
         part["requested_relations"] = [item["relation"] for item in requested if related(clip, item)]
         measured.append(clip)

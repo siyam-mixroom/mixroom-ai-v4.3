@@ -275,3 +275,27 @@ The serial pytest command passed all five scenarios in 566.73 seconds. After a v
 The versioned blind pilot was regenerated from all twelve current comparisons. The public corpus ID is `fa8abaffaf414f79df3e4174c18b0e52bd2cf23f4c96a2693ece50d5be092506`. JavaScript syntax and every manifest SHA-256 were checked against the 24 raw and 24 level-matched WAVs. The new answer key is private and the V2.1 pilot remains at its original path. `no-human-ratings.json` reports zero judgments, all twelve excerpts missing, and `pilot_complete=false`. Collection requires three independent submissions per excerpt. Judgments that cannot be scored may still leave insufficient preference evidence. Unseen material remains a separate quality gate.
 
 The original eight OpenAI budget runs and the focused bass/kick and chord-voicing probes are prepared and pending. Both configured token ceilings were confirmed directly in the backend settings without invoking a model. The proposed estimated caps are USD 4 for the original eight runs and USD 1 for the two focused runs, at USD 0.50 each. No paid calls or human ratings were collected. [Authorized commands and prerequisites](MUSIC_INTELLIGENCE_V2.md#v21-hosted-smoke-procedure)
+
+## Composer V3
+
+Set `AI_AGENT_NATIVE_SONG_BLUEPRINT=1` with the existing macOS storage fixture and select `-k vlog_pitch_range` to reproduce the native production row.
+
+The [Composer V3 acceptance record](COMPOSER_V3_ACCEPTANCE.md) documents the Soft Focus investigation, preserved source and outstanding listening gates.
+
+| Check | Result |
+|---|---|
+| Native V4 production | Code `a6264af8` ran the scripted 120-second vlog through Flutter/JUCE, FastAPI, worker, PostgreSQL and Redis. The four-window path measured −1.2 dBTP at the highest window peak and −14.9 LUFS in the loudest window. The fixture verified 20 of 20 required parts in 24 clips, drum kick references and reused chord context, every durable batch receipt, and restoration via the editor’s Undo stack. The main melody selected the rules alternative after one scripted writer attempt. The resumed worker took 132.4 seconds on this run and recorded zero hosted spend. |
+| Paired JUCE export | All 14 disposable projects loaded and exported. The two Soft Focus and two warm vlog takes each ran 120 seconds. The other takes covered lo-fi, piano with string-like synth, house, ambient and accompaniment of the same existing melody. Every pair used the same tempo, geometry and presets. |
+| Blind playback | All seven full arrangements and excerpt pairs matched at 0.1 LUFS display precision. All 28 matched files were at or below −2.5 dBTP. The score form is blank. The answer key and measurements are local to the evaluation. |
+| Controlled symbolic check | In the structured Soft Focus replay, 100% of measured bass and pluck duration used chord tones. Keys and pad shared no exact sounding pitches in the half-beat grid. These observations measure the frozen test take and do not establish listener preference. |
+| Backend and storage | 479 passed, 19 skipped and 9 subtests passed. The separate disposable Redis replica promotion passed. Alembic upgraded to `0009 (head)`. The skipped matrix includes the other native cases, hosted provider smoke and optional NumPy. |
+| V3 compatibility and focused Flutter | V3 proxy 506 passed and 547 subtests passed. Focused Flutter 434 passed and 4 skipped. AI IP boundary, schema and generated contract checks, documentation, knowledge and patterns checks passed. Pyright reported zero errors or warnings. |
+| Repository-wide Flutter | PR implementation and its exact merge base `d0304ec4` each had 4,599 passes, 28 skips and the same 26 failing test names and paths. Time-derived invitation fixture labels were normalized before comparison. |
+| Existing 48-brief validation | 48 of 48 rules cases valid. Frozen legacy notation remained 36 valid and 12 unsupported. MIDI-LLM stayed opt-in, with 24 eligible cases unrun on this revision. |
+
+Implementation and test references
+
+- [Blueprint and ordered phrases](../../../backend/ai_agent/ai_agent/composer/blueprint.py), [renderer](../../../backend/ai_agent/ai_agent/composer/render.py), and [phrase and harmony regressions](../../../backend/ai_agent/tests/test_composer_song.py).
+- [Bounded section comparisons](../../../backend/ai_agent/ai_agent/composer/section_evaluation.py), [production staging](../../../backend/ai_agent/ai_agent/graphs/goal/graph.py), and [native production and durable receipts](../../../backend/ai_agent/tests/test_ws_storage_integration.py).
+- [Measured role balance](../../../backend/ai_agent/ai_agent/graphs/goal/mix.py) and [refinement no-change and unsupported regression](../../../backend/ai_agent/tests/test_agent_graph.py).
+- [Listening fixture generator](../../../backend/ai_agent/ai_agent/evals/composer/song_benchmark.py) and [native project export](../../../integration_test/composer_song_listening_test.dart).

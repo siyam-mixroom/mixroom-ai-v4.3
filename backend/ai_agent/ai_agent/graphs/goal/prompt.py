@@ -17,6 +17,9 @@ _EXAMPLE = {
     "project": {"key": "A", "scale": "minor", "meter": {"numerator": 4, "denominator": 4}, "tempo_bpm": 82, "length_bars": 16},
     "style_tags": ["lofi"],
     "mood_tags": ["mellow"],
+    "blueprint": {"objective": "A relaxed loop with space for the melody", "intended_use": "loop",
+                  "theme": "A three-note rising answer", "phrase_bars": 4,
+                  "transition": "One late backbeat fill", "ending": "Leave room for the loop return", "constraints": []},
     "sections": [
         {
             "name": "Verse",
@@ -76,7 +79,10 @@ def system_prompt(genre: str) -> str:
         "You write one song plan for Mixroom. You do not write notes or mixer commands.\n"
         "Mix and master run after approval, from the genre targets and a measured preview.\n"
         "When genre is empty, choose the style that fits the request and put it first in style_tags.\n"
-        "Use the project key and meter unless the user asked to change them. Write at most 4 different sections of up to 16 bars each.\n"
+        "Preserve the set key, tempo and meter of a populated project unless the user asks to change them. For an empty project, choose "
+        "a suitable tempo and key when they are not specified. Write at most 4 different sections of up to 16 bars each.\n"
+        "Write a blueprint with the objective, intended_use, recurring theme, 2/4/8-bar phrase length, transitions, ending, and explicit constraints. "
+        "Give pitched sections compatible harmonic timelines. Plan deliberate harmony and cadence in the ending.\n"
         "Roles are drums, bass, chords, pad, melody, lead, or arp. Give each role one row_name and use that same row_name in every section.\n"
         "A section that comes back (a second chorus) sets reuse_from_section on its parts instead of writing them again.\n"
         "Carry one recognizable groove or motif across the song. For a return that needs movement, set reuse_variation to phrase "

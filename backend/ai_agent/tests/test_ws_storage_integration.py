@@ -131,8 +131,13 @@ def _two_minute_plan(request):
                   **({"reuse_from_section": previous} if role not in new else {})} for role in roles]
         sections.append({"name": name, "function": function, "start_bar": start, "length_bars": length,
                          "energy": .35, "density": "low", "parts": parts, "harmony": harmony})
-    return {"title": "Quiet Current", "project": {"key": "F" if vlog else "C", "scale": "major", "tempo_bpm": 120,
+    song = {"title": "Quiet Current", "project": {"key": "F" if vlog else "C", "scale": "major", "tempo_bpm": 120,
             "meter": {"numerator": 4, "denominator": 4}}, "sections": sections, "style_tags": ["minimal electronic"]}
+    if os.getenv("AI_AGENT_NATIVE_SONG_BLUEPRINT") == "1":
+        song["blueprint"] = {"objective": "Warm accompaniment for speech", "intended_use": "background",
+                             "theme": "A three-note response with rests", "phrase_bars": 4,
+                             "transition": "Introduce two higher notes before the return", "ending": "Reduce density"}
+    return song
 
 
 def _two_minute_spec(brief, _errors):
@@ -155,6 +160,13 @@ def _two_minute_spec(brief, _errors):
             assert {81, 82} <= {note["pitch"] for note in unrestricted["notes"]}
     else:
         notation = {"kind": "line", "line": {"tokens": "C2/2 r/2" if role == "bass" else "E4/4 G4/4 r/2"}}
+    if direction := brief.get("song_direction"):
+        phrases = [{"bars": item["bars"], "notation": notation} for item in direction["phrases"]]
+        if role == "melody":
+            phrases[1] = {"bars": phrases[1]["bars"], "repeat_of": 0}
+            phrases[-1]["notation"] = {"kind": "line", "line": {"tokens": "G4/4 F4/4 r/8"}}
+        # Keep legacy long-chord segmentation exact for the paired regression.
+        notation = {"kind": "phrases", "phrases": phrases} if role != "chords" else notation
     return {"role": role, "instrument": {"instrument_id": brief["constraints"]["instrument_id"], "reason": "Native fixture"},
             "notation": notation, "performance": {"velocity": "soft"}, "summary": f"Fixture {role}"}
 
@@ -1393,6 +1405,18 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             arp_provider = "llm" if scenario == "vlog_pitch_range" else "rules"
             assert any(part["role"] == "arp" and part["provider"] == arp_provider
                        for part in result["music_evaluation"]["parts"]), result["music_evaluation"]
+            if os.getenv("AI_AGENT_NATIVE_SONG_BLUEPRINT") == "1":
+                music = result["music_evaluation"]
+                assert music["sections"]["basis"] == "symbolic_midi"
+                assert len(music["sections"]["sections"]) == 4
+                assert any(len(part["attempts"]) > 1 for part in music["parts"] if part["role"] == "melody"), music
+                assert any("chords" in part["metrics"].get("part_relationships", {})
+                           for part in music["parts"] if part["role"] == "melody"), music
+                sections = music["sections"]["sections"]
+                assert all(section["coverage"] == "complete" for section in sections), sections
+                assert all(any(pair.get("observed_kick_attacks", 0) > 0 for pair in section["comparisons"]) for section in sections)
+                print("Song blueprint selection:", [(part["section"], part["role"], part["provider"], part["attempts"])
+                                                     for part in music["parts"]])
             audio = result["audio_verification"]
             assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 120 and audio["audible_windows"] == 4, audio
             assert all(window["loudness"]["true_peak_dbtp"] <= -1.0 for window in audio["windows"]), audio

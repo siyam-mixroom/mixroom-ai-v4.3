@@ -135,6 +135,8 @@ async def realize_commands(
         if controls:
             brief["performance"] = controls
         brief["refinement_cycles"] = args.get("refinement_cycles", 0)
+        if brief.get("song_direction") and args.get("lock_bass_to_staged_kick"):
+            brief["lock_bass_to_staged_kick"] = True
         try:
             async with asyncio.timeout(max(0., deadline - time.monotonic())):
                 candidate, report, rejected = await _select_candidate(

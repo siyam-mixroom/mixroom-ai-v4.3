@@ -62,6 +62,34 @@ def mix_commands(analysis: dict[str, Any], plan: dict[str, Any], pass_index: int
     return [_goal({"scope": "row", "row_id": hot}, [("balance", "down", None)], tags, intensity=0.3)]
 
 
+def measured_role_balance(analysis: dict[str, Any], plan: dict[str, Any], revision: str) -> list[dict[str, Any]]:
+    """Attenuate only independently measured background roles that compete with the harmonic bed."""
+    if analysis.get("state_digest") != revision:
+        return []
+    role_by_name = {row["row_name"].casefold(): row["role"] for row in plan["rows"]}
+    measurements = []
+    for row in analysis.get("rows", []):
+        if row.get("muted") is True or not isinstance(row.get("row_id"), int):
+            continue
+        role = role_by_name.get(str(row.get("name") or "").casefold())
+        audio = row.get("analysis") or {}
+        if (audio.get("waveform") or {}).get("project_revision") != revision:
+            continue
+        level = _measured(audio, "integrated_lufs")
+        if role is not None and level is not None:
+            measurements.append((role, level, row["row_id"]))
+    anchors = [loudness for role, loudness, _ in measurements if role == "chords"]
+    if not anchors:
+        return []
+    bed = max(anchors)
+    allowances = {"pad": -2., "arp": -3., "melody": 0., "lead": 0., "bass": 0., "drums": 1.}
+    commands = []
+    for role, level, row_id in measurements:
+        if role in allowances and (excess := level - bed - allowances[role]) >= 1.:
+            commands.append({"name": "row.adjust_gain_db", "args": {"row_id": row_id, "delta_db": -round(min(3., excess), 1)}})
+    return commands
+
+
 def master_commands(analysis: dict[str, Any], targets: dict[str, Any]) -> list[dict[str, Any]]:
     """A limiter when the peak is hot, and a level move when loudness is far off."""
     if not analysis or not targets:

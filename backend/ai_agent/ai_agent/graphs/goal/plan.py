@@ -12,7 +12,8 @@ import math
 import re
 from typing import Any, TypedDict
 
-from ...composer.brief import choose_instrument
+from ...composer.blueprint import normalize_blueprint, part_direction
+from ...composer.brief import choose_instrument, choose_song_instrument
 from ...composer.context import default_harmony, harmony_problem, harmony_spans
 from ...composer.render import drum_lane_pitches
 from ...composer.source import note_limit
@@ -138,6 +139,9 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
         if length < 1:
             continue
         function = str(section.get("function") or "other")
+        supplied_transitions = section.get("transitions")
+        transitions = [value for value in supplied_transitions[:4]
+                       if value in ("fill", "riser", "crash", "drop_out", "filter_sweep", "none")] if isinstance(supplied_transitions, list) else []
         sections.append({
             "name": str(section.get("name") or f"Section {index + 1}")[:40],
             "function": function if function in _FUNCTIONS else "other",
@@ -147,6 +151,7 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             "density": section.get("density") if section.get("density") in _DENSITY else "med",
             **({"harmony": section["harmony"]} if section.get("harmony") is not None else {}),
             "parts": parts,
+            **({"transitions": transitions} if transitions else {}),
         })
     if unsupported:
         return None, list(dict.fromkeys(unsupported))
@@ -178,6 +183,10 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             sections = _reflow_sections(sections, lengths)
     if target_bars is not None and abs(_end_bar(sections) - target_bars) > 1:
         return None, [f"fit the arrangement within one bar of the requested {target_bars} bars"]
+    if isinstance(raw.get("blueprint"), dict):
+        for section in sections:
+            if "harmony" not in section:
+                section["harmony"] = default_harmony(project)
     if reuse_errors := _validate_reuse(sections, project):
         return None, reuse_errors
     if original_geometry != [(section["start_bar"], section["length_bars"]) for section in sections]:
@@ -214,6 +223,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     if length_seconds:
         plan["duration"] = {"requested_seconds": length_seconds, "planned_seconds": project["length_bars"] * bar_seconds,
                             "tolerance_seconds": bar_seconds}
+    if isinstance(raw.get("blueprint"), dict):
+        plan["blueprint"] = normalize_blueprint(raw["blueprint"], plan["title"])
     return plan, []
 
 
@@ -477,9 +488,13 @@ def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapsh
     catalog = {item["instrument_id"]: item for item in manifest.get("instruments") or []}
     for row in plan["rows"]:
         name = row["row_name"].lower()
-        instrument_id = existing[name] if name in existing else choose_instrument(
-            manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"],
-        )
+        hint = row.get("instrument_hint") or (row["role"] if plan.get("blueprint") else row["row_name"])
+        if name in existing:
+            instrument_id = existing[name]
+        elif blueprint := plan.get("blueprint"):
+            instrument_id = choose_song_instrument(manifest, row["role"], plan["style_tags"], hint, blueprint["intended_use"])
+        else:
+            instrument_id = choose_instrument(manifest, row["role"], plan["style_tags"], hint)
         if instrument_id in catalog:
             row["instrument_id"] = instrument_id
             row["instrument_name"] = catalog[instrument_id].get("name") or instrument_id
@@ -492,6 +507,12 @@ def assess(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, A
         if "mix.apply_goal" not in set(manifest.get("commands") or []):
             return {"ok": False, "notes": ["This device cannot apply a mix goal, so I didn't change the project."] + notes}
         return {"ok": True, "notes": notes}
+    if plan.get("blueprint") and "project.set_key" not in set(manifest.get("commands") or []):
+        current = (snapshot or {}).get("project") or {}
+        tonic, scale, known = project_key(current)
+        project = plan["project"]
+        if not known or current.get("key_source") == "estimate" or (tonic, scale) != (project["key"], project["scale"]):
+            notes.append(f"The parts will use {project['key']} {project['scale']}. Setting the project key is unavailable on this editor.")
     if "midi.create_clip" not in set(manifest.get("commands") or []):
         return {"ok": False, "notes": ["This device cannot insert MIDI, so I didn't build the song."] + notes}
     composable = [(section, part) for section in plan["sections"] for part in section["parts"] if not part.get("reuse_from_section")]
@@ -525,9 +546,9 @@ def assess(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, A
                 if instrument not in catalog or row.get("instrument_id", instrument) != instrument:
                     errors.append(f"The existing row {row['row_name']} cannot use the approved instrument.")
             else:
-                instrument = row.get("instrument_id") or choose_instrument(
-                    manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"],
-                )
+                instrument = row.get("instrument_id")
+                if instrument is None and not plan.get("blueprint"):
+                    instrument = choose_instrument(manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"])
                 if instrument not in catalog:
                     errors.append(f"No compatible instrument is available for {row['row_name']}.")
             if row["role"] == "drums" and instrument in catalog and not {"kick", "snare"} <= drum_lane_pitches(catalog[instrument]).keys():
@@ -672,7 +693,7 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
         commands.append({"name": "project.set_tempo", "args": {"bpm": float(target["tempo_bpm"]), "time_stretch_audio": False, "preserve_pitch": True}})
     if "project.set_key" in allowed:
         have_key, have_scale, known = project_key(project)
-        have = (have_key, have_scale) if known else None
+        have = (have_key, have_scale) if known and project.get("key_source") != "estimate" else None
         mode = "major" if target["scale"] == "major" else "minor"
         if have != (target["key"], mode):
             commands.append({"name": "project.set_key", "args": {"tonic": target["key"], "mode": mode}})
@@ -707,6 +728,8 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
     bar = beats_per_bar(plan["project"]["meter"])
     names = _names(snapshot)
     instruments = {row["row_name"].lower(): row.get("instrument_id") for row in plan.get("rows", [])}
+    blueprint = plan.get("blueprint")
+    main = main_section(plan) if blueprint else None
     jobs = []
     for section_index, section in enumerate(plan["sections"]):
         start = (int(section["start_bar"]) - 1) * bar
@@ -737,11 +760,24 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                     "approved_harmony": "harmony" in section,
                     "destination": destination,
                     **({"instrument_id": instrument} if row_id is None and instrument else {}),
+                    **({"song_direction": part_direction(blueprint, section, part["role"]),
+                        "approved_project": plan["project"],
+                        **({"n_candidates": 2} if section is main and part["role"] in {"chords", "drums", "melody"} else {})}
+                       if blueprint else {}),
                 },
                 "user_text": " ".join(bit for bit in (plan.get("summary"), section["name"], note, follow) if bit),
             })
     jobs.sort(key=lambda job: (COMPOSABLE.index(job["role"]), job["start_beat"], job["section"]))
     return jobs
+
+
+def main_section(plan: dict[str, Any]) -> dict[str, Any]:
+    sections = plan["sections"]
+    return max(sections, key=lambda section: (
+        section["function"] not in {"intro", "outro", "breakdown"},
+        sum(not part.get("reuse_from_section") for part in section["parts"]),
+        section["energy"],
+    ))
 
 
 def _rewrite_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
