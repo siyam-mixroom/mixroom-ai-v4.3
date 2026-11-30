@@ -553,6 +553,23 @@ def test_active_history_retains_snapshot_identity_after_removing_large_note_payl
     assert json.loads(result.content)["clips"][0]["midi_notes"] == raw["clips"][0]["midi_notes"]
 
 
+@pytest.mark.parametrize("follow_up", [False, True])
+async def test_waveform_production_retains_agent_control_only_for_requested_followup(world, follow_up):
+    from ai_agent.graphs.agent.graph import _after_goal
+    from ai_agent.graphs.dispatch import JobOutcome
+
+    daw, _, open_bridge, _ = world
+    bridge = await open_bridge("waveform-finish")
+    job = make_ctx(bridge, daw, Scripted([]), "waveform-finish", MemorySaver())
+    outcome = JobOutcome(text="Verified song", details={"kind": "new_song", "approved": True, "status": "completed",
+                                                        "audio_verification": {"windows": [{"sha256": "fixture"}]}})
+    result = await _after_goal({}, job, {"name": "produce_decide", "id": "approved"}, outcome,
+                               args={"continue_after_build": follow_up}, goal_thread="approved")
+    assert bool(result.get("stop")) is not follow_up
+    assert result["plan_pending"] is None
+    assert json.loads(result["messages"][0].content)["status"] == "completed"
+
+
 async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(world):
     daw, frames, open_bridge, _ = world
     saver = MemorySaver()

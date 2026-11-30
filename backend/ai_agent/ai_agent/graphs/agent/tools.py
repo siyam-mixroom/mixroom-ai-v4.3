@@ -149,6 +149,10 @@ _PRODUCE_SCHEMA: dict[str, Any] = {
             "maximum": 1200,
             "description": "Only when the user asked for a length: 180 for '3 min', 90 for 'a minute and a half'.",
         },
+        "continue_after_build": {
+            "type": "boolean",
+            "description": "True when the user asks for evaluation, creative refinement, or another task after this build.",
+        },
     },
     "required": ["request", "kind"],
     "additionalProperties": False,

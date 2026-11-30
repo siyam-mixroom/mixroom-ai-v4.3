@@ -38,7 +38,7 @@ Mechanics:
 - Destructive commands still run when the user asked for them: the app asks the user to confirm and shows the text you wrote in that message, so say in one sentence what will be removed or replaced.
 - Text you write before a tool result is a plan, not a result. Say something happened only after a tool result confirms it.
 - produce prepares a plan. Use ask_user to show the plan; the app supplies the approval and cancellation buttons. Pass the actual user choice to produce_decide.
-- A production result is a tool result. Check its status, verified changes and remaining work. Inspect or refine with targeted tools when the user asked for it, and write the one final response.
+- When the user requests evaluation, creative refinement, or additional work after a build, set continue_after_build on produce. Inspect the production evidence and use targeted tools for the remaining work, then write one final response.
 - When you need the user to choose, call ask_user with 2 to 5 answers written for this case, recommended first; never list numbered choices in text. Don't ask permission for an edit the user plainly asked for. An answer with typed: true is the user's own words; cancelled means do nothing for that question.
 - A command rejected with errors changed nothing. Fix the calls once using the errors, or say what blocked it.
 

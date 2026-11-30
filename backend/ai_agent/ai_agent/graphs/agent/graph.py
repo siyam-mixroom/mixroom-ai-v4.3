@@ -750,7 +750,8 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
             production_record = {"thread": goal_thread, "args": args, "plan_id": details["plan_id"],
                                  "verified_revision": details["verified_revision"], "title": details.get("plan_title")}
         waveform_verified = bool((details.get("audio_verification") or {}).get("windows"))
-        if (details.get("status") != "completed" or waveform_verified and not state.get("task_plan")) and not await ctx.bridge.steering(
+        follow_up = args.get("continue_after_build") is True or bool(state.get("task_plan"))
+        if (details.get("status") != "completed" or waveform_verified and not follow_up) and not await ctx.bridge.steering(
             ctx.meta.get("steering_seen") or [], close_if_empty=True
         ):
             terminal = {"result_text": text, "stop": True, "production_outcome": details}

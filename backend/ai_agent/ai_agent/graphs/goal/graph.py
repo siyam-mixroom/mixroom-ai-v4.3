@@ -1124,6 +1124,12 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
                                        details={"status": "blocked", "error": "unverified_production_checkpoint"})
         missing = last_arrangement.get("missing_parts") or []
         phase = previous.get("stopped_at")
+        made = previous.get("made") or {}
+        if phase == "composition" or (phase == "arrangement" and missing) or any(
+            key in made and made[key].get("clips") for key in missing
+        ):
+            return dispatch.JobOutcome(text="The previous build may have placed part of a phrase. I stopped before writing any more clips.",
+                                       details={"status": "blocked", "error": "partial_clip_placement"})
         if missing:
             after = "setup"
         elif last_arrangement.get("complete") and phase in {"mix", "master"}:
