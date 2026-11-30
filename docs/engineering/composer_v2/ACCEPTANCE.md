@@ -69,3 +69,7 @@ The [implementation and experiment record](MUSIC_INTELLIGENCE_V2.md) describes t
 | Platform and semantic inference | macOS debug is the verified comparison environment. macOS release, iOS, Android and actual semantic inference remain unverified and retain their release or research gates. |
 
 See the [V2.1.1 test and artifact record](TEST_REPORT.md#music-intelligence-v211-closure) for executed commands, revisions and exact outcomes.
+
+## Composer V3
+
+[Composer V3 acceptance](COMPOSER_V3_ACCEPTANCE.md) records the reconstructed Soft Focus baseline, song-level implementation, listening fixture and open musical acceptance gates. The measurements and source references are in the [Composer V3 test report](TEST_REPORT.md#composer-v3).
