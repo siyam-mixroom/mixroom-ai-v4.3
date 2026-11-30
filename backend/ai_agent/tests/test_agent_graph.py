@@ -617,20 +617,23 @@ def test_active_history_retains_snapshot_identity_after_removing_large_note_payl
 
 
 @pytest.mark.parametrize("follow_up", [False, True])
-async def test_waveform_production_retains_agent_control_only_for_requested_followup(world, follow_up):
+@pytest.mark.parametrize("audio_verification", [{"scope": "one_preview_window", "windows": []}, {"windows": [{"sha256": "fixture"}]}])
+async def test_production_retains_agent_control_only_for_requested_followup(world, follow_up, audio_verification):
     from ai_agent.graphs.agent.graph import _after_goal
     from ai_agent.graphs.dispatch import JobOutcome
 
     daw, _, open_bridge, _ = world
     bridge = await open_bridge("waveform-finish")
     job = make_ctx(bridge, daw, Scripted([]), "waveform-finish", MemorySaver())
-    outcome = JobOutcome(text="Verified song", details={"kind": "new_song", "approved": True, "status": "completed",
-                                                        "audio_verification": {"windows": [{"sha256": "fixture"}]}})
+    outcome = JobOutcome(text="Built the song", details={"kind": "new_song", "approved": True, "status": "completed",
+                                                        "audio_verification": audio_verification})
     result = await _after_goal({}, job, {"name": "produce_decide", "id": "approved"}, outcome,
                                args={"continue_after_build": follow_up}, goal_thread="approved")
     assert bool(result.get("stop")) is not follow_up
     assert result["plan_pending"] is None
     assert json.loads(result["messages"][0].content)["status"] == "completed"
+    if not follow_up:
+        assert result["result_text"] == "Built the song"
 
 
 async def test_produce_approval_uses_the_session_language_and_bound_instruments(world):
@@ -686,7 +689,7 @@ async def test_produce_approval_uses_the_session_language_and_bound_instruments(
         assert verified["midi"][bass_clip]["added_count"] > 0
         return AIMessage(content="Finished. I verified the bass adjustment and compared both rendered measurements.")
 
-    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"),
+    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song", "continue_after_build": True}, "c-produce"),
                       show_plan, build, inspect_result, checkpoint, refine, verify, finish])
     bridge = await open_bridge("run-build")
     paused = await run_agent(make_ctx(bridge, daw, model, "run-build", saver, text="make a beat", planner=planner))
