@@ -2,6 +2,8 @@
 
 This document describes the V3 HTTP planner. The V4 agent uses the same execution boundary with an independent command catalog, WebSocket transport, and server checkpoint. [V4 architecture](adr/0004-unified-agent-runtime.md)
 
+The editor's waveform receipt and isolated fader request are V4 WebSocket query capabilities. V3 planner behavior follows the retrieval contract described here. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
+
 Owner: AI Engineering
 Status: Accepted design; adaptive domain capabilities remain shadow-only
 Last reviewed: 2026-10-16
@@ -884,3 +886,9 @@ The [desktop companion](pro128_daw_pet.md) observes the existing project-chat
 flow and visible completion messages. Adaptive planning, context/retrieval,
 provider boundaries, continuation and activation gates continue to follow this
 specification.
+
+## V4 composer verification
+
+Composer V2 uses the V4 Compose and Produce routes and verifies results through the shared native executor. The V3 planner's declared capability and regression checks continue to apply to its own route. [Composer V2 test report](composer_v2/TEST_REPORT.md)
+
+The V4 command adapter can defer mix materialization until the editor can render the affected instrument rows. The V3 planner and native V4 transaction each use the signal evidence available on their own path. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

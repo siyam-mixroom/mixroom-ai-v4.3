@@ -6,11 +6,16 @@ the notation did not name. Swing delays off-steps by a fraction of a step.
 """
 from __future__ import annotations
 
+import random
 from typing import Any
 
-from .theory import beats_per_bar, chord_classes, midi_pitch, parse_line_token
+from .context import harmony_spans
+from .models import MidiNote
+from .performance import humanize
+from .theory import beats_per_bar, chord_classes, parse_line_token
+from .voice_leading import pitch_ranges, voice
 
-RENDERER = "rules_v1"
+RENDERER = "rules_v2"
 _VELOCITY = {"soft": 0.55, "med": 0.8, "hard": 0.95}
 _DRUM_VELOCITY = {"X": 1.0, "x": 0.8, "g": 0.45}
 # General MIDI pitches used by the SFZ kits when the device catalog omits note_names.
@@ -62,16 +67,23 @@ _LANE_ALIASES = {
 
 def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, Any] | None) -> dict[str, Any]:
     project = brief["project"]
-    length = int(brief["target"]["length_bars"]) * beats_per_bar(project["meter"])
+    length = (brief.get("source") or {}).get("length_beats") or int(brief["target"]["length_bars"]) * beats_per_bar(project["meter"])
     kind = (spec.get("notation") or {}).get("kind")
     if kind == "drums":
         notes = _drums(spec["notation"]["drums"], instrument or {}, length, project["meter"], spec.get("performance") or {})
     elif kind == "chords":
-        notes = _chords(spec["notation"]["chords"], project, length, instrument, spec.get("performance") or {})
+        chords = spec["notation"]["chords"]
+        observed = None
+        if not brief.get("harmony") and any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):
+            observed = [(span["start_beat"], span["end_beat"], span["chord"])
+                        for span in (brief.get("musical_context") or {}).get("harmony_spans") or []]
+        notes = _chords({**chords, "harmony": brief.get("harmony") or chords["harmony"]}, project, length, instrument,
+                        spec.get("performance") or {}, observed=observed)
     elif kind == "line":
         notes = _line(spec["notation"]["line"], project, length, spec.get("performance") or {})
     elif kind == "arp":
-        notes = _arp(spec["notation"]["arp"], project, length, instrument, spec.get("performance") or {})
+        arp = spec["notation"]["arp"]
+        notes = _arp({**arp, "seed": spec.get("seed") or brief.get("seed"), "harmony": brief.get("harmony") or arp["harmony"]}, project, length, instrument, spec.get("performance") or {})
     elif kind == "samples":
         notes = []
     else:
@@ -82,6 +94,13 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
         if end > length:
             note["length_beats"] = round(length - note["start_beat"], 4)
     notes = [note for note in notes if note["length_beats"] > 0]
+    performance = spec.get("performance") or {}
+    seed = int(spec.get("seed") or brief.get("seed") or 0)
+    if any(performance.get(key) for key in ("humanize", "swing", "velocity_curve", "timing_offset_ms", "strum_ms")):
+        notes = [note.model_dump() for note in humanize(
+            [MidiNote.model_validate(note) for note in notes], length=length, beat_seconds=60 / project["tempo_bpm"],
+            bar_beats=beats_per_bar(project["meter"]), seed=seed, controls=performance, percussion=kind == "drums",
+        )]
     return {
         "spec_id": spec.get("spec_id") or "",
         "notes": notes,
@@ -131,6 +150,7 @@ def _drums(grid: dict[str, Any], instrument: dict[str, Any], length: float, mete
     steps = int(grid["steps_per_bar"])
     step = beats_per_bar(meter) / steps
     swing = float(performance.get("swing") or 0)
+    velocity_factor = {"soft": .78, "hard": 1.16}.get(performance.get("velocity") or "", 1.)
     notes: list[dict[str, Any]] = []
     for lane, pattern in (grid.get("lanes") or {}).items():
         pitch = _lane_pitch(str(lane), pitches)
@@ -143,19 +163,48 @@ def _drums(grid: dict[str, Any], instrument: dict[str, Any], length: float, mete
             start = index * step
             if index % 2 == 1:
                 start += swing * step * 0.5
-            notes.append(_note(pitch, start, step * 0.45, _DRUM_VELOCITY.get(mark, 0.8)))
+            notes.append(_note(pitch, start, step * 0.45, min(1., _DRUM_VELOCITY.get(mark, 0.8) * velocity_factor)))
+    return _fill_drums(notes, grid.get("fills") or [], pitches, beats_per_bar(meter), length)
+
+
+def _fill_drums(notes: list[dict[str, Any]], fills: list[dict[str, Any]], pitches: dict[str, int],
+                bar_length: float, length: float) -> list[dict[str, Any]]:
+    for fill in fills:
+        end = min(length, fill["bar"] * bar_length)
+        if (fill["bar"] - 1) * bar_length >= length:
+            raise ValueError("a drum fill lies outside the target bars")
+        span = min(bar_length, fill.get("length_beats") or 1.)
+        start = end - span
+        style = fill["kind"]
+        if style in {"drop_out", "stutter"}:
+            notes = [note for note in notes if not start <= note["start_beat"] < end]
+        lanes = {"snare_roll": ("snare",), "tom_run": ("tom_hi", "tom_mid", "tom_lo"),
+                 "crash_in": ("crash",), "stutter": ("kick", "snare"), "drop_out": ()}[style]
+        voices = [pitches[lane] for lane in lanes if lane in pitches]
+        if lanes and not voices:
+            raise ValueError(f"drum fill {style!r} has no playable lane on this kit")
+        if not voices:
+            continue
+        count = 1 if style == "crash_in" else max(2, min(8, round(span / .125)))
+        for index in range(count):
+            pitch, beat = voices[index % len(voices)], start + index * span / count
+            if any(note["pitch"] == pitch and note["start_beat"] <= beat < note["start_beat"] + note["length_beats"] for note in notes):
+                continue
+            notes.append(_note(pitch, beat, span / count * .5, .43 + .44 * (index + 1) / count))
     return notes
 
 
-def _chords(chords: dict[str, Any], project: dict, length: float, instrument: dict | None, performance: dict) -> list[dict[str, Any]]:
+def _chords(chords: dict[str, Any], project: dict, length: float, instrument: dict | None, performance: dict,
+            *, observed: list[tuple[float, float, str]] | None = None) -> list[dict[str, Any]]:
     rhythm = chords["rhythm"]
     step = beats_per_bar(project["meter"]) / len(rhythm)
-    harmony = chords["harmony"]
-    ranges = _ranges(instrument)
+    spans = harmony_spans(chords["harmony"], length) if observed is None else observed
+    ranges = pitch_ranges(instrument)
     octave = int(chords.get("octave_center") or 4)
     velocity = _VELOCITY.get(performance.get("velocity") or "soft", 0.55)
     notes: list[dict[str, Any]] = []
     bar = 0
+    previous: list[int] = []
     while bar * beats_per_bar(project["meter"]) < length - 1e-6:
         bar_start = bar * beats_per_bar(project["meter"])
         index = 0
@@ -167,28 +216,52 @@ def _chords(chords: dict[str, Any], project: dict, length: float, instrument: di
             while end < len(rhythm) and rhythm[end] == "-":
                 end += 1
             start = bar_start + index * step
-            span = (end - index) * step
-            classes = _chord_at(harmony, start, project)
-            for pitch in _voice(classes, octave, chords.get("voicing") or "pad", ranges):
-                notes.append(_note(pitch, start, span * 0.95, velocity))
+            finish = bar_start + end * step
+            for chord_start, chord_end, symbol in spans:
+                onset, offset = max(start, chord_start), min(finish, chord_end)
+                if offset <= onset:
+                    continue
+                classes = chord_classes(symbol, project["key"], project["scale"])
+                bass = symbol.rsplit("/", 1)[-1]
+                slash_bass = "/" in symbol and len(bass) <= 2 and bass[0].upper() in "ABCDEFG"
+                policy = chords.get("inversion_policy", "smooth")
+                previous = voice(classes, octave, chords.get("voicing") or "pad", ranges, previous if policy == "smooth" else None,
+                                 force_bass=slash_bass, root_position=policy == "root")
+                for pitch in previous:
+                    notes.append(_note(pitch, onset, (offset - onset) * 0.95, velocity))
             index = end
         bar += 1
     return notes
 
 
 def _line(line: dict[str, Any], project: dict, length: float, performance: dict) -> list[dict[str, Any]]:
-    sixteenth = beats_per_bar(project["meter"]) / 16.0
+    sixteenth = .25
+    gate = {"staccato": .55, "legato": 1.0, "normal": .95}[line.get("articulation", "normal")]
     octave = int(line.get("octave_center") or 3)
     velocity = _VELOCITY.get(performance.get("velocity") or "med", 0.8)
     cycle: list[dict[str, Any]] = []
     cursor = 0.0
-    for bar in line["tokens"].split("|"):
-        for token in bar.split():
+    tied = False
+    for index, bar in enumerate(line["tokens"].split("|")):
+        cursor = max(cursor, index * beats_per_bar(project["meter"]))
+        for token in bar.replace("~", " ~ ").split():
+            if token == "~":
+                if not cycle or tied:
+                    raise ValueError("tie must connect two notes of the same pitch")
+                tied = True
+                continue
             pitch, sixteenths = parse_line_token(token, project["key"], project["scale"], octave)
             span = sixteenths * sixteenth
-            if pitch is not None:
-                cycle.append(_note(pitch, cursor, span * 0.95, velocity))
+            if tied:
+                if pitch != cycle[-1]["pitch"]:
+                    raise ValueError("tie must connect two notes of the same pitch")
+                cycle[-1]["length_beats"] = round(cursor + span * gate - cycle[-1]["start_beat"], 4)
+                tied = False
+            elif pitch is not None:
+                cycle.append(_note(pitch, cursor, span * gate, velocity))
             cursor += span
+    if tied:
+        raise ValueError("the phrase ends on an unresolved tie")
     if cursor <= 0:
         raise ValueError("line has no timing")
     notes: list[dict[str, Any]] = []
@@ -204,27 +277,30 @@ def _line(line: dict[str, Any], project: dict, length: float, performance: dict)
 
 def _arp(arp: dict[str, Any], project: dict, length: float, instrument: dict | None, performance: dict) -> list[dict[str, Any]]:
     rate = {"1/4": 4, "1/8": 2, "1/8T": 4 / 3, "1/16": 1, "1/16T": 2 / 3, "1/32": 0.5}[arp["rate"]]
-    step = beats_per_bar(project["meter"]) / 16.0 * rate
-    ranges = _ranges(instrument)
+    step = .25 * rate
+    ranges = pitch_ranges(instrument)
     octave = 4
     velocity = _VELOCITY.get(performance.get("velocity") or "med", 0.8)
     gate = float(arp.get("gate") or 0.8)
     notes: list[dict[str, Any]] = []
     start = 0.0
     index = 0
+    randomizer = random.Random(arp.get("seed", 0))
     while start < length - 1e-6:
         classes = _chord_at(arp["harmony"], start, project)
-        voiced = _voice(classes, octave, "close", ranges)
-        if not voiced:
+        voiced = voice(classes, octave, "close", ranges, root_position=True)
+        order = [pitch + octave_offset * 12 for octave_offset in range(int(arp.get("octaves") or 1))
+                 for pitch in voiced if 0 <= pitch + octave_offset * 12 <= 127
+                 and (not ranges or any(lo <= pitch + octave_offset * 12 <= hi for lo, hi in ranges))]
+        if not order:
             start += step
             continue
-        order = list(voiced)
         pattern = arp.get("pattern") or "up"
         if pattern == "down":
             order = list(reversed(order))
         elif pattern == "up_down":
             order = order + list(reversed(order[1:-1]))
-        pitch = order[index % len(order)]
+        pitch = randomizer.choice(order) if pattern == "random" else order[index % len(order)]
         notes.append(_note(pitch, start, step * gate, velocity))
         index += 1
         start += step
@@ -244,42 +320,6 @@ def _chord_at(harmony: dict[str, Any], beat: float, project: dict) -> list[int]:
             break
         cursor += span
     return chord_classes(chosen, project["key"], project["scale"])
-
-
-def _voice(classes: list[int], octave: int, voicing: str, ranges: list[list[int]]) -> list[int]:
-    if not classes:
-        return []
-    pitches = []
-    for pc in classes:
-        midi = midi_pitch(pc, octave)
-        midi = _fit(midi, ranges)
-        if midi is not None:
-            pitches.append(midi)
-    pitches = sorted(set(pitches))
-    if voicing == "pad" and pitches:
-        below = _fit(pitches[0] - 12, ranges)
-        if below is not None:
-            pitches.insert(0, below)
-    return pitches[:4]
-
-
-def _fit(midi: int, ranges: list[list[int]]) -> int | None:
-    if not ranges:
-        return midi if 0 <= midi <= 127 else None
-    for _ in range(8):
-        if any(lo <= midi <= hi for lo, hi in ranges):
-            return midi
-        if midi < ranges[0][0]:
-            midi += 12
-        else:
-            midi -= 12
-    return midi if any(lo <= midi <= hi for lo, hi in ranges) else None
-
-
-def _ranges(instrument: dict | None) -> list[list[int]]:
-    if not instrument:
-        return []
-    return [list(pair) for pair in instrument.get("playable_pitch_ranges") or []]
 
 
 def _tile(pattern: str, steps: int, length: float, step: float) -> str:

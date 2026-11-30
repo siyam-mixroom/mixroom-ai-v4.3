@@ -13,8 +13,11 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 
 from ...bridge.daw_bridge import DawBridge
+from ...composer.audio_evidence import PEAK_TRIAL_QUERY
 from ...composer.brief import ROLES
-from ...contracts import Contracts
+from ...composer.motifs import KINDS
+from ...config import get_settings
+from ...contracts import Contracts, get_contracts
 from ...docs.search import DocStore
 from ...tools.langchain_tools import make_tools
 from ...tools.specs import ToolSpec, build_tool_specs
@@ -31,6 +34,12 @@ PLAN_READ = "plan_read"
 PLAN_UPDATE = "plan_update"
 PROJECT_CHECKPOINT = "project_checkpoint"
 PROJECT_COMPARE = "project_compare"
+EVALUATE_MIDI = "evaluate_midi"
+REFINE_TRUE_PEAK = "refine_true_peak"
+RESUME_PRODUCTION = "resume_production"
+
+_COMPOSITION = get_contracts().schemas["composition.schema.json"]["$defs"]
+_RELATIONSHIP = _COMPOSITION["Relationship"]
 
 _COMPOSE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -52,6 +61,37 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "row_id": {"type": "integer", "description": "New clip only: an existing MIDI row from the snapshot to write on. It keeps that row's instrument."},
         "new_row_name": {"type": "string", "description": "New clip only: name for a new row. Without row_id a new row is always created."},
         "instrument_id": {"type": "string", "description": "New row only: the instrument for it, from this device's instruments."},
+        "n_candidates": {"type": "integer", "minimum": 1, "maximum": 3, "description": "In-memory alternatives for a creative brief. Default one."},
+        "refinement_cycles": {"type": "integer", "minimum": 0, "maximum": 2,
+                              "description": "Optional in-memory harmonic improvements for new parts, within n_candidates. Use only when the brief calls for refinement."},
+        "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Optional reproducible generation seed."},
+        "operation": {"type": "string", "enum": ["humanize", "variation", "harmonize", "reharmonize"],
+                      "description": "Humanize or vary a complete clip_id. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
+        "variation_kind": {"type": "string", "enum": list(KINDS),
+                           "description": "Optional explicit motif change for variation. Choose a pitch-changing option only if requested."},
+        "variation_amount": {"type": "integer", "minimum": -12, "maximum": 12,
+                             "description": "Optional signed steps for chromatic, diatonic or octave register variation."},
+        "harmony": {**_COMPOSITION["Harmony"],
+                    "description": "Explicit user-requested chords with durations in quarter-note beats. Omit for creative or inferred harmony."},
+        "groove": {**_COMPOSITION["Groove"], "properties": {**_COMPOSITION["Groove"]["properties"],
+                    "density": _COMPOSITION["Density"]}},
+        "relationships": {"type": "array", "maxItems": 8, "items": {**_RELATIONSHIP, "properties": {
+            name: schema for name, schema in _RELATIONSHIP["properties"].items() if name != "summary"}},
+            "description": "Musical relationships to MIDI clips or rows from the project. These are references and are never edited."},
+        "reference_clip_ids": {"type": "array", "maxItems": 8, "uniqueItems": True,
+                               "items": {"type": "string", "minLength": 1, "maxLength": 160},
+                               "description": "Existing MIDI clips to use as references, without editing their notes."},
+        "selected_reference": {"type": "string", "enum": _RELATIONSHIP["properties"]["relation"]["enum"],
+                               "description": "Use the project's actual selected MIDI clip or row as a reference with this relation."},
+        "performance": {**_COMPOSITION["Performance"], "description": "Explicit audible timing and velocity controls."},
+        "constraints": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                key: value for key, value in get_contracts().schemas["composition.schema.json"]["$defs"]["CompositionBrief"]
+                ["properties"]["constraints"]["properties"].items()
+                if key in {"pitch_range", "avoid_pitch_classes", "max_notes", "diatonic_only"}
+            },
+        },
     },
     "required": ["role", "brief"],
     "additionalProperties": False,
@@ -70,10 +110,15 @@ _COMPOSE_DESCRIPTION = (
 
 def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
     ids = sorted({str(i["instrument_id"]) for i in manifest.get("instruments") or [] if isinstance(i, dict) and i.get("instrument_id")})
-    if not ids:
-        return _COMPOSE_SCHEMA
     properties = dict(_COMPOSE_SCHEMA["properties"])
-    properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
+    if ids:
+        properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
+    settings = get_settings()
+    choices = ["llm", "rules", "hybrid"]
+    if settings.is_local and settings.composer_midi_llm_enabled:
+        choices.append("midi_llm")
+    properties["provider"] = {"type": "string", "enum": choices,
+                              "description": "Optional provider when the user requests one. MIDI-LLM supports new short parts only."}
     return {**_COMPOSE_SCHEMA, "properties": properties}
 
 _PRODUCE_SCHEMA: dict[str, Any] = {
@@ -225,6 +270,36 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
                            coroutine=_not_called, func=None),
         ])
     available = set(manifest.get("commands") or [])
+    if mutable and "midi.create_clip" in available:
+        tools.append(StructuredTool(
+            name=RESUME_PRODUCTION,
+            description="Continue missing work from the last approved incomplete production when the user asks to continue it. Verified parts and completed edits are preserved.",
+            args_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
+    if mutable and "row.set_gain_db" in available and {PEAK_TRIAL_QUERY, "project.snapshot"} <= set(manifest.get("queries") or []):
+        tools.append(StructuredTool(
+            name=REFINE_TRUE_PEAK,
+            description=("Only when the user requests a fix for excessive true peak, compare a small row fader trim in an isolated "
+                         "render and apply it if the master reaches -1 dBTP with no more than 1 LU change. "
+                         "The range must start at beat 0 and last no more than 30 seconds."),
+            args_schema={"type": "object", "properties": {
+                "row_id": {"type": "integer", "minimum": 0},
+                "start_beat": {"type": "number", "enum": [0]},
+                "end_beat": {"type": "number", "exclusiveMinimum": 0},
+            }, "required": ["row_id", "start_beat", "end_beat"], "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
+    if {"project.snapshot", "clip.notes"} <= set(manifest.get("queries") or []):
+        tools.append(StructuredTool(
+            name=EVALUATE_MIDI,
+            description="Read musical evidence from existing MIDI, within one clip, a track, a beat range, or a bounded arrangement. Does not edit or render audio.",
+            args_schema={"type": "object", "properties": {
+                "scope": {"type": "string", "enum": ["selected", "clip", "track", "section", "arrangement"]},
+                "clip_id": {"type": "string"}, "row_id": {"type": "integer", "minimum": 0},
+                "start_beat": {"type": "number", "minimum": 0}, "end_beat": {"type": "number", "minimum": 0},
+            }, "required": ["scope"], "additionalProperties": False}, coroutine=_not_called, func=None,
+        ))
     if mutable and "midi.create_clip" in available:
         tools.append(StructuredTool(
             name=COMPOSE,

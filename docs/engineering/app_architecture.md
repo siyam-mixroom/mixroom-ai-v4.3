@@ -13,6 +13,8 @@ screens, user workflows, app state, persistence orchestration, cloud calls, and
 most product logic. The native engine owns low-latency audio work and platform
 audio details.
 
+The V4 debug waveform meter runs on the editor machine. Flutter owns the temporary JUCE artifact and sends scoped measurements to the worker over the existing read-only query. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
+
 The cloud compatibility preflight pins deployed API/table identities and verifies
 old upload initialization followed by current completion. It changes tests and
 deployment-review evidence only. Existing authentication and service ownership
@@ -156,6 +158,8 @@ the repo for employee auth and compatibility paths.
 ### AI
 
 When `AI_AGENT_BASE_URL` is configured, the editor uses `lib/ai_agent/` to connect to the FastAPI gateway. One LangGraph agent handles answers, planning, editing and production. The Flutter session recovers active runs and journals batches. The existing Flutter executor enforces project access, validates the digest, and verifies each atomic batch through the DAW. [Unified AI agent ADR](adr/0004-unified-agent-runtime.md)
+
+Composer V2 delivers MIDI through those same commands. V4 audio queries can inspect local JUCE WAVs for sample-peak and silence evidence while retaining the existing native loudness estimate. [Composer V2 evaluation](composer_v2/EVALUATION_SPEC.md)
 
 The chat shows recoverable task-plan revisions and sends active task steering separately from queued follow-ups. A local completion inbox bridges the session to the existing project transcript save. [Reliability checks](ai_agent_refactor/RELIABILITY_TEST_REPORT.md)
 
@@ -758,3 +762,5 @@ PRO-214 extends the existing Share, publication, authenticated delivery and mana
 `DawPetController` and `DawPetOverlay`. It observes project-chat lifecycle and
 visible assistant replies. Optional macOS system speech lives in
 MainFlutterWindow; UI observation preserves the existing AI execution boundary.
+
+V4 passes mixing goals through the existing editor transaction and evaluates playable MIDI at execution time. The worker verifies production against the editor's receipts and revision-bound audio. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

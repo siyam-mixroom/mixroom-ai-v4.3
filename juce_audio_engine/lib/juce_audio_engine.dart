@@ -1559,6 +1559,9 @@ class JuceAudioEngine {
     bool bypassGroupProcessing = false,
     bool preserveRealtimePlayback = false,
     double timelineStartSeconds = 0.0,
+    double? analysisDurationSeconds,
+    int? isolatedRowGainId,
+    double? isolatedRowGainUi,
   }) async {
     try {
       final result = await _ch.invokeMethod<String>(
@@ -1575,6 +1578,12 @@ class JuceAudioEngine {
           'bypassGroupProcessing': bypassGroupProcessing,
           'preserveRealtimePlayback': preserveRealtimePlayback,
           'timelineStartSeconds': timelineStartSeconds,
+          if (analysisDurationSeconds != null)
+            'analysisDurationSeconds': analysisDurationSeconds,
+          if (isolatedRowGainId != null && isolatedRowGainUi != null) ...{
+            'isolatedRowGainId': isolatedRowGainId,
+            'isolatedRowGainUi': isolatedRowGainUi,
+          },
           if (clipSnapshotJson != null && clipSnapshotJson.isNotEmpty)
             'clipSnapshotJson': clipSnapshotJson,
           if (audibleClipIds != null) 'audibleClipIds': audibleClipIds,

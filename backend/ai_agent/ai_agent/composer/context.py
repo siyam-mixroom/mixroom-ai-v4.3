@@ -1,0 +1,268 @@
+"""Bounded project facts and shared beat-based musical context."""
+from __future__ import annotations
+
+import math
+from collections import Counter
+from itertools import pairwise
+from typing import Any
+
+from .models import MidiNote, contract_problems
+from .source import IncompleteSource, NoteReader, source_notes
+from .theory import beats_per_bar, chord_classes, degree_class
+
+MAX_CONTEXT_CLIPS = 3
+_NAMES = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+_TRIADS = {"": (0, 4, 7), "m": (0, 3, 7), "dim": (0, 3, 6), "aug": (0, 4, 8)}
+_VOICINGS = {
+    **_TRIADS, "7": (0, 4, 7, 10), "maj7": (0, 4, 7, 11),
+    "m7": (0, 3, 7, 10), "m7b5": (0, 3, 6, 10), "dim7": (0, 3, 6, 9),
+}
+
+
+def brief_length(brief: dict[str, Any]) -> float:
+    return (brief.get("source") or {}).get("length_beats") or brief["target"]["length_bars"] * beats_per_bar(brief["project"]["meter"])
+
+
+def default_harmony(project: dict[str, Any]) -> dict[str, Any]:
+    mode = project["scale"]
+    degrees = (1, 6, 3, 7) if "minor" in mode else (1, 6, 4, 5)
+    pcs = [degree_class(degree, "", project["key"], mode) for degree in range(1, 8)]
+    steps = [_NAMES[pcs[degree - 1]] + _triad_suffix(pcs, degree) for degree in degrees]
+    return {"harmonic_rhythm_beats": beats_per_bar(project["meter"]), "progression": [{"chord": chord} for chord in steps]}
+
+
+def _triad_suffix(pcs: list[int], degree: int) -> str:
+    root, third, fifth = [pcs[(degree - 1 + offset) % 7] for offset in (0, 2, 4)]
+    shape = (0, (third - root) % 12, (fifth - root) % 12)
+    return next((suffix for suffix, intervals in _TRIADS.items() if intervals == shape), "m" if shape[1] == 3 else "")
+
+
+def harmonize_motif(brief: dict[str, Any], *, alternate: bool) -> list[tuple[float, float, str]]:
+    project = brief["project"]
+    bar = beats_per_bar(project["meter"])
+    length = brief_length(brief)
+    context = brief.get("musical_context") or {}
+    motif = [note for part in context.get("parts") or [] if part.get("role") not in {"bass", "drums", "chords", "pad"}
+             for note in part.get("motif") or []]
+    root, scale = project["key"], project["scale"]
+    pcs = [degree_class(degree, "", root, scale) for degree in range(1, 8)]
+    chords = [_NAMES[pcs[degree - 1]] + _triad_suffix(pcs, degree) for degree in (1, 4, 5, 6, 2, 3, 7)]
+    classes = {symbol: set(chord_classes(symbol, root, scale)) for symbol in chords}
+    spans = []
+    for index in range(brief["target"]["length_bars"]):
+        start = index * bar
+        end = min(length, start + bar)
+        points = [(pitch % 12, 2 if abs(onset - start) < .1 else 1) for pitch, onset, _ in motif if start <= onset < end]
+        if not points:
+            continue
+        existing = next((span["chord"] for span in context.get("harmony_spans") or []
+                         if span["start_beat"] <= start < span["end_beat"]), None)
+        existing_classes = set(chord_classes(existing, root, scale)) if existing else set()
+        ranked = sorted(chords, key=lambda chord: (
+            -sum(weight for pc, weight in points if pc in classes[chord]),
+            alternate and classes[chord] == existing_classes,
+            chords.index(chord),
+        ))
+        if any(pc in classes[ranked[0]] for pc, _ in points):
+            spans.append((start, end, ranked[0]))
+    return spans
+
+
+def harmony_problem(harmony: dict[str, Any], project: dict[str, Any]) -> str | None:
+    problems = contract_problems("Harmony", harmony)
+    if problems:
+        return problems[0]
+    try:
+        default = harmony["harmonic_rhythm_beats"]
+        for duration in [default, *(item.get("duration_beats", default) for item in harmony["progression"])]:
+            if not math.isfinite(duration) or not 1 / 16 <= duration <= 256:
+                return "Chord durations must be between 1/16 and 256 quarter-note beats."
+        for item in harmony["progression"]:
+            chord_classes(item["chord"], project["key"], project["scale"])
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def resolve_references(brief: dict[str, Any], args: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = {row["row_id"]: row for row in snapshot.get("rows") or [] if row.get("row_id") is not None}
+    clips = {clip["clip_id"]: clip for clip in snapshot.get("clips") or [] if clip.get("clip_id")}
+    relationships = [{"target": item["target"], "relation": item["relation"]} for item in brief.get("relationships") or []]
+    relationships.extend({"target": {"clip_id": ref}, "relation": "complement"} for ref in args.get("reference_clip_ids") or [])
+    selected = args.get("selected_reference")
+    if selected is not None:
+        selection = snapshot.get("selection") or {}
+        clip_ids, row_ids = selection.get("clip_ids") or [], selection.get("row_ids") or []
+        target = {"clip_id": clip_ids[0]} if clip_ids else {"row_id": row_ids[0]} if row_ids else {}
+        if not target:
+            raise ValueError("Select a MIDI clip or row first.")
+        item = {"target": target, "relation": selected}
+        if problems := contract_problems("Relationship", item):
+            raise ValueError(problems[0])
+        relationships.append(item)
+    unique = []
+    for item in relationships:
+        target = item["target"]
+        clip_id = target.get("clip_id")
+        if clip_id is not None:
+            if clips.get(clip_id, {}).get("kind") != "midi":
+                raise ValueError(f"Clip {clip_id} is unavailable as a MIDI reference.")
+        elif rows.get(target["row_id"], {}).get("kind") != "midi":
+            raise ValueError(f"Row {target['row_id']} is unavailable as a MIDI reference.")
+        if item not in unique:
+            unique.append(item)
+    if len(unique) > 8:
+        raise ValueError("Use at most eight musical relationships.")
+    return unique
+
+
+def harmony_spans(harmony: dict[str, Any], length: float, *, repeat: bool = True) -> list[tuple[float, float, str]]:
+    """Spans are clip-local quarter-note beats. Repeating plans cycle at the last end."""
+    spans = []
+    at = 0.0
+    progression = harmony["progression"]
+    # Bound both the search and plan size even for tiny adversarial durations.
+    while at < length - 1e-6 and len(spans) < 256:
+        for item in progression:
+            end = min(length, at + item.get("duration_beats", harmony["harmonic_rhythm_beats"]))
+            if end <= at:
+                raise ValueError("the harmony contains an invalid duration")
+            spans.append((at, end, item["chord"]))
+            at = end
+            if at >= length - 1e-6 or len(spans) == 256:
+                break
+        if not repeat:
+            break
+    return spans
+
+
+def describe_part(notes: list[MidiNote], *, role: str | None, start_beat: float, length_beats: float,
+                  project_window: tuple[float, float], clip_id: str | None = None,
+                  kick_pitches: frozenset[int] = frozenset({35, 36})) -> dict[str, Any]:
+    left, right = project_window
+    overlapping = sorted((note for note in notes if start_beat + note.end_beat > left
+                          and start_beat + note.start_beat < right), key=lambda note: (note.start_beat, note.pitch))
+    pitch_counts = Counter(note.pitch % 12 for note in overlapping)
+    return {
+        "clip_id": clip_id, "role": role, "start_beat": start_beat, "length_beats": length_beats,
+        "note_count": len(overlapping), "register": [min(note.pitch for note in overlapping), max(note.pitch for note in overlapping)] if overlapping else [],
+        "pitch_classes": sorted(pitch_counts, key=lambda pitch: (-pitch_counts[pitch], pitch))[:8],
+        "onsets": sorted({round(start_beat + note.start_beat - left, 4) for note in overlapping if start_beat + note.start_beat >= left})[:16],
+        "kick_onsets": sorted({round(start_beat + note.start_beat - left, 4) for note in overlapping
+                               if role == "drums" and note.pitch in kick_pitches and start_beat + note.start_beat >= left})[:32],
+        "motif": [[note.pitch, round(start_beat + note.start_beat - left, 4), note.length_beats] for note in overlapping[:8]],
+    }
+
+
+def _existing_harmony(notes: list[MidiNote], offset: float, length: float) -> list[tuple[float, float, str]]:
+    notes = [note for note in notes if note.end_beat + offset > 0 and note.start_beat + offset < length]
+    edges = sorted({0., length, *(max(0., note.start_beat + offset) for note in notes),
+                    *(min(length, note.end_beat + offset) for note in notes)})
+    spans = []
+    for at, end in pairwise(edges):
+        if end - at < .12:
+            continue
+        mid = (at + end) / 2 - offset
+        held = [note.pitch for note in notes if note.start_beat <= mid < note.end_beat]
+        pcs = {pitch % 12 for pitch in held}
+        if len(pcs) not in (3, 4):
+            continue
+        matches = [(root, suffix) for root in sorted(pcs) for suffix, intervals in _VOICINGS.items()
+                   if {(root + step) % 12 for step in intervals} == pcs]
+        if len(matches) != 1:
+            continue
+        root, suffix = matches[0]
+        bass = min(held) % 12
+        inversion = f"/{_NAMES[bass]}" if bass != root else ""
+        symbol = f"{_NAMES[root]}{suffix}{inversion}"
+        if spans and spans[-1][1] == at and spans[-1][2] == symbol:
+            spans[-1] = (spans[-1][0], end, symbol)
+        else:
+            spans.append((at, end, symbol))
+        if len(spans) >= 32:
+            break
+    return spans
+
+
+async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_notes: NoteReader | None,
+                        staged: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    left = brief["target"]["start_beat"]
+    length = brief_length(brief)
+    right = left + length
+    source_id = (brief.get("source") or {}).get("clip_id")
+    rows = {row.get("row_id"): row for row in snapshot.get("rows") or [] if isinstance(row, dict)}
+    relationships = list(brief.get("relationships") or [])
+    clips = [clip for clip in snapshot.get("clips") or [] if isinstance(clip, dict) and clip.get("kind") == "midi"
+             and clip.get("clip_id") and clip["clip_id"] != source_id and isinstance(clip.get("start_beat"), (int, float))
+             and isinstance(clip.get("length_beats"), (int, float)) and clip["length_beats"] > 0]
+
+    def overlaps(clip: dict[str, Any]) -> bool:
+        return clip["start_beat"] < right and clip["start_beat"] + clip["length_beats"] > left
+
+    def related(clip: dict[str, Any], item: dict[str, Any]) -> bool:
+        target = item["target"]
+        return (target.get("clip_id") == clip["clip_id"] or
+                ("row_id" in target and target["row_id"] == clip.get("row_id")))
+
+    def clip_role(clip: dict[str, Any]) -> str | None:
+        row = rows.get(clip.get("row_id"), {})
+        role = str(row.get("musical_role") or row.get("role") or "").lower()
+        if role in {"kick", "snare", "hat", "hats", "percussion"} or "drum_kit" in str(row.get("instrument_id")):
+            return "drums"
+        return role or None
+
+    selected_ids = (snapshot.get("selection") or {}).get("clip_ids") or []
+    candidates = [clip for clip in clips if overlaps(clip) or clip["clip_id"] in selected_ids
+                  or any(related(clip, item) for item in relationships)]
+    candidates.sort(key=lambda clip: (
+        not any(related(clip, item) for item in relationships), clip["clip_id"] not in selected_ids,
+        not overlaps(clip), clip_role(clip) not in {"chords", "pad", "drums", "bass"},
+        abs(clip["start_beat"] - left), str(clip["clip_id"])))
+    parts = list(staged or [])[:8]
+    unavailable = 0
+    observed = []
+    observed_confidence = 0
+    measured: list[dict[str, Any]] = []
+    explicit_harmony_ref = any(item["relation"] == "follow_harmony" for item in relationships)
+    requested = list(relationships)
+    read_limit = max(MAX_CONTEXT_CLIPS, min(8, len(requested)))
+    for clip in candidates[:read_limit]:
+        try:
+            notes = await source_notes(clip, read_notes)
+        except IncompleteSource:
+            unavailable += 1
+            continue
+        role = clip_role(clip)
+        reference_only = not overlaps(clip)
+        origin = clip["start_beat"]
+        part = describe_part(notes, role=role, start_beat=clip["start_beat"], length_beats=clip["length_beats"],
+                             project_window=(origin, origin + min(length, clip["length_beats"])) if reference_only else (left, right),
+                             clip_id=clip["clip_id"])
+        part["reference_only"] = reference_only
+        part["requested_relations"] = [item["relation"] for item in requested if related(clip, item)]
+        measured.append(clip)
+        if len(parts) < 8:
+            parts.append(part)
+        harmonic_reference = any(item["relation"] == "follow_harmony" and related(clip, item) for item in requested)
+        confidence = 3 if harmonic_reference else 2 if role in {"chords", "pad"} else 1
+        if (not reference_only and role not in {"drums", "bass"} and (harmonic_reference or not explicit_harmony_ref)
+                and confidence > observed_confidence):
+            detected = _existing_harmony(notes, origin - left, length)
+            if detected:
+                observed, observed_confidence = detected, confidence
+        if len(relationships) < 8:
+            relationships.append({"target": {"clip_id": clip["clip_id"]}, "relation": "lock_to_groove" if role == "drums" else "complement"})
+    harmony = brief.get("harmony")
+    spans = harmony_spans(harmony, length) if harmony else observed
+    return {
+        "coverage": "bounded" if unavailable or len(candidates) > read_limit else "complete",
+        "overlapping_clips": sum(overlaps(clip) for clip in clips), "unavailable_clips": unavailable,
+        "measured_clips": len(measured),
+        "missing_references": [str(next(iter(item["target"].values()))) for item in requested
+                               if not any(related(clip, item) for clip in measured)],
+        "harmony_source": brief.get("harmony_origin", "plan") if harmony else
+        "observed_voicings" if any("7" in symbol for _, _, symbol in spans) else "observed_triads" if spans else "unavailable",
+        "harmony_coverage": round(sum(end - start for start, end, _ in spans) / length, 4),
+        "harmony_spans": [{"start_beat": start, "end_beat": end, "chord": chord} for start, end, chord in spans],
+        "parts": parts, "relationships": relationships,
+    }

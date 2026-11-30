@@ -224,7 +224,7 @@ AiV3MixContainment resolveAiV3MixContainment(
       if (projectRow == null) {
         throw const AiV3PreparationException('v3_mix_action_target_invalid');
       }
-      if (!projectRow.hasAudio) {
+      if (!projectRow.hasMixSignal) {
         throw const AiV3PreparationException('v3_mix_audio_missing');
       }
       return AiV3MixContainment(
@@ -247,7 +247,7 @@ AiV3MixContainment resolveAiV3MixContainment(
         throw const AiV3PreparationException('v3_mix_action_target_invalid');
       }
       final readyMemberRowIds = project.rows
-          .where((row) => memberRowIds.contains(row.rowId) && row.hasAudio)
+          .where((row) => memberRowIds.contains(row.rowId) && row.hasMixSignal)
           .map((row) => row.rowId)
           .toSet();
       if (readyMemberRowIds.isEmpty) {
@@ -260,7 +260,7 @@ AiV3MixContainment resolveAiV3MixContainment(
       );
     case 'all_rows':
       final readyRowIds = project.rows
-          .where((row) => row.hasAudio)
+          .where((row) => row.hasMixSignal)
           .map((row) => row.rowId)
           .toSet();
       if (readyRowIds.isEmpty) {
@@ -272,7 +272,7 @@ AiV3MixContainment resolveAiV3MixContainment(
         masterOnly: false,
       );
     case 'master':
-      if (!project.rows.any((row) => row.hasAudio)) {
+      if (!project.rows.any((row) => row.hasMixSignal)) {
         throw const AiV3PreparationException('v3_mix_audio_missing');
       }
       return const AiV3MixContainment(

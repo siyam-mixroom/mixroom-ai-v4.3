@@ -11,6 +11,7 @@ the original result (duplicate=True), so retries after reconnects are safe.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -19,6 +20,7 @@ from typing import Any
 
 from redis.asyncio import Redis
 
+from ..composer.audio_evidence import ANALYSIS_QUERIES, scope_waveforms
 from ..contracts import Contracts
 from ..observability.logging import get_logger
 from . import relay
@@ -26,7 +28,7 @@ from . import relay
 log = get_logger("bridge")
 
 # The client may answer these by rendering audio, which outlasts the plain query timeout.
-RENDERED_QUERIES = frozenset({"analysis.master", "analysis.clip", "analysis.rows"})
+RENDERED_QUERIES = ANALYSIS_QUERIES
 
 
 class BridgeError(Exception):
@@ -74,7 +76,8 @@ class DawBridge:
                  command_timeout: float = 30.0, query_timeout: float = 20.0, job_timeout: float = 600.0,
                  on_step: Any = None, on_plan: Any = None, read_steering: Any = None,
                  on_operation: Any = None, read_receipt: Any = None,
-                 lease: str | None = None, manifest: dict[str, Any] | None = None):
+                 lease: str | None = None, manifest: dict[str, Any] | None = None,
+                 project_scope: tuple[str, str] | None = None):
         self.redis, self.session_id, self.run_id, self.contracts = redis, session_id, run_id, contracts
         self.command_timeout, self.query_timeout, self.job_timeout = command_timeout, query_timeout, job_timeout
         self.on_step = on_step  # async callable(kind, payload, result, ok, duration_ms) for the audit trail
@@ -83,6 +86,7 @@ class DawBridge:
         self.on_operation, self.read_receipt = on_operation, read_receipt
         self.lease = lease
         self.manifest = manifest
+        self.project_scope = hashlib.sha256(json.dumps([*project_scope, run_id]).encode()).hexdigest() if project_scope else None
         self.last_state_digest: str | None = None
 
     async def __aenter__(self) -> DawBridge:
@@ -125,7 +129,8 @@ class DawBridge:
                     raise BridgeError("unknown_command", f"The connected DAW does not support {c.name}.")
                 if self.contracts.commands[c.name].mutating and not (self.manifest.get("access") or {}).get("can_mutate", True):
                     raise BridgeError("forbidden_viewer", "The active project is view-only.")
-            errors = self.contracts.validate_args(c.name, c.args)
+            supports_row_ref = self.manifest is None or self.manifest.get("midi_create_clip_row_ref") is True
+            errors = self.contracts.validate_args(c.name, c.args, internal=supports_row_ref)
             if errors:
                 raise BridgeError("invalid_args", f"{c.name}: {errors[0]}", details={"command": c.name, "errors": errors})
 
@@ -199,6 +204,9 @@ class DawBridge:
         result = reply.get("result")
         if name == "project.snapshot" and isinstance(result, dict):
             self.last_state_digest = result.get("state_digest") or self.last_state_digest
+        if name in ANALYSIS_QUERIES:
+            result = scope_waveforms(name, result, revision=self.last_state_digest, scope=self.project_scope,
+                                     run_id=self.run_id, query_id=query_id, args=args)
         return result
 
     async def snapshot(self, profile: str = "essential") -> dict[str, Any]:

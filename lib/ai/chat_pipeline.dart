@@ -688,7 +688,10 @@ class ChatPipeline {
     required ProjectState project,
     required String? projectId,
   }) async {
-    final prepared = _aiV3Preparer.prepare(plan: plan, context: context);
+    final prepared = const AiV3CommandPreparer(deferMixGoals: true).prepare(
+      plan: plan,
+      context: context,
+    );
     final materialized = await _aiV3MixMaterializer.materialize(
       bundle: prepared,
       project: project,

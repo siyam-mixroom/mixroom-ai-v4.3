@@ -101,6 +101,20 @@ String? _canonicalProjectKeyRoot(String root) {
 }
 
 class ProjectState {
+  ProjectState.withMixRows(ProjectState source, this.rows)
+    : bpm = source.bpm,
+      projectKey = source.projectKey,
+      estimatedKey = source.estimatedKey,
+      estimatedKeyConfidence = source.estimatedKeyConfidence,
+      masterGain0to3 = source.masterGain0to3,
+      masterPan0to1 = source.masterPan0to1,
+      maxRows = source.maxRows,
+      trackGroups = source.trackGroups,
+      groupBuses = source.groupBuses,
+      masterEffects = source.masterEffects,
+      overlapMatrix = source.overlapMatrix,
+      overlapRatioMatrix = source.overlapRatioMatrix;
+
   final double bpm;
   final String projectKey;
   final String estimatedKey;
@@ -241,6 +255,42 @@ class RowState {
   final List<AutomationPoint> volumeAutomation;
 
   final bool hasAudio;
+  final bool? _nativeMixSignal;
+
+  bool get hasMixSignal => _nativeMixSignal ?? hasAudio;
+
+  RowState.withNativeMixSignal(
+    RowState source, {
+    required bool available,
+    double? rms,
+    double? crest,
+    Map<String, double>? stats,
+  }) : _nativeMixSignal = available,
+       rowIndex = source.rowIndex,
+       rowId = source.rowId,
+       rowName = source.rowName,
+       laneKind = source.laneKind,
+       instrumentId = source.instrumentId,
+       instrumentName = source.instrumentName,
+       roleOverride = source.roleOverride,
+       groupId = source.groupId,
+       rowColor = source.rowColor,
+       inputDeviceName = source.inputDeviceName,
+       inputChannelStart = source.inputChannelStart,
+       inputChannelCount = source.inputChannelCount,
+       clips = source.clips,
+       approxRms = rms ?? source.approxRms,
+       approxCrest = crest ?? source.approxCrest,
+       roleProbs = source.roleProbs,
+       roleConsistency = source.roleConsistency,
+       clipTopRoles = source.clipTopRoles,
+       audioStats = stats ?? source.audioStats,
+       interpretation = source.interpretation,
+       gain0to3 = source.gain0to3,
+       pan0To1 = source.pan0To1,
+       effects = source.effects,
+       volumeAutomation = source.volumeAutomation,
+       hasAudio = source.hasAudio;
 
   RowState({
     required this.rowIndex,
@@ -268,7 +318,8 @@ class RowState {
     required this.effects,
     required this.volumeAutomation,
     required this.hasAudio,
-  }) : roleOverride = normalizeTrackRoleOverride(roleOverride);
+  }) : _nativeMixSignal = null,
+       roleOverride = normalizeTrackRoleOverride(roleOverride);
 
   Map<String, dynamic> toJson() => {
         'row': rowIndex,

@@ -38,6 +38,17 @@ class QuerySpec:
     when_estimated: str = ""
 
 
+def wire_command_params(command: dict[str, Any]) -> dict[str, Any]:
+    params = command["params"]
+    if "internal_destination" not in command:
+        return params
+    properties = params["properties"]
+    destination = properties["destination"]
+    return {**params, "properties": {**properties, "destination": {
+        **destination, "anyOf": [*destination["anyOf"], command["internal_destination"]],
+    }}}
+
+
 class Contracts:
     def __init__(self, directory: Path = CONTRACTS_DIR):
         self.directory = directory
@@ -62,6 +73,8 @@ class Contracts:
             store[path.name] = schema
         self._store = store
         self._arg_validators = {name: Draft7Validator(spec.params) for name, spec in self.commands.items()}
+        self._wire_validators = {c["name"]: Draft7Validator(wire_command_params(c))
+                                 for c in catalog["commands"] if "internal_destination" in c}
         self._query_validators = {name: Draft7Validator(spec.params) for name, spec in self.queries.items()}
         self.frames = self._validator("ws_frames.schema.json")
         self.manifest = self._validator("capability_manifest.schema.json")
@@ -77,8 +90,8 @@ class Contracts:
         return self._validator(file, defn)
 
     # ---- validation helpers -------------------------------------------------
-    def validate_args(self, command: str, args: dict[str, Any]) -> list[str]:
-        v = self._arg_validators.get(command)
+    def validate_args(self, command: str, args: dict[str, Any], *, internal: bool = False) -> list[str]:
+        v = (self._wire_validators.get(command) if internal else None) or self._arg_validators.get(command)
         if v is None:
             return [f"unknown command {command}"]
         return [readable_error(e) for e in sorted(v.iter_errors(args), key=lambda e: [str(p) for p in e.path])]

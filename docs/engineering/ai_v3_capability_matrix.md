@@ -2,6 +2,8 @@
 
 This matrix covers the deterministic command surface used by the V4 adapter. Generated V4 capabilities are filtered through the editor's prepared-action command support. [V4 contracts](../../backend/ai_agent/contracts/README.md)
 
+V4 `refine_true_peak` is a conditional agent workflow over the existing row fader command. The raw isolated trial query is an internal V4 capability. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
+
 Owner: AI Engineering
 Status: Complete source audit; execution evidence remains capability-specific
 Last reviewed: 2026-10-16
@@ -447,3 +449,9 @@ The [desktop companion](pro128_daw_pet.md) reflects existing request,
 clarification, confirmation and verified completion outcomes. The command
 inventory and execution evidence requirements in this matrix still apply;
 pet speech is a presentation feature.
+
+## Composer V2 boundary
+
+The V4 Composer selects and evaluates candidates before invoking supported MIDI clip operations through the native executor. The V3 matrix describes command capability for V3 clients. [Provider capability matrix](composer_v2/PROVIDER_CAPABILITY_MATRIX.md)
+
+The V4 command adapter supports bounded mixing from playable native MIDI render evidence. V3 commands retain the documented imported-audio prerequisites. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

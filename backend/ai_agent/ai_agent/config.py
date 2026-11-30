@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     doc_min_similarity: float = Field(default=0.25, ge=0, le=1)
     example_embedding_model: str = "lexical-v1"
     pattern_embedding_model: str = "lexical-v1"
+    composer_provider: Literal["llm", "rules", "midi_llm", "hybrid"] = "llm"
+    composer_midi_llm_enabled: bool = False
+    composer_midi_llm_endpoint: str = "http://127.0.0.1:8788"
+    composer_midi_llm_token: SecretStr = SecretStr("")
+    composer_midi_llm_timeout: float = Field(default=45, ge=1, le=120)
+    composer_request_timeout: float = Field(default=60, ge=1, le=180)
+    composer_midi_llm_programs: dict[str, str] = Field(default_factory=dict)
     skill_token_budget: int = 2000
     # The agent thread keeps tool calls and their results.
     agent_history_tokens: int = 12000

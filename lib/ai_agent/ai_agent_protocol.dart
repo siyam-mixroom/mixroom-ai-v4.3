@@ -42,6 +42,7 @@ Map<String, dynamic> aiAgentManifest({
   required List<Map<String, dynamic>> instruments,
   required List<Map<String, dynamic>> effects,
   List<String> measuredQueries = aiAgentMeasuredQueries,
+  bool isolatedPeakTrial = false,
 }) {
   return <String, dynamic>{
     'schema_version': 'ai_v4_capability_manifest_1',
@@ -49,9 +50,13 @@ Map<String, dynamic> aiAgentManifest({
     'platform': platform,
     if (deviceId != null) 'device_id': deviceId,
     'commands': aiAgentCommands,
-    'queries': aiAgentQueries,
+    'queries': [
+      ...aiAgentQueries,
+      if (isolatedPeakTrial) 'analysis.peak_trial',
+    ],
     'measured_queries': measuredQueries,
     'renderers': const <String>[],
+    'midi_create_clip_row_ref': true,
     'instruments': instruments
         .map(aiAgentInstrument)
         .where((item) => (item['instrument_id'] as String).isNotEmpty)
@@ -288,6 +293,7 @@ Object aiAgentQueryResult(
                 'name': row['name'],
                 'role': row['role'],
                 'gain_db': row['gain_db'],
+                'muted': row['muted'],
                 'analysis': _analysis(row),
               };
             }(),
@@ -358,7 +364,7 @@ Object aiAgentQueryResult(
       return <String, dynamic>{
         'analysis': <String, Object>{
           'integrated_lufs_est': lufs,
-          'true_peak_dbfs': lufs <= -70 ? -70 : math.min(-0.1, lufs + 10),
+          'peak_dbfs_est': lufs <= -70 ? -70 : math.min(-0.1, lufs + 10),
           'source': 'estimate',
         },
       };
@@ -662,7 +668,7 @@ Map<String, dynamic> _analysis(Map<String, dynamic> row) {
   final lufs = base + gain;
   return <String, dynamic>{
     'integrated_lufs_est': double.parse(lufs.toStringAsFixed(2)),
-    'true_peak_dbfs': double.parse(
+    'peak_dbfs_est': double.parse(
       math.min(-0.1, lufs + 12).toStringAsFixed(2),
     ),
     'source': 'estimate',

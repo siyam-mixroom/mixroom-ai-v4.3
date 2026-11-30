@@ -188,6 +188,7 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
             job_timeout=settings.job_timeout_seconds,
             on_step=on_step, on_plan=on_plan, read_steering=read_steering, on_operation=on_operation,
             read_receipt=lambda operation_id: delivery.receipt(run_id, operation_id), lease=lease, manifest=manifest,
+            project_scope=(user_id, project_id),
         )
         ctx = dispatch.JobContext(
             run_id=run_id, session_id=session_id, user_id=user_id, project_id=project_id, mode=mode,

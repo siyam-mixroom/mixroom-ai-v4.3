@@ -15,6 +15,8 @@ import random
 from pathlib import Path
 from typing import Any
 
+from ai_agent.contracts import wire_command_params
+
 from . import catalog
 from .handlers import HANDLERS, CommandError
 from .model import Clip, MidiNote, Project, Row
@@ -76,7 +78,7 @@ class FakeDaw:
         self._validators: dict[str, Any] = {}
         if validate_args and Draft7Validator is not None:
             for c in self.catalog["commands"]:
-                self._validators[c["name"]] = Draft7Validator(c["params"])
+                self._validators[c["name"]] = Draft7Validator(wire_command_params(c))
         missing = sorted(set(self._by_name) - set(HANDLERS))
         if missing:
             raise RuntimeError(f"fake client lacks handlers for: {missing}")
@@ -116,6 +118,7 @@ class FakeDaw:
             "queries": list(CLIENT_QUERIES),
             "measured_queries": list(MEASURED_QUERIES),
             "renderers": [],
+            "midi_create_clip_row_ref": True,
             "instruments": catalog.INSTRUMENTS,
             "effects": catalog.EFFECTS,
             "hosted_plugins": [],

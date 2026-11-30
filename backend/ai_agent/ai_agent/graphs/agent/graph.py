@@ -42,11 +42,14 @@ from .tools import (
     ASK,
     COMPOSE,
     DECIDE,
+    EVALUATE_MIDI,
     PLAN_READ,
     PLAN_UPDATE,
     PRODUCE,
     PROJECT_CHECKPOINT,
     PROJECT_COMPARE,
+    REFINE_TRUE_PEAK,
+    RESUME_PRODUCTION,
     AgentTools,
     agent_tools,
 )
@@ -79,6 +82,9 @@ class AgentState(TypedDict, total=False):
     result_text: str
     receipts: list[dict[str, Any]]
     steering_ids: list[str]
+    peak_refinement_attempted: bool
+    production_record: dict[str, Any] | None
+    production_outcome: dict[str, Any] | None
     active_run_id: str
     replan: bool
     stop: bool
@@ -126,11 +132,13 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "task_plan": None,
         "plan_pending": None,
         "production_approval": None,
+        "production_outcome": None,
         "budget_reason": "",
         "pending": None,
         "result_text": "",
         "receipts": [],
         "steering_ids": [],
+        "peak_refinement_attempted": False,
         "active_run_id": ctx.run_id,
         "replan": False,
         "stop": False,
@@ -163,7 +171,8 @@ def _shorten(content: str) -> str:
 
 
 async def agent(state: AgentState) -> dict[str, Any]:
-    from ...context.builder import prompt_messages
+    from ...context.builder import compact_active_history, count_tokens, prompt_messages
+    from ...llm.usage import UsageLimit
 
     cfg = _cfg()
     ctx: dispatch.JobContext = cfg["ctx"]
@@ -177,18 +186,27 @@ async def agent(state: AgentState) -> dict[str, Any]:
     snapshot = state.get("snapshot_text") or ""
     if task:
         snapshot += "\nCurrent task plan (working notes): " + _dump(task)
-    prompt = prompt_messages(cfg["system"], state.get("summary"), snapshot,
-                             [*(state.get("messages") or []), *steering.get("messages", [])])
     settings = get_settings()
-    if cfg["usage"].over_budget():
-        return await limit({**state, "budget_reason": "The run reached its model usage limit."})
+    history, progress = compact_active_history([*(state.get("messages") or []), *steering.get("messages", [])],
+                                               current_id=f"user:{state.get('active_run_id')}", token_budget=settings.agent_history_tokens)
+    summary = "\n".join(item for item in (state.get("summary"), progress) if item)
+    prompt = prompt_messages(cfg["system"], summary, snapshot, history)
+    prompt_sections = {"snapshot_bytes": len((state.get("snapshot_text") or "").encode()),
+                       "history_messages": len(history), "history_tokens_estimate": count_tokens(history),
+                       "tool_result_bytes": sum(len(message.content.encode()) for message in history
+                                                if isinstance(message, ToolMessage) and isinstance(message.content, str))}
+    if reason := cfg["usage"].limit_reason():
+        return await limit({**state, "budget_reason": reason})
     timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
     remaining = timeout - (time.monotonic() - cfg["started"])
     if remaining <= 0:
         return await limit({**state, "budget_reason": "The run reached its time limit."})
     try:
         async with asyncio.timeout(remaining):
-            response = await _complete(cfg, prompt, stream_reply=not task)
+            response = await _complete(cfg, prompt, stream_reply=not task, pending_plan=bool(state.get("plan_pending")),
+                                       prompt_sections=prompt_sections)
+    except UsageLimit as exc:
+        return await limit({**state, "budget_reason": str(exc)})
     except TimeoutError:
         return await limit({**state, "budget_reason": "The model did not respond before the time limit."})
     if not isinstance(response, AIMessage):
@@ -209,7 +227,8 @@ async def _steering(ctx: dispatch.JobContext, seen: list[str], *, close: bool = 
             "production_approval": None}
 
 
-async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool) -> Any:
+async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool, pending_plan: bool,
+                    prompt_sections: dict[str, int]) -> Any:
     ctx: dispatch.JobContext = cfg["ctx"]
     tools = cfg["kit"].tools
     model = cfg.get("chat_model")
@@ -218,6 +237,9 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_re
         if hasattr(bound, "astream"):
             return await stream_model(ctx, bound, prompt, stream_reply=stream_reply)
         return await bound.ainvoke(prompt)
+    if pending_plan:
+        available = {DECIDE, ASK, PLAN_READ, PLAN_UPDATE, EVALUATE_MIDI, "query_project_snapshot", "docs_search"}
+        tools = [tool for tool in tools if tool.name in available]
     from ...llm.registry import get_registry
     from ...observability.tracing import langfuse_callbacks, langfuse_config_metadata
     from ...quota.service import QuotaService
@@ -228,13 +250,13 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_re
         model_tier = "advanced"
     resolved = registry.model("agent", tier=model_tier)
     callbacks = list(cfg.get("callbacks") or [])
-    trace_metadata = None
+    trace_metadata: dict[str, Any] = {"mixroom_prompt_sections": prompt_sections}
     if not ctx.meta.get("disable_tracing"):
         tracing = langfuse_callbacks(run_id=ctx.run_id, user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"])
         if tracing:
             callbacks.extend(tracing)
-            trace_metadata = {**langfuse_config_metadata(user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]),
-                              "run_id": ctx.run_id}
+            trace_metadata.update(langfuse_config_metadata(user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]),
+                                  run_id=ctx.run_id)
     runnable = resolved.runnable(tools=tools, callbacks=callbacks or None)
     return await stream_model(ctx, runnable, registry.prepare_messages(resolved.provider, prompt),
                               metadata=trace_metadata, stream_reply=stream_reply)
@@ -264,8 +286,8 @@ async def tools(state: AgentState) -> dict[str, Any]:
         discarded = _answer_calls(calls, {"ok": False, "error": "steered", "message": "The user updated the active request."})
         return {**steering, "messages": [*discarded, *steering["messages"]], "pending": None}
     rounds = int(state.get("tool_rounds") or 0) + 1
-    if cfg["usage"].over_budget():
-        return await limit({**state, "budget_reason": "The run reached its model usage limit."})
+    if reason := cfg["usage"].limit_reason():
+        return await limit({**state, "budget_reason": reason})
     operations = int(state.get("tool_operations") or 0) + len(calls)
     settings = get_settings()
     max_rounds = max(settings.agent_standard_rounds, settings.agent_production_rounds) if state.get("productions") else settings.agent_standard_rounds
@@ -279,6 +301,27 @@ async def tools(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The same actions were requested repeatedly without enough progress."})
     update: dict[str, Any] = {"tool_rounds": rounds, "tool_operations": operations, "previous_calls": fingerprint,
                               "repeated_calls": repeats, "phase": "tools", "pending": None}
+    if first := next((call for call in calls if call["name"] == RESUME_PRODUCTION), None):
+        record = state.get("production_record") or {}
+        if (len(calls) != 1 or not record or state.get("plan_pending") or int(state.get("productions") or 0) > 0
+                or not any(tool.name == RESUME_PRODUCTION for tool in kit.tools)):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "no_safe_production_continuation"})}
+        outcome = await _run_goal(ctx, record["args"], resume_value=None, goal_thread=record["thread"], continuation=record)
+        return {**update, **await _after_goal(state, ctx, first, outcome, args=record["args"], goal_thread=record["thread"]),
+                "productions": (state.get("productions") or 0) + 1, "production_approval": None}
+    if first := next((call for call in calls if call["name"] == REFINE_TRUE_PEAK), None):
+        if (len(calls) != 1 or state.get("peak_refinement_attempted") or operations + 7 > settings.agent_tool_operations
+                or not any(tool.name == REFINE_TRUE_PEAK for tool in kit.tools)):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "peak_workflow_unavailable_or_budgeted"})}
+        update["peak_refinement_attempted"] = True
+        update["tool_operations"] = operations + 7
+        timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
+        applied = await _refine_true_peak(ctx, first, rounds, deadline=cfg["started"] + timeout)
+        update["messages"] = applied["messages"]
+        update["receipts"] = list(state.get("receipts") or []) + applied["receipts"]
+        if applied.get("snapshot_text") is not None:
+            update["snapshot_text"] = applied["snapshot_text"]
+        return update
     for name, kind, why in (
         (PRODUCE, "produce", "produce handles the whole request."),
         (DECIDE, "decide", "produce_decide handles the plan."),
@@ -316,6 +359,16 @@ async def tools(state: AgentState) -> dict[str, Any]:
             result = await _project_checkpoint_tool(ctx, call, checkpoints)
             update["project_checkpoints"] = checkpoints
             out.append(_tool_message(call, result))
+        elif call["name"] == EVALUATE_MIDI and {"project.snapshot", "clip.notes"} <= set(ctx.manifest.get("queries") or []):
+            from ...composer.project_evaluation import evaluate_project_midi
+
+            try:
+                result = await evaluate_project_midi(ctx.bridge, call.get("args") or {}, ctx.payload.get("selection"))
+            except BridgeError as exc:
+                if await _cancelled(ctx):
+                    raise
+                result = {"ok": False, "error": exc.code, "message": exc.message}
+            out.append(_tool_message(call, result))
         elif kind == "read":
             out.append(ToolMessage(content=await _read(kit, call), tool_call_id=call["id"], name=call["name"]))
         elif kind == "command":
@@ -339,6 +392,60 @@ async def tools(state: AgentState) -> dict[str, Any]:
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
+
+
+async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
+    from ...composer.peak_refinement import choose_peak_trim, render_trial
+    from ...composer.technical_audio import compare_peak_safety
+
+    args = call.get("args") or {}
+    try:
+        # Only selection is timed here. Once an edit is issued, its normal durable
+        # receipt deadline must remain in force.
+        async with asyncio.timeout(min(85., max(0., deadline - time.monotonic()))):
+            result = await choose_peak_trim(ctx.bridge, args, ctx.meta.get("steering_seen") or [])
+    except TimeoutError:
+        result = {"ok": False, "error": "isolated_render_timeout"}
+    except BridgeError as exc:
+        if await _cancelled(ctx):
+            raise
+        result = {"ok": False, "error": exc.code, "message": exc.message}
+    if "proposal" not in result:
+        return {"messages": [_tool_message(call, result)], "receipts": []}
+    if time.monotonic() >= deadline:
+        return {"messages": [_tool_message(call, {"ok": False, "error": "run_time_limit"})], "receipts": []}
+
+    revision = result["revision_before"]
+    prepared = {"commands": [{"name": "row.set_gain_db", "args": result["proposal"]}], "digest": revision,
+                "before": await _compact_now(ctx, result["snapshot"]), "label": "Reduce verified true peak",
+                "round": round_no, "calls": [call]}
+    applied = await _apply(ctx, prepared, confirmed=False)
+    if not applied["receipts"]:
+        return applied
+    final_revision = applied.get("revision_after")
+    proof = {}
+    if final_revision:
+        try:
+            async with asyncio.timeout(max(0., deadline - time.monotonic())):
+                active = await ctx.bridge.snapshot("essential")
+                row = next((row for row in active.get("rows") or [] if row.get("row_id") == args["row_id"]), {})
+                gain = row.get("gain_db")
+                if (active.get("state_digest") == final_revision and isinstance(gain, (int, float))
+                        and abs(gain - result["proposal"]["gain_db"]) <= .015):
+                    proof = await render_trial(ctx.bridge, args, final_revision, gain)
+        except (BridgeError, TimeoutError):
+            # The edit already has a durable receipt. A failed verification must
+            # not turn it into a candidate eligible for replay.
+            pass
+    verdict = compare_peak_safety(result["baseline"], proof, expected_revisions=(revision, final_revision or ""))
+    summary = {"ok": verdict["choose"] == "trial", "applied": True, "verified": verdict["choose"] == "trial",
+               "decision": verdict["reason"], "baseline": result["baseline"].get("loudness"),
+               "trial": result["trial"].get("loudness"), "final": proof.get("loudness"),
+               "artifact_hashes": [report.get("sha256") for report in (result["baseline"], result["trial"], proof)],
+               "revision_before": revision, "revision_after": final_revision,
+               "receipts": command_receipts([{"name": "row.set_gain_db", "command_id": applied["receipts"][0]["command_id"]}],
+                                            applied["receipts"])}
+    return {**applied, "messages": [_tool_message(call, summary)]}
 
 
 async def _project_checkpoint_tool(ctx: dispatch.JobContext, call: dict[str, Any], checkpoints: list[dict[str, Any]]) -> dict[str, Any]:
@@ -574,7 +681,8 @@ async def limit(state: AgentState) -> dict[str, Any]:
     return {"messages": messages + [AIMessage(content=text)], "stop": True, "result_text": text, "phase": "limit"}
 
 
-async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_value: Any, goal_thread: str | None) -> dispatch.JobOutcome:
+async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_value: Any, goal_thread: str | None,
+                    continuation: dict[str, Any] | None = None) -> dispatch.JobOutcome:
     from ..goal.graph import invoke_goal
 
     payload = {
@@ -586,6 +694,9 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
     }
     if resume_value is not None:
         payload["answer"] = resume_value
+    if continuation is not None:
+        payload["resume_production"] = continuation
+    ctx.meta.pop("goal_verified_revision", None)
     goal_ctx = dataclasses.replace(ctx, payload=payload)
     return await _detached(invoke_goal(goal_ctx, resume_value=resume_value))
 
@@ -631,12 +742,26 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
         "result": text[:600],
     }
     snapshot = await _compact_now(ctx) if outcome.receipts else None
+    production_record = state.get("production_record")
+    terminal: dict[str, Any] = {}
+    if details.get("kind") == "new_song" and details.get("approved"):
+        production_record = None
+        if details.get("status") == "partial" and details.get("verified_revision") and details.get("arrangement_verification"):
+            production_record = {"thread": goal_thread, "args": args, "plan_id": details["plan_id"],
+                                 "verified_revision": details["verified_revision"], "title": details.get("plan_title")}
+        waveform_verified = bool((details.get("audio_verification") or {}).get("windows"))
+        if (details.get("status") != "completed" or waveform_verified and not state.get("task_plan")) and not await ctx.bridge.steering(
+            ctx.meta.get("steering_seen") or [], close_if_empty=True
+        ):
+            terminal = {"result_text": text, "stop": True, "production_outcome": details}
     return {
-        "messages": [_tool_message(call, result)],
+        "messages": [_tool_message(call, result), *([AIMessage(content=text)] if terminal else [])],
         "pending": None,
         "plan_pending": None,
+        "production_record": production_record,
         "receipts": list(state.get("receipts") or []) + list(outcome.receipts),
         "phase": "produce",
+        **terminal,
         **({"snapshot_text": json.dumps(snapshot, ensure_ascii=False, sort_keys=True)} if snapshot is not None else {}),
     }
 
@@ -697,7 +822,9 @@ def truncated_reads(messages: list[BaseMessage]) -> set[str]:
 
 async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[dict[str, Any]], rounds: int, said: str,
                          truncated: set[str] | None = None) -> dict[str, Any]:
+    from ...composer.brief import find_clip
     from ...composer.graph import realize_commands
+    from ...composer.source import IncompleteSource, note_limit, source_notes
 
     planned = [_planned_command(kit, call) for call in calls]
     blind = sorted({
@@ -707,8 +834,8 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
     if blind:
         return {"error": {"ok": False, "applied": False, "message": (
             f"Nothing was applied. The last query_clip_notes for {', '.join(blind)} was truncated, so midi_replace_notes "
-            "would delete notes you haven't seen. Use compose with clip_id to rewrite the whole part, or keep the edit to notes you read."
-        )}}
+            "would delete notes you haven't seen. Use a clip-wide transformation supported by the editor, or keep the edit to the verified parts."
+        ), "code": "incomplete_source"}}
     full = await ctx.bridge.snapshot("essential")
     try:
         batch = CommandBatch.from_commands(planned, reason=said[:800] or "AI changes")
@@ -722,19 +849,41 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
     commands = checked.commands
     destructive = checked.destructive
     warnings = list(checked.warnings)
+    composition: list[dict[str, Any]] = []
+
+    async def read_notes(clip_id: str) -> Any:
+        return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
+
+    reader = read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None
+    for command in commands:
+        if command["name"] != "midi.replace_notes":
+            continue
+        clip = find_clip(full, command["args"]["clip_id"])
+        try:
+            if clip is None or clip.get("kind") not in (None, "midi"):
+                raise IncompleteSource("the original MIDI clip is unavailable")
+            original = await source_notes(clip, reader)
+        except IncompleteSource as exc:
+            return {"error": {"ok": False, "applied": False, "code": "incomplete_source", "message": str(exc)}}
+        if len(original) > note_limit(ctx.manifest):
+            return {"error": {"ok": False, "applied": False, "code": "unsupported_replacement",
+                              "message": "The original clip exceeds the editor's full-replacement note limit."}}
     if any(command["name"] in COMPOSE_NAMES for command in commands):
+        if not full.get("state_digest"):
+            return {"error": {"ok": False, "applied": False, "code": "missing_revision",
+                              "message": "A current project revision is required before placing generated MIDI."}}
         await ctx.bridge.status("running", mode=ctx.mode, phase="compose", progress=0.5, message="Writing the part")
-
-        async def read_notes(clip_id: str) -> Any:
-            return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
-
+        selection = ctx.payload.get("selection")
+        composition_snapshot = {**full, "selection": selection} if isinstance(selection, dict) else full
         commands, error = await realize_commands(
-            commands, snapshot=full, manifest=ctx.manifest, user_text=said,
+            commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=said,
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
-            read_notes=read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None,
+            read_notes=reader, evidence=composition,
         )
         if error:
-            return {"error": {"ok": False, "applied": False, "message": error}}
+            code = error.partition(":")[0]
+            return {"error": {"ok": False, "applied": False, "message": error,
+                              **({"code": code} if code in {"incomplete_source", "unsupported_replacement"} else {})}}
         composed_errors, composed_warnings = note_problems(commands, full, ctx.manifest)
         if composed_errors:
             return {"error": {"ok": False, "applied": False, "errors": composed_errors[:6], "message": "Nothing was applied. The composed part didn't fit."}}
@@ -749,6 +898,7 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
         "before": await _compact_now(ctx, full),
         "label": label,
         "warnings": warnings[:6],
+        "composition": composition[:4],
         "destructive": destructive,
         "round": rounds,
         "question_id": f"confirm:{ctx.run_id}:{rounds}",
@@ -778,7 +928,7 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
         return {"messages": _answer_calls(prepared.get("calls") or [], skipped), "receipts": []}
     round_no = int(prepared.get("round") or 0)
     commands = [
-        Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"agent:{round_no}:{index}:{command['name']}"))
+        Command(command["name"], command["args"], command_id=command.get("command_id") or stable_id(ctx.run_id, f"agent:{round_no}:{index}:{command['name']}"))
         for index, command in enumerate(prepared["commands"])
     ]
     await ctx.bridge.status("running", mode=ctx.mode, phase="execute", progress=0.7, message="Applying")
@@ -809,8 +959,11 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
             payload["changes"] = changes or "No change shows in the snapshot (effect settings and automation shapes are not listed there)."
         if prepared.get("warnings"):
             payload["warnings"] = prepared["warnings"]
+        if prepared.get("composition"):
+            payload["composition"] = prepared["composition"]
         snapshot_text = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else ""
-        return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts), "snapshot_text": snapshot_text}
+        return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts),
+                "snapshot_text": snapshot_text, "revision_after": result.state_digest}
     if (result.error or {}).get("code") == "unknown_outcome" or (not result.rolled_back and not result.user_declined):
         raise BridgeError("unknown_outcome", "The DAW could not verify the edit. Check the project before retrying.")
     if result.user_declined:
@@ -1013,7 +1166,8 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
     return dispatch.JobOutcome(
         text=text, receipts=list(result.get("receipts") or []), summary=text.split("\n", 1)[0][:200],
         usage=merged, phase=result.get("phase") or "agent", latency_ms=dict(ctx.meta.get("latency_ms") or {}),
-        details={"task_plan": final_plan} if final_plan else {},
+        details={**({"task_plan": final_plan} if final_plan else {}),
+                 **({"production": result["production_outcome"]} if result.get("production_outcome") else {})},
     )
 
 

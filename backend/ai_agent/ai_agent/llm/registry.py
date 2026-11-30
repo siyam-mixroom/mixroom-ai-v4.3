@@ -18,6 +18,7 @@ LangChain is imported lazily so routing and cost logic stay testable without it.
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,7 @@ class ResolvedModel:
     primary: str
     fallbacks: list[str]
     models: list[Any]  # raw chat models, primary first
+    max_output_tokens: int = 4096
 
     @property
     def provider(self) -> str:
@@ -51,7 +53,8 @@ class ResolvedModel:
         """Plain chain (no tools): primary with retry, then fallbacks."""
         return self.runnable()
 
-    def runnable(self, *, tools: list | None = None, structured_output: Any = None, callbacks: list | None = None, tool_choice: Any = None) -> Any:
+    def runnable(self, *, tools: list | None = None, structured_output: Any = None, callbacks: list | None = None,
+                 tool_choice: Any = None, attempt: str = "initial") -> Any:
         """Build the retry + fallback chain after binding tools / structured output to every candidate."""
         bound = []
         for m in self.models:
@@ -65,7 +68,16 @@ class ResolvedModel:
         if len(bound) > 1:
             chain = chain.with_fallbacks(bound[1:])
         if callbacks:
-            chain = chain.with_config(callbacks=callbacks)
+            from langchain_core.utils.function_calling import convert_to_openai_tool
+
+            schemas = [convert_to_openai_tool(tool) for tool in tools or []]
+            if structured_output is not None:
+                schemas.append(convert_to_openai_tool(structured_output))
+            chain = chain.with_config(callbacks=callbacks, metadata={
+                "mixroom_role": self.role, "mixroom_output_limit": self.max_output_tokens,
+                "mixroom_tool_count": len(schemas), "mixroom_tools_bytes": len(json.dumps(schemas, ensure_ascii=False).encode()),
+                "mixroom_attempt": attempt,
+            })
         return chain
 
 
@@ -134,7 +146,8 @@ class ModelRegistry:
         resolved = self._cache.get(key)
         if resolved is None:
             built = [self._build(ref, params) for ref in chain]
-            resolved = ResolvedModel(role=role, primary=chain[0], fallbacks=chain[1:], models=built)
+            resolved = ResolvedModel(role=role, primary=chain[0], fallbacks=chain[1:], models=built,
+                                     max_output_tokens=int(params.get("max_tokens") or 4096))
             self._cache[key] = resolved
         return resolved
 

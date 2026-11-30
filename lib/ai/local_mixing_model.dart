@@ -1406,7 +1406,7 @@ class LocalMixingModel {
 
     // ✅ GLOBAL FALLBACK
     if (_isGlobalTarget(target)) {
-      return project.rows.where((r) => r.hasAudio).toList();
+      return project.rows.where((r) => r.hasMixSignal).toList();
     }
 
     // ❌ Explicit but unresolved → handled elsewhere as no-op / clarification
@@ -4066,7 +4066,7 @@ class LocalMixingModel {
   }
 
   bool _rowUsable(RowState r) {
-    return r.hasAudio && r.approxRms > 0.0001;
+    return r.hasMixSignal && r.approxRms > 0.0001;
   }
 
   bool _hasOverlappingMixedRoles(ProjectState p, int row) {

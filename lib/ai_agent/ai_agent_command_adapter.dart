@@ -56,13 +56,18 @@ AiV3Plan aiAgentPlan({
   required String label,
 }) {
   final message = label.trim().isEmpty ? 'Apply the changes.' : label.trim();
-  return AiV3Plan.fromJson(<String, dynamic>{
-    'schema_version': aiV3PlanVersion,
-    'outcome': 'plan',
-    'user_message': message,
-    'commands': commands.map(aiAgentAdaptCommand).toList(growable: false),
-    'question_options': const <String>[],
-  }, maxSerializedBytes: aiAgentMaxBatchBytes);
+  return AiV3Plan.fromJson(
+    <String, dynamic>{
+      'schema_version': aiV3PlanVersion,
+      'outcome': 'plan',
+      'user_message': message,
+      'commands': commands.map(aiAgentAdaptCommand).toList(growable: false),
+      'question_options': const <String>[],
+    },
+    allowResourceRefs: true,
+    resourceRefCommandTypes: const {'midi.create_clip'},
+    maxSerializedBytes: aiAgentMaxBatchBytes,
+  );
 }
 
 int? _wholeInt(Object? value) {

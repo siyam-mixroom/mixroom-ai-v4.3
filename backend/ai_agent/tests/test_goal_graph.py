@@ -13,7 +13,7 @@ from fakeredis import aioredis as fakeredis_aio  # noqa: E402
 from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 
 from ai_agent.bridge import relay  # noqa: E402
-from ai_agent.bridge.daw_bridge import DawBridge  # noqa: E402
+from ai_agent.bridge.daw_bridge import BridgeError, DawBridge  # noqa: E402
 from ai_agent.contracts import get_contracts  # noqa: E402
 from ai_agent.graphs.dispatch import JobContext, handler_for  # noqa: E402
 from ai_agent.graphs.goal.graph import register_goal, resume_goal, run_goal  # noqa: E402
@@ -377,8 +377,8 @@ async def test_a_three_minute_rock_song_with_fifteen_parts_is_built(world):
     paused = await run_goal(_rock_ctx(bridge, daw, "run-rock", saver))
     assert paused.phase == "approve"
     asked = await wait_for(frames, "ask.user")
-    assert asked["plan"]["project"]["length_bars"] == 96
-    assert "about 3:12" in asked["prompt"]
+    assert asked["plan"]["project"]["length_bars"] == 90
+    assert "about 3:00" in asked["prompt"]
     resume = _rock_ctx(bridge, daw, "run-rock", saver)
     resume.payload["answer"] = {"kind": "option", "option_id": "approve"}
     done = await resume_goal(resume)
@@ -390,12 +390,13 @@ async def test_a_three_minute_rock_song_with_fifteen_parts_is_built(world):
     assert len(daw.project.rows) == 4 + 6
     kit = next(row for row in daw.project.rows.values() if row.name == "Tight Rock Kit")
     starts = sorted(clip.start_beat for clip in daw.project.clips.values() if clip.row_id == kit.row_id)
-    assert starts == [0, 64, 128, 192, 256, 320]
+    assert starts == [0, 60, 120, 180, 240, 300]
     labels = [label for label, _project in daw.undo_stack]
     assert labels.count("Write the parts") >= 2
     assert "Arrange the sections" in labels
     checks = [frame["args"] for frame in frames if frame.get("type") == "query.exec" and frame.get("name") == "analysis.master"]
-    assert checks and all(args["range"] == {"start_beat": 0.0, "end_beat": 64.0} for args in checks)
+    assert checks and all(args["range"] == {"start_beat": 0.0, "end_beat": 60.0} for args in checks)
+    assert done.details["arrangement_verification"]["duration_seconds"] == 180
 
 
 async def test_parts_are_written_at_the_same_time_and_report_progress(world):
@@ -416,15 +417,19 @@ async def test_parts_are_written_at_the_same_time_and_report_progress(world):
         running -= 1
         return _rock_spec(brief, errors)
 
-    await run_goal(_rock_ctx(bridge, daw, "run-parallel", saver))
-    resume = _rock_ctx(bridge, daw, "run-parallel", saver)
+    plan = _rock_plan()
+    parts = [part for section in plan["sections"] for part in section["parts"]]
+    plan["sections"] = [{"name": f"Independent {index}", "start_bar": 1 + index * 4, "length_bars": 4,
+                         "parts": parts[index::6]} for index in range(6)]
+    await run_goal(ctx(bridge, daw, lambda _request: plan, "run-parallel", saver, text="Build independent sections"))
+    resume = ctx(bridge, daw, lambda _request: plan, "run-parallel", saver, text="Build independent sections")
     resume.meta["spec_writer"] = writer
     resume.payload["answer"] = {"kind": "option", "option_id": "approve"}
     done = await resume_goal(resume)
     assert done.text.startswith("Finished."), done.text
     assert most == 6
     progress = [frame.get("message") for frame in frames if frame.get("type") == "run.status" and frame.get("phase") == "composition"]
-    assert progress[0] == "Writing 15 parts" and progress[-1] == "Wrote 15 of 15 parts"
+    assert progress[0] == "Writing 15 parts" and progress[-1] == "Validated 15 of 15 parts (15 checked)"
 
 
 async def test_a_run_stopped_mid_build_says_what_it_kept(world):
@@ -444,10 +449,20 @@ async def test_a_run_stopped_mid_build_says_what_it_kept(world):
     assert done.text == "Stopped before the composition step. What I finished stays in the project: setup."
 
 
-async def test_a_part_the_composer_cannot_write_is_left_out_and_the_song_finishes(world):
+async def test_an_unrepairable_part_is_partial_and_can_resume_without_copying_verified_clips(world, monkeypatch):
+    from ai_agent.composer.graph import RulesProvider
+
     daw, _, open_bridge = world
     bridge = await open_bridge("run-skip")
     saver = MemorySaver()
+    generate = RulesProvider.generate
+
+    async def unavailable_pad(self, brief, manifest, **kwargs):
+        if brief["role"] == "pad":
+            raise ValueError("Injected failure in deterministic repair")
+        return await generate(self, brief, manifest, **kwargs)
+
+    monkeypatch.setattr(RulesProvider, "generate", unavailable_pad)
 
     def writer(brief, errors):
         if brief["role"] == "pad":
@@ -460,11 +475,77 @@ async def test_a_part_the_composer_cannot_write_is_left_out_and_the_song_finishe
     resume.payload["answer"] = {"kind": "option", "option_id": "approve"}
     done = await resume_goal(resume)
 
-    assert done.text.startswith("Finished."), done.text
+    assert done.text.startswith("The arrangement is partial."), done.text
+    assert done.details["status"] == "partial"
     assert "I left out the pad in Verse 1, the pad in Bridge because I couldn't write them safely." in done.text
     names = {row.name for row in daw.project.rows.values()}
     assert "Tight Rock Kit" in names
     assert "Subtle Organ Pad" not in names
+    prior_clips = set(daw.project.clips)
+    reference = {key: done.details[key] for key in ("plan_id", "verified_revision")}
+    new_bridge = await open_bridge("run-continue")
+    follow_up = _rock_ctx(new_bridge, daw, "run-continue", saver)
+    follow_up.payload.update(goal_thread_id="run-skip", resume_production={**reference, "verified_revision": "stale"})
+    refused = await run_goal(follow_up)
+    assert refused.details["status"] == "blocked" and set(daw.project.clips) == prior_clips
+    follow_up.payload["resume_production"] = reference
+    repaired = await run_goal(follow_up)
+    assert repaired.details["status"] == "completed", repaired.text
+    assert repaired.details["arrangement_verification"]["complete"]
+    assert prior_clips < set(daw.project.clips)
+    pad_rows = [row for row in daw.project.rows.values() if row.name == "Subtle Organ Pad"]
+    assert len(pad_rows) == 1
+    assert all(daw.project.clips[item].row_id == pad_rows[0].row_id for item in set(daw.project.clips) - prior_clips)
+
+
+@pytest.mark.parametrize("meter_failure", ["unavailable", "stale", "export_failed"])
+async def test_failed_waveform_verification_keeps_an_arranged_song_partial(world, monkeypatch, meter_failure):
+    daw, _, open_bridge = world
+    run_id = "run-preview"
+    bridge = await open_bridge(run_id)
+    saver = MemorySaver()
+    manifest = daw.manifest()
+    manifest["queries"].append("analysis.peak_trial")
+    query = bridge.query
+
+    async def measure(name, args, **kwargs):
+        if name == "analysis.master" and meter_failure == "export_failed":
+            raise BridgeError("render_failed", "The native master export failed.")
+        response = await query(name, args, **kwargs)
+        if name == "analysis.master" and meter_failure == "stale":
+            response["analysis"]["waveform"] = {"project_revision": "stale", "scope": "old", "range_beats": [0, 32]}
+        return response
+
+    monkeypatch.setattr(bridge, "query", measure)
+    job = ctx(bridge, daw, lambda _: _plan(), run_id, saver, text="Make a loop", manifest=manifest)
+    assert (await run_goal(job)).waiting_user
+    job.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(job)
+    assert outcome.details["status"] == "partial"
+    assert outcome.details["stopped_at"] == "master"
+    assert outcome.details["arrangement_verification"]["complete"]
+    if meter_failure == "export_failed":
+        assert "The native master export failed." in outcome.text
+        assert outcome.details["audio_verification"] is None
+    else:
+        assert outcome.details["audio_verification"]["scope"] == "incomplete_windows"
+        assert "couldn't verify the planned master windows" in outcome.text
+    assert "Master the song" not in [label for label, _ in daw.undo_stack]
+
+
+async def test_required_instrument_without_a_mapping_blocks_approval(world):
+    daw, frames, open_bridge = world
+    run_id = "unavailable-instrument"
+    bridge = await open_bridge(run_id)
+    manifest = daw.manifest()
+    manifest["instruments"] = []
+    plan = _plan()
+    plan["sections"] = [{**plan["sections"][0], "parts": [{"role": "arp", "row_name": "Required Arp"}]}]
+    job = ctx(bridge, daw, lambda _: plan, run_id, MemorySaver(), text="Write an arpeggio", manifest=manifest)
+    outcome = await run_goal(job)
+    assert outcome.details["status"] == "blocked"
+    assert "No compatible instrument is available for Required Arp." in outcome.text
+    assert not any(frame["type"] in {"ask.user", "command.exec_batch"} for frame in frames)
 
 
 async def test_a_failed_part_removes_the_empty_rows_it_added(world):
@@ -611,3 +692,191 @@ async def test_a_device_without_midi_insert_does_not_ask_for_approval(world):
     assert "MIDI" in outcome.text
     assert not any(frame.get("type") == "ask.user" for frame in frames)
     assert daw.project.tempo_bpm == 90
+
+
+async def test_production_passes_shared_half_bar_harmony_and_staged_parts_to_dependents(world):
+    daw, frames, open_bridge = world
+    bridge = await open_bridge("shared-harmony")
+    saver = MemorySaver()
+    harmony = {"harmonic_rhythm_beats": 2, "progression": [{"chord": "C"}, {"chord": "G/B"}]}
+    plan = _rock_plan()
+    plan["sections"] = [{"name": "Shared", "start_bar": 3, "length_bars": 1, "harmony": harmony,
+                         "parts": [{"role": role, "row_name": f"Shared {role}"} for role in ("drums", "bass", "chords", "melody")]}]
+    seen = {}
+
+    def writer(brief, errors):
+        role = brief["role"]
+        assert brief["harmony"] == harmony
+        assert brief["musical_context"]["harmony_spans"] == [
+            {"start_beat": 0, "end_beat": 2, "chord": "C"}, {"start_beat": 2, "end_beat": 4, "chord": "G/B"},
+        ]
+        seen[role] = {part["role"]: part for part in brief["musical_context"]["parts"] if part["role"]}
+        spec = _rock_spec(brief, errors)
+        if role == "bass":
+            assert seen[role]["drums"]["onsets"][0] == 0
+            spec["notation"]["line"]["tokens"] = "C2/8 G2/8"
+        elif role == "chords":
+            assert seen[role]["bass"]["pitch_classes"] == [0, 7]
+            spec["notation"]["chords"]["rhythm"] = "x---------------"
+        elif role == "melody":
+            assert {"drums", "bass", "chords"} <= seen[role].keys()
+            spec["notation"]["line"]["tokens"] = "E4/8 D4/8"
+        return spec
+
+    goal = ctx(bridge, daw, lambda _request: plan, "shared-harmony", saver, text="Build the shared section")
+    assert (await run_goal(goal)).waiting_user
+    assert (await wait_for(frames, "ask.user"))["plan"]["sections"][0]["harmony"] == harmony
+    goal.meta["spec_writer"] = writer
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    result = await resume_goal(goal)
+    assert result.text.startswith("Finished."), result.text
+    assert set(seen) == {"drums", "bass", "chords", "melody"}
+    evaluated = result.details["music_evaluation"]
+    assert evaluated["expected_parts"] == evaluated["evaluated_parts"] == evaluated["verified_placed_parts"] == 4
+    assert evaluated["sections"][0]["roles"] == ["bass", "chords", "drums", "melody"]
+    assert all(part["provider"] == "llm" and part["candidate_id"] for part in evaluated["parts"])
+    bass_review = next(part for part in evaluated["parts"] if part["role"] == "bass")
+    assert bass_review["metrics"]["harmonic_duration"]["chord_tone_duration_ratio"] == 1.
+    chord_row = next(row.row_id for row in daw.project.rows.values() if row.name == "Shared chords")
+    clip = next(clip for clip in daw.project.clips.values() if clip.row_id == chord_row)
+    assert clip.start_beat == 8
+    assert {note.pitch % 12 for note in clip.notes if note.start_beat == 0} == {0, 4, 7}
+    assert {note.pitch % 12 for note in clip.notes if note.start_beat == 2} == {7, 11, 2}
+
+
+async def test_returning_section_changes_last_phrase_without_replacing_source(world):
+    daw, _, open_bridge = world
+    saver = MemorySaver()
+    bridge = await open_bridge("varied-return")
+    plan = _plan()
+    plan["sections"][1]["parts"][0]["reuse_variation"] = "phrase"
+    goal = ctx(bridge, daw, lambda _request: plan, "varied-return", saver, text="Return with a small drum variation")
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    assert (await resume_goal(goal)).text.startswith("Finished.")
+    row = next(row.row_id for row in daw.project.rows.values() if row.name == "Drums")
+    source, returned = sorted((clip for clip in daw.project.clips.values() if clip.row_id == row and clip.instrument_id),
+                              key=lambda clip: clip.start_beat)[-2:]
+    assert (source.start_beat, returned.start_beat) == (0, 16)
+    assert [note.pitch for note in source.notes] == [note.pitch for note in returned.notes]
+    assert any(a.velocity != b.velocity for a, b in zip(source.notes, returned.notes, strict=True))
+
+
+def _dense_parts(brief, errors):
+    spec = _rock_spec(brief, errors)
+    if brief["role"] == "drums":
+        spec["notation"]["drums"]["lanes"]["hat_closed"] = "xxx.xxx.xxx.xxx."
+    else:
+        spec["notation"]["chords"]["rhythm"] = "x---x---x---x---"
+    return spec
+
+
+def _dense_song():
+    plan = _plan()
+    harmony = {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}
+    parts = [{"role": "chords", "row_name": "Dense Piano"}, {"role": "drums", "row_name": "Dense Kit"}]
+    plan["sections"] = [
+        {"name": "Verse", "start_bar": 1, "length_bars": 16, "harmony": harmony, "density": "high", "parts": parts},
+        {"name": "Chorus", "start_bar": 17, "length_bars": 16, "parts": [
+            {**part, "reuse_from_section": "Verse"} for part in parts]},
+        {"name": "Chorus Return", "start_bar": 33, "length_bars": 16, "parts": [
+            {**part, "reuse_from_section": "Verse", "reuse_variation": "phrase"} for part in parts]},
+    ]
+    return plan
+
+
+async def test_dense_piano_and_drums_reuse_all_segments_and_undo(world):
+    daw, _, open_bridge = world
+    manifest = daw.manifest()
+    manifest["commands"] = [name for name in manifest["commands"] if name != "row.create"]
+    goal = ctx(await open_bridge("dense-reuse"), daw, lambda _request: _dense_song(), "dense-reuse",
+               MemorySaver(), text="Write two dense parts and two returns", manifest=manifest)
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(goal)
+    assert outcome.text.startswith("Finished."), outcome.text
+    assert not outcome.details["skipped"], outcome.text
+    reuse = outcome.details["music_evaluation"]["arranged_reuse"]
+    assert reuse["evidence_origin"] == "production_plan_and_placement_receipts"
+    assert reuse["project_revision"] and reuse["verified_segments"] == 8 and not reuse["partial"]
+    assert [(item["from_section"], item["to_section"], item["at_beat"], item["planned_gap_beats"])
+            for item in reuse["transitions"]] == [("Verse", "Chorus", 64, 0), ("Chorus", "Chorus Return", 128, 0)]
+    for transition, mode in zip(reuse["transitions"], ("repeat", "phrase_variation"), strict=True):
+        assert {(item["source_section"], item["mode"], item["role"], item["verified_segments"])
+                for item in transition["verified_reuse"]} == {("Verse", mode, "chords", 2), ("Verse", mode, "drums", 2)}
+    for row_name, note_count in [("Dense Piano", 320), ("Dense Kit", 288)]:
+        rows = [row.row_id for row in daw.project.rows.values() if row.name.startswith(row_name)]
+        assert len(rows) == 1
+        clips = sorted((clip for clip in daw.project.clips.values() if clip.row_id == rows[0]), key=lambda clip: clip.start_beat)
+        parts = [[clip for clip in clips if start <= clip.start_beat < start + 64] for start in (0, 64, 128)]
+        for index, segment_list in enumerate(parts):
+            assert len(segment_list) == 2
+            assert sum(len(clip.notes) for clip in segment_list) == note_count
+            assert [(clip.start_beat - index * 64, clip.length_beats) for clip in segment_list] == [
+                (clip.start_beat, clip.length_beats) for clip in parts[0]]
+            assert segment_list[-1].start_beat + segment_list[-1].length_beats == (index + 1) * 64
+        for source, copied, varied in zip(*parts, strict=True):
+            assert source.notes == copied.notes
+            for original, changed in zip(source.notes, varied.notes, strict=True):
+                assert original.pitch == changed.pitch
+                if source.start_beat + original.start_beat < 60:
+                    assert original == changed
+        assert parts[0][-1].notes != parts[2][-1].notes
+    while daw.undo_stack[-1][0] != "Arrange the sections":
+        daw.undo()
+    assert daw.undo() == "Arrange the sections"
+    assert all(clip.start_beat < 64 for clip in daw.project.clips.values())
+
+
+async def test_segment_waves_stop_after_the_project_changes(world, monkeypatch):
+    daw, frames, open_bridge = world
+    original = daw.handle_frame
+    changed = False
+
+    def handle(frame):
+        nonlocal changed
+        reply = original(frame)
+        if frame.get("type") == "command.exec_batch" and not changed and any(
+            command["name"] == "midi.create_clip" for command in frame["commands"]
+        ):
+            daw.project.tempo_bpm = 123
+            changed = True
+        return reply
+
+    monkeypatch.setattr(daw, "handle_frame", handle)
+    manifest = daw.manifest()
+    manifest["commands"] = ["midi.create_clip", "clip.duplicate_to"]
+    goal = ctx(await open_bridge("dense-stale"), daw, lambda _request: _dense_song(), "dense-stale",
+               MemorySaver(), text="Write dense parts", manifest=manifest)
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    result = await resume_goal(goal)
+    assert changed and daw.project.tempo_bpm == 123
+    writes = [frame for frame in frames if frame.get("type") == "command.exec_batch"]
+    assert len(writes) == 1
+    assert "remaining generated parts were held" in result.text.lower()
+    assert result.details["status"] == "partial"
+    assert all(clip.start_beat < 64 for clip in daw.project.clips.values())
+
+
+async def test_repeated_sections_copy_each_layer_of_the_same_role_once(world):
+    daw, _, open_bridge = world
+    plan = _dense_song()
+    source, *repeats = plan["sections"]
+    source["parts"] = [{"role": "chords", "row_name": name} for name in ("Layer One", "Layer Two")]
+    for section in repeats:
+        section["parts"] = [{**part, "reuse_from_section": "Verse"} for part in source["parts"]]
+    goal = ctx(await open_bridge("layered-reuse"), daw, lambda _request: plan, "layered-reuse",
+               MemorySaver(), text="Repeat both layers of piano")
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(goal)
+    assert outcome.details["status"] == "completed", outcome.text
+    for name in ("Layer One", "Layer Two"):
+        row = next(row.row_id for row in daw.project.rows.values() if row.name == name)
+        starts = sorted(clip.start_beat for clip in daw.project.clips.values() if clip.row_id == row)
+        assert len(starts) == 6
+        assert starts[:2] == [start - 64 for start in starts[2:4]] == [start - 128 for start in starts[4:6]]

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:mixroom/helpers/project_manager.dart';
@@ -155,6 +156,18 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   switch (fixtureId) {
     case 'empty_one_row':
       addRow('Track 1');
+      break;
+    case 'peak_refinement':
+      addRow('Reference tone');
+      addRow('Silent reference');
+      await addAudioClip(id: 'peak_tone', label: 'Reference tone', row: 0, durationMs: 4000);
+      await addAudioClip(id: 'peak_silence', label: 'Silent reference', row: 1, durationMs: 4000);
+      final buffer = _silentWavBytes(durationMs: 4000);
+      final data = ByteData.sublistView(buffer);
+      for (var i = 0; i < 192000; i++) {
+        data.setInt16(44 + i * 2, (14500 * math.sin(i * math.pi / 24)).round(), Endian.little);
+      }
+      await File(p.join(audioDirectory.path, 'peak_tone.wav')).writeAsBytes(buffer);
       break;
     case 'mixed_small_selected_row':
       addRow('Lead Vocal');

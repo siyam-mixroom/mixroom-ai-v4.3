@@ -31,6 +31,33 @@ static inline bool mixroomEffectScratchAvailable(int requiredSamples,
 
 namespace mixroom::fx
 {
+// The offline graph processes on its export thread. Keep its transport out of
+// the realtime effect clock while an isolated comparison is running.
+struct OfflineTransport
+{
+    double bpm;
+    double seconds;
+    bool playing;
+};
+inline thread_local OfflineTransport *offlineTransport = nullptr;
+
+class ScopedOfflineTransport
+{
+public:
+    explicit ScopedOfflineTransport(bool enabled)
+        : previous(offlineTransport)
+    {
+        if (enabled)
+            offlineTransport = &state;
+    }
+    ~ScopedOfflineTransport() { offlineTransport = previous; }
+    ScopedOfflineTransport(const ScopedOfflineTransport &) = delete;
+    ScopedOfflineTransport &operator=(const ScopedOfflineTransport &) = delete;
+private:
+    OfflineTransport state{120.0, 0.0, false};
+    OfflineTransport *previous;
+};
+
 inline std::atomic<double> &globalTempoBpm()
 {
     static std::atomic<double> bpm{120.0};
@@ -39,11 +66,18 @@ inline std::atomic<double> &globalTempoBpm()
 
 inline void setGlobalTempoBpm(double bpm)
 {
+    if (offlineTransport != nullptr)
+    {
+        offlineTransport->bpm = juce::jlimit(1.0, 400.0, bpm);
+        return;
+    }
     globalTempoBpm().store(juce::jlimit(1.0, 400.0, bpm), std::memory_order_relaxed);
 }
 
 inline double getGlobalTempoBpm()
 {
+    if (offlineTransport != nullptr)
+        return offlineTransport->bpm;
     return juce::jlimit(1.0, 400.0, globalTempoBpm().load(std::memory_order_relaxed));
 }
 
@@ -55,11 +89,18 @@ inline std::atomic<double> &globalTransportSeconds()
 
 inline void setGlobalTransportSeconds(double seconds)
 {
+    if (offlineTransport != nullptr)
+    {
+        offlineTransport->seconds = juce::jmax(0.0, seconds);
+        return;
+    }
     globalTransportSeconds().store(juce::jmax(0.0, seconds), std::memory_order_relaxed);
 }
 
 inline double getGlobalTransportSeconds()
 {
+    if (offlineTransport != nullptr)
+        return offlineTransport->seconds;
     return juce::jmax(0.0, globalTransportSeconds().load(std::memory_order_relaxed));
 }
 
@@ -71,11 +112,18 @@ inline std::atomic<bool> &globalTransportPlaying()
 
 inline void setGlobalTransportPlaying(bool playing)
 {
+    if (offlineTransport != nullptr)
+    {
+        offlineTransport->playing = playing;
+        return;
+    }
     globalTransportPlaying().store(playing, std::memory_order_relaxed);
 }
 
 inline bool getGlobalTransportPlaying()
 {
+    if (offlineTransport != nullptr)
+        return offlineTransport->playing;
     return globalTransportPlaying().load(std::memory_order_relaxed);
 }
 

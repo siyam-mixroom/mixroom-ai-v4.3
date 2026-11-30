@@ -11,6 +11,8 @@ crash reporting, integration tests, or release gates change.
 This page tells a developer which checks to run and where to look when a change
 breaks app behavior.
 
+The V4 native waveform and peak fixtures use the macOS debug editor, local FFmpeg and an isolated Python interpreter. Commands and required storage are in the [Composer test report](composer_v2/TEST_REPORT.md#music-intelligence-verification).
+
 Normal app builds now include sharing without feature defines. The native runner
 restores those normal defaults; use `OWNER_NATIVE_RESTORE_DEFINES` only for an
 intentional alternate protected restore profile. Run
@@ -31,6 +33,12 @@ this is backend compatibility evidence, not released-client execution. Reuse
 unchanged native/Auto evidence while no production scheduling code changes.
 
 ## Fast Local Checks
+
+Composer coverage includes the `segmented` macOS case in
+`integration_test/ai_agent_full_stack_test.dart`. It uses the local gateway,
+worker, PostgreSQL and Redis to verify same-row MIDI segments and atomic Undo.
+The separate native listening fixture builds disposable projects and exports
+blinded WAV pairs for producer review. [Composer test report](composer_v2/TEST_REPORT.md)
 
 For the [comment-control corrections](evidence/pro11_comment_controls_20261018/README.md),
 run `test/project_comments_ui_test.dart` for username/fallback, header spacing,
@@ -3409,3 +3417,11 @@ Run the gateway receipt recovery test with `AI_AGENT_WS_STORAGE_TESTS=1` against
 To run the macOS V4 transport fixture, set `AI_AGENT_BASE_URL` to a free `ws://127.0.0.1:<port>/v1/ai/ws` address using `--dart-define` and run `flutter test -d macos integration_test/ai_agent_native_delivery_test.dart`. The test binds the loopback address itself and opens a project in a temporary root.
 
 For the combined native test, start disposable loopback Postgres and Redis, migrate the database through Alembic `head`, and run `AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 uv run pytest -q tests/test_ws_storage_integration.py -k real_native` from `backend/ai_agent`. The harness starts the FastAPI gateway, launches Flutter and injects a lost receipt. [Test prerequisites and results](ai_agent_refactor/TEST_REPORT.md)
+
+## Composer V2 verification
+
+Run `test_composer_v2.py` for MIDI preservation, source safety, seeded rendering and candidate selection. The opt-in macOS full-stack case exercises the local MIDI-LLM provider and the native transaction. [Composer V2 fixtures and commands](composer_v2/TEST_REPORT.md)
+
+The native V4 `two_minutes` fixture uses disposable PostgreSQL and Redis, scripted model responses and an actual debug JUCE render. Its reproduction command and evidence assertions are in the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
+
+Use the native V4 `vlog_pitch_range` scenario to reproduce a cold-session instrument capability mismatch. The fixture compares the advertised Tubular Bells range with the committed pitches and exercises the same production entry point as the editor. See the [run details](composer_v2/PRODUCTION_RELIABILITY.md).

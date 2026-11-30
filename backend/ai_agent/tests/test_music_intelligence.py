@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
+import pytest
+
+from ai_agent.composer.density import adapt_density
+from ai_agent.composer.harmonic_fit import assess_harmony
+from ai_agent.composer.models import MidiNote, MidiTrack
+from ai_agent.composer.project_evaluation import evaluate_project_midi
+from ai_agent.composer.render import render
+from ai_agent.composer.validate import validate_notes
+
+PROJECT = {"meter": {"numerator": 4, "denominator": 4}, "key": "C", "scale": "major"}
+
+
+def note(pitch, start, duration=.1, velocity=.65):
+    return MidiNote(pitch=pitch, start_beat=start, length_beats=duration, velocity=velocity)
+
+
+def brief(role, length=4):
+    return {"role": role, "project": PROJECT, "target": {"length_bars": length // 4, "destination": {}}, "density": "low"}
+
+
+@pytest.mark.parametrize("role", ["bass", "chords", "pad", "arp"])
+def test_explicit_harmony_measures_sustained_and_delayed_dissonance(role):
+    request = {**brief(role, 8), "harmony_origin": "explicit",
+               "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "C"}, {"chord": "G"}]}}
+
+    def validate(events):
+        return validate_notes([event.model_dump() for event in events], request, {}, None)
+
+    assert not validate([note(60, 2, 5)]).ok
+    assert not validate([note(60, 4.5, 2)]).ok
+    assert validate([note(60, 2, 2.5), note(59, 4.5, 1), note(66, 6, .125)]).ok
+    assert validate([note(60, 0, 1), note(59, 3.8, .45)]).ok
+    assert validate([note(60, 0, 1)]).ok
+    request["harmony_origin"] = "inferred"
+    assert validate([note(60, 2, 5)]).ok
+
+
+def test_harmonic_duration_counts_only_measured_sounding_overlap():
+    fit = assess_harmony([note(60, 2, 2.5), note(59, 4.5, 1)], [(0, 4, "C"), (4, 8, "G")], PROJECT)
+    assert fit["compared_note_beats"] == 3.5 and fit["chord_tone_duration_ratio"] == .8571
+    assert fit["tensions"][0]["kind"] == "resolved_suspension"
+
+
+@pytest.mark.parametrize("role", ["bass", "chords", "pad", "arp", "drums", "melody", "lead"])
+def test_role_render_preserves_pitches_under_seeded_performance_controls(role):
+    harmony = {"harmonic_rhythm_beats": 4, "progression": [{"chord": "C"}]}
+    if role in {"chords", "pad"}:
+        notation = {"kind": "chords", "chords": {"harmony": harmony, "voicing": "close", "rhythm": "x-------x-------"}}
+    elif role == "arp":
+        notation = {"kind": "arp", "arp": {"harmony": harmony, "rate": "1/8"}}
+    elif role == "drums":
+        notation = {"kind": "drums", "drums": {"steps_per_bar": 16, "lanes": {"kick": "x.......x.......", "snare": "....x.......x..."}}}
+    else:
+        notation = {"kind": "line", "line": {"tokens": "C4/8 E4/8 G4/4 C4/4"}}
+    request = {**brief(role), "project": {**PROJECT, "tempo_bpm": 120}, "harmony": harmony, "harmony_origin": "explicit",
+               "density": "high"}
+    straight = render({"notation": notation}, request, None)["notes"]
+    spec = {"notation": notation, "seed": 42, "performance": {"humanize": .5, "timing_offset_ms": 8, "velocity": "soft"}}
+    varied = render(spec, request, None)["notes"]
+    assert straight and varied == render(spec, request, None)["notes"] and straight != varied
+    assert sorted(event["pitch"] for event in varied) == sorted(event["pitch"] for event in straight)
+    assert all(0 <= event["start_beat"] < event["start_beat"] + event["length_beats"] <= 4.0001 for event in varied)
+    assert validate_notes(varied, request, {}, None, pitched=role != "drums").ok
+
+
+@pytest.mark.parametrize("role", ["melody", "chords", "pad", "drums"])
+def test_density_adaptation_preserves_anchors_and_shape(role):
+    drum = role == "drums"
+    events = ([note(36, 0), note(42, .125), note(42, .25, velocity=.31), note(42, .375), note(42, .5),
+               note(38, 1), note(36, 2)] if drum else
+              [note(60, 0), note(60, .125, velocity=.31), note(60, .25), note(60, 1), note(62, 2), note(64, 3), note(65, 3.5)])
+    if role in {"chords", "pad"}:
+        events = [note(pitch, beat, velocity=velocity) for beat, velocity in ((0, .8), (.25, .3), (1, .7)) for pitch in (60, 64, 67)]
+        # Longer anchor notes retain more duration than the redundant voicing.
+        events = [event.model_copy(update={"length_beats": .28}) if event.start_beat != .25 else event for event in events]
+    track = MidiTrack(track_id=role, role=role, length_beats=4, percussion=drum, notes=events)
+    instrument = {"note_names": {"36": "Kick", "38": "Snare", "42": "Hat Closed"}}
+    reduced, evidence = adapt_density(track, brief(role), instrument)
+    assert evidence["strategy"] == ("secondary_percussion" if drum else "repeated_pitch" if role == "melody" else "repeated_voicing")
+    assert len(reduced.notes) == 6 and len(track.notes) == evidence["before"]
+    assert [event for event in events if event not in reduced.notes] == [event for event in events if event.velocity <= .31]
+    assert 0 < evidence["removed_duration_fraction"] <= .30
+    assert adapt_density(track, {**brief(role), "source": {"clip_id": "authored"}}, instrument)[0] is track
+
+
+def test_density_refuses_to_satisfy_limit_by_cutting_unique_pitches():
+    track = MidiTrack(track_id="lead", role="lead", length_beats=4, notes=[note(60 + index, index * .5) for index in range(7)])
+    candidate, evidence = adapt_density(track, brief("lead"), {})
+    assert candidate is track and evidence["reason"] == "insufficient_redundant_attacks"
+
+
+async def test_arrangement_samples_selected_references_and_late_sections_with_partial_coverage():
+    rows = [{"row_id": index, "musical_role": role} for index, role in enumerate(("chords", "bass", "drums", "melody"))]
+    clips = [{"clip_id": f"{section}:{row}", "row_id": row, "kind": "midi", "start_beat": 16 * section,
+              "length_beats": 16, "note_count": 2, "midi_notes": [note(60, 0, 3).model_dump(), note(64, 4).model_dump()]}
+             for section in range(5) for row in range(4)]
+    data = {"state_digest": "observed", "project": {**PROJECT, "key": "C major"}, "rows": rows,
+            "clips": [*clips, {"kind": "audio"}]}
+
+    class Reader:
+        async def snapshot(self, _profile):
+            return deepcopy(data)
+
+        async def query(self, *_args):
+            pytest.fail("Complete inline notes should satisfy the read-only request")
+
+    result = await evaluate_project_midi(Reader(), {"scope": "arrangement"}, {"clip_ids": ["2:0"]})
+    assert result["ok"] and result["project_revision"] == "observed"
+    assert result["evaluated_parts"] == 8 and not result["whole_song_comprehensive"]
+    assert result["unmeasured_clip_types"] == {"audio": 1}
+    assert "2:0" in {part["clip_id"] for part in result["parts"]}
+    assert all(part["constraints"]["provider_validated"] is False for part in result["parts"])
+    assert {part["role"] for part in result["parts"]} == {"chords", "bass", "drums", "melody"}
+    assert all(result["analysis_window_coverage"][index]["measured_clips"] for index in (0, 2, 4))
+    assert all(window["eligible_clips"] == window["measured_clips"] + window["unmeasured_clips"]
+               for window in result["analysis_window_coverage"])
+    assert result["measured_transitions"] and result["motif_repeats"]
+    selected_row = await evaluate_project_midi(Reader(), {"scope": "arrangement"}, {"row_ids": [1]})
+    sampled_roles = [part["role"] for part in selected_row["parts"]]
+    assert sampled_roles[:2] == ["bass", "bass"]
+    assert set(sampled_roles) == {"chords", "bass", "drums", "melody"}

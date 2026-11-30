@@ -43,7 +43,10 @@ class MixDecisionTests(unittest.TestCase):
 
     def test_a_hot_peak_adds_a_limiter_and_a_close_preview_does_not(self):
         targets = {"integrated_lufs": -14, "true_peak_dbtp": -1.0}
-        hot = master_commands({"integrated_lufs_est": -12, "true_peak_dbfs": 0.4}, targets)
+        estimate = {"integrated_lufs_est": -12, "true_peak_dbfs": 0.4}
+        self.assertEqual(master_commands(estimate, targets), [])
+        waveform = {"scope": "master", "project_revision": "revision", "loudness": {"integrated_lufs": -11.3, "true_peak_dbtp": 0.4}}
+        hot = master_commands({**estimate, "waveform": waveform}, targets)
         self.assertEqual(hot[0]["args"]["target"], {"scope": "master"})
         self.assertEqual(hot[0]["args"]["intents"][0]["kind"], "limiter")
         self.assertEqual(master_commands({"integrated_lufs_est": -13.4, "true_peak_dbfs": -1.4}, targets), [])
@@ -52,12 +55,13 @@ class MixDecisionTests(unittest.TestCase):
         moved = level_commands({"rows": [{"row_id": 4}, {"row_id": 5, "muted": True}]}, -2.7)
         self.assertEqual(moved, [{"name": "row.adjust_gain_db", "args": {"row_id": 4, "delta_db": -2.7}}])
         outside = judge(
-            {"analysis": {"integrated_lufs_est": -11.3, "true_peak_dbfs": -1.3}},
+            {"analysis": {"integrated_lufs_est": -11.3, "true_peak_dbfs": -1.3, "waveform": waveform}},
             targets,
             can_mix=True,
         )
         self.assertIn("Finished.", outside)
         self.assertIn("off the target", outside)
+        self.assertIn("True peak is 0.4 dBTP", outside)
 
     def test_the_review_quotes_the_estimate(self):
         text = judge(
@@ -97,7 +101,8 @@ class MixDecisionTests(unittest.TestCase):
                 final = daw._master_analysis()["integrated_lufs_est"]
                 self.assertLessEqual(abs(final - targets["integrated_lufs"]), 1.0)
                 self.assertTrue(text.startswith("Finished."))
-                self.assertIn("close to the target", text)
+                self.assertIn("Estimated loudness", text)
+                self.assertIn("True peak was unavailable", text)
                 moved = any(abs(row.gain_db - starting_gains[row.row_id]) > 0.05 for row in daw.project.rows.values())
                 self.assertEqual(moved, abs(start - targets["integrated_lufs"]) > 1.0)
 

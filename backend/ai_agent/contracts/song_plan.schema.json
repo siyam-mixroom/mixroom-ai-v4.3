@@ -29,7 +29,8 @@
               "instrument_hint": { "type": "string" },
               "density": { "type": "string", "enum": ["low", "med", "high"] },
               "notes_for_composer": { "type": "string", "maxLength": 300 },
-              "reuse_from_section": { "type": "string", "description": "Copy this role's material from another section (e.g. chorus 2 = chorus 1) instead of composing anew." }
+              "reuse_from_section": { "type": "string", "description": "Copy this role's material from another section (e.g. chorus 2 = chorus 1) instead of composing anew." },
+              "reuse_variation": { "type": "string", "enum": ["phrase"], "description": "With reuse_from_section, vary the last phrase and preserve source pitches." }
             }
           }
         },
@@ -86,9 +87,13 @@
         },
         "mix": { "$ref": "#/$defs/MixIntent" },
         "summary": { "type": "string", "minLength": 1, "maxLength": 600, "description": "User-facing description of what will be built." },
+        "duration": {
+          "type": "object", "additionalProperties": false, "required": ["requested_seconds", "planned_seconds", "tolerance_seconds"],
+          "properties": { "requested_seconds": {"type": "number", "exclusiveMinimum": 0}, "planned_seconds": {"type": "number", "exclusiveMinimum": 0}, "tolerance_seconds": {"type": "number", "exclusiveMinimum": 0} }
+        },
         "feasibility": {
           "type": "object", "required": ["ok", "notes"], "additionalProperties": false,
-          "properties": { "ok": { "type": "boolean" }, "notes": { "type": "array", "items": { "type": "string" }, "description": "What cannot be done on this device and what will be substituted." } }
+          "properties": { "ok": { "type": "boolean" }, "notes": { "type": "array", "items": { "type": "string" }, "description": "What cannot be done on this device and what will be substituted." }, "generated_parts": {"type": "integer", "minimum": 0}, "planned_parts": {"type": "integer", "minimum": 0}, "reused_parts": {"type": "integer", "minimum": 0}, "estimated_clips": {"type": "integer", "minimum": 0}, "estimated_placement_batches": {"type": "integer", "minimum": 0}, "max_composer_model_calls": {"type": "integer", "minimum": 0} }
         },
         "estimated_cost_usd": { "type": "number", "minimum": 0 }
       }

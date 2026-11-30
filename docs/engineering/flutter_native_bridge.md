@@ -23,6 +23,8 @@ Primary Dart entry point:
 
 - `juce_audio_engine/lib/juce_audio_engine.dart`
 
+The Mac debug `exportMix` caller may supply `analysisDurationSeconds` for an exact PCM window and `isolatedRowGainId` with `isolatedRowGainUi` for a fader override in the export snapshot. An unsupported or incomplete isolated snapshot returns an empty result. Mobile callers use the existing export settings. [Audio engine architecture](audio_engine_architecture.md)
+
 Platform-level wrapper:
 
 - `juce_audio_engine/lib/juce_audio_engine_method_channel.dart`

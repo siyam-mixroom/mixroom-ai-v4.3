@@ -6,6 +6,7 @@ The numbers are estimates. They are not a broadcast meter.
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ...composer.theory import beats_per_bar
@@ -66,7 +67,7 @@ def master_commands(analysis: dict[str, Any], targets: dict[str, Any]) -> list[d
     if not analysis or not targets:
         return []
     commands: list[dict[str, Any]] = []
-    peak = _number(analysis.get("true_peak_dbfs"))
+    peak = _measured(analysis, "true_peak_dbtp")
     target_peak = _number(targets.get("true_peak_dbtp"))
     if peak is not None and target_peak is not None and peak > target_peak + 0.2:
         commands.append(_goal({"scope": "master"}, [("limiter", "up", None)], []))
@@ -101,7 +102,9 @@ def measure_window(plan: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, 
 
 def loudness_delta_db(analysis: dict[str, Any], targets: dict[str, Any]) -> float | None:
     """How many dB the faders must move to reach the loudness target. None when the reading is already close."""
-    lufs = _number(analysis.get("integrated_lufs_est"))
+    lufs = _measured(analysis, "integrated_lufs")
+    if lufs is None:
+        lufs = _number(analysis.get("integrated_lufs_est"))
     target_lufs = _number(targets.get("integrated_lufs"))
     if lufs is None or target_lufs is None:
         return None
@@ -123,29 +126,43 @@ def level_commands(rows: dict[str, Any], delta_db: float) -> list[dict[str, Any]
 
 def judge(master: dict[str, Any], targets: dict[str, Any], *, can_mix: bool, lead: str = "I mixed what's already here.") -> str:
     """Compare the preview with the genre targets. This does not listen to audio."""
-    analysis = master.get("analysis") if isinstance(master.get("analysis"), dict) else master
-    lufs = _number(analysis.get("integrated_lufs_est")) if isinstance(analysis, dict) else None
-    peak = _number(analysis.get("true_peak_dbfs")) if isinstance(analysis, dict) else None
+    supplied = master.get("analysis")
+    analysis = supplied if isinstance(supplied, dict) else master
+    measured_lufs = _measured(analysis, "integrated_lufs")
+    lufs = measured_lufs if measured_lufs is not None else _number(analysis.get("integrated_lufs_est"))
+    true_peak = _measured(analysis, "true_peak_dbtp")
+    peak = true_peak if true_peak is not None else _peak(analysis)
     target_lufs = _number(targets.get("integrated_lufs"))
     target_peak = _number(targets.get("true_peak_dbtp"))
     if lufs is None or peak is None or target_lufs is None or target_peak is None:
         return "I didn't get a master preview to review."
     loudness_ok = abs(lufs - target_lufs) <= _LOUD_GAP_DB
-    peak_ok = peak <= target_peak + 0.2
-    verdict = "The preview is close to the target." if loudness_ok and peak_ok else "The preview is still off the target."
-    peak_line = (
-        f"True peak is {peak:.1f} dBTP, under the {target_peak:.1f} ceiling."
-        if peak_ok
-        else f"True peak is {peak:.1f} dBTP, hotter than the {target_peak:.1f} ceiling."
+    peak_ok = true_peak is not None and true_peak <= target_peak + 0.2
+    verdict = "The measured window is close to the target." if loudness_ok and peak_ok else "The measured window is still off the target."
+    peak_name = "Sample peak" if "sample_peak_dbfs" in analysis else "Peak estimate"
+    peak_line = f"True peak is {true_peak:.1f} dBTP against the {target_peak:.1f} dBTP target." if true_peak is not None else (
+        f"{peak_name} is {peak:.1f} dBFS. True peak was unavailable for this window."
     )
     limit = "" if can_mix else "This device cannot apply a mix goal, so I left the mix as it was. "
     preview = master.get("preview_upload_id")
     uploaded = f" Preview {preview}." if preview else ""
     return (
         f"Finished. {lead} {limit}"
-        f"Loudness is {lufs:.1f} LUFS, target {target_lufs:.0f}. "
-        f"{peak_line} {verdict} This is an estimate, not a broadcast meter.{uploaded}"
+        f"{'Measured loudness' if measured_lufs is not None else 'Estimated loudness'} is {lufs:.1f} LUFS in the preview, target {target_lufs:.0f}. "
+        f"{peak_line}{' ' + verdict if true_peak is not None else ''}{uploaded}"
     )
+
+
+def _peak(analysis: dict[str, Any]) -> float | None:
+    # Older clients used true_peak_dbfs for a sampled or estimated peak.
+    return _number(analysis.get("sample_peak_dbfs", analysis.get("peak_dbfs_est", analysis.get("true_peak_dbfs"))))
+
+
+def _measured(analysis: dict[str, Any], metric: str) -> float | None:
+    waveform = analysis.get("waveform")
+    if not isinstance(waveform, dict) or not waveform.get("scope") or not waveform.get("project_revision"):
+        return None
+    return _number((waveform.get("loudness") or {}).get(metric))
 
 
 def _goal(target: dict[str, Any], intents: list[tuple[str, str, str | None]], tags: list[str], *, intensity: float = 0.4) -> dict[str, Any]:
@@ -167,10 +184,14 @@ def _goal(target: dict[str, Any], intents: list[tuple[str, str, str | None]], ta
 def _hot_row(analysis: dict[str, Any]) -> int | None:
     levels: list[tuple[float, int]] = []
     for row in analysis.get("rows") or []:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or row.get("muted") is True:
             continue
         clip = row.get("analysis") or {}
-        level = _number(clip.get("integrated_lufs_est")) if isinstance(clip, dict) else None
+        if not isinstance(clip, dict):
+            continue
+        level = _measured(clip, "integrated_lufs")
+        if level is None:
+            level = _number(clip.get("integrated_lufs_est"))
         if level is None or row.get("row_id") is None:
             continue
         levels.append((level, int(row["row_id"])))
@@ -186,6 +207,7 @@ def _hot_row(analysis: dict[str, Any]) -> int | None:
 
 def _number(value: Any) -> float | None:
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None

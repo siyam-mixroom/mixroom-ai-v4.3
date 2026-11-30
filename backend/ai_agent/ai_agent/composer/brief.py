@@ -12,7 +12,8 @@ import re
 from typing import Any
 
 from ..graphs.common import stable_id
-from .theory import beats_per_bar, parse_key
+from .motifs import KINDS
+from .theory import beats_per_bar, project_key
 
 ROLES = frozenset({"drums", "bass", "chords", "pad", "melody", "lead", "arp"})
 _ROLE_CATEGORY = {
@@ -48,17 +49,39 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "compose clip_id must be the id of a MIDI clip from the snapshot"
     if args.get("brief") is not None and not isinstance(args["brief"], str):
         return "compose brief must be text"
+    if args.get("provider") not in (None, "llm", "rules", "midi_llm", "hybrid"):
+        return "compose provider is unavailable"
+    if args.get("operation") not in (None, "humanize", "variation", "harmonize", "reharmonize"):
+        return "compose source operation is unsupported"
+    kind = args.get("variation_kind")
+    amount = args.get("variation_amount")
+    if kind is not None and (kind not in KINDS or args.get("operation") != "variation"):
+        return "compose variation_kind requires an explicit variation operation"
+    if amount is not None and (kind not in {"chromatic", "diatonic", "register"} or
+                               type(amount) is not int or not -12 <= amount <= 12 or (kind == "register" and abs(amount) > 3)):
+        return "variation_amount must fit the requested degree, chromatic or octave shift"
+    cycles = args.get("refinement_cycles", 0)
+    if not isinstance(cycles, int) or isinstance(cycles, bool) or not 0 <= cycles <= 2:
+        return "compose refinement_cycles must be an integer from 0 to 2"
+    references = args.get("reference_clip_ids", [])
+    if (not isinstance(references, list) or len(references) > 8
+            or any(not isinstance(ref, str) or not 1 <= len(ref) <= 160 for ref in references)
+            or len(set(references)) != len(references)):
+        return "compose reference_clip_ids must contain up to eight distinct MIDI clip IDs"
+    for field in ("start_beat", "energy"):
+        if field in args and (type(args[field]) not in (int, float) or not math.isfinite(args[field])):
+            return f"compose {field} must be finite"
     return None
 
 
 def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[str, Any], *, user_text: str, digest: str | None, run_id: str,
                 source_notes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     project = snapshot.get("project") or {}
-    tonic, scale = parse_key(str(project.get("key") or "C major"))
+    tonic, scale, key_known = project_key(project)
     meter = project.get("meter") or {"numerator": 4, "denominator": 4}
     meter = {"numerator": int(meter.get("numerator") or 4), "denominator": int(meter.get("denominator") or 4)}
     role = str(args["role"])
-    tags = [str(tag)[:40] for tag in (args.get("style_tags") or [])][:8]
+    tags = [str(tag).strip()[:40] for tag in (args.get("style_tags") or []) if str(tag).strip()][:8]
     text = str(args.get("brief") or "").strip() or user_text
     clip = find_clip(snapshot, args.get("clip_id"))
     source: dict[str, Any] | None = None
@@ -78,30 +101,34 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
             playhead = project.get("playhead_beat", (snapshot.get("selection") or {}).get("playhead_beat"))
             start = playhead if isinstance(playhead, (int, float)) else 0
         start = max(0.0, float(start))
-    constraints: dict[str, Any] = {"max_notes": 256}
+    constraints: dict[str, Any] = {"max_notes": 512, **(args.get("constraints") or {})}
     if isinstance(instrument_id, str) and instrument_id:
         constraints["instrument_id"] = instrument_id
     brief: dict[str, Any] = {
-        "brief_id": stable_id(run_id, f"brief:{role}:{bars}:{args.get('clip_id') or ''}"),
+        "brief_id": stable_id(run_id, f"brief:{role}:{bars}:{start}:{args.get('clip_id') or destination}"),
         "project_digest": digest or snapshot.get("state_digest") or "",
         "project": {
             "key": tonic,
             "scale": scale,
+            "key_known": key_known,
             "meter": meter,
             "tempo_bpm": float(project.get("tempo_bpm") or 120),
         },
         "target": {"destination": destination, "start_beat": start, "length_bars": bars},
         "role": role,
         "style_tags": tags,
-        "mood_tags": [],
-        "energy": float(args.get("energy") or 0.5),
-        "density": args.get("density") if args.get("density") in {"low", "med", "high"} else "med",
+        "mood_tags": [str(tag).strip()[:40] for tag in (args.get("mood_tags") or []) if str(tag).strip()][:8],
+        "energy": float(args.get("energy", 0.5)),
+        "density": args.get("density") or ((args.get("groove") or {}).get("density") if isinstance(args.get("groove"), dict) else None) or "med",
         "constraints": constraints,
         "user_text": text[:2000],
         "seed": int(args["seed"]) if isinstance(args.get("seed"), int) else sum(ord(ch) for ch in text) % 10_000,
     }
     if source is not None:
         brief["source"] = source
+    for field in ("harmony", "groove", "relationships", "section", "n_candidates"):
+        if args.get(field) is not None:
+            brief[field] = args[field]
     return brief
 
 
@@ -113,11 +140,11 @@ def find_clip(snapshot: dict[str, Any], clip_id: Any) -> dict[str, Any] | None:
 
 def _note_rows(notes: list[dict[str, Any]]) -> list[list[float]]:
     rows = []
-    for note in notes[:256]:
+    for note in notes:
         if isinstance(note, dict) and isinstance(note.get("pitch"), int):
             velocity = note.get("velocity")
-            rows.append([note["pitch"], round(float(note.get("start_beat") or 0), 3), round(float(note.get("length_beats") or 0), 3),
-                         round(float(velocity) if isinstance(velocity, (int, float)) else 0.8, 3)])
+            rows.append([note["pitch"], float(note.get("start_beat") or 0), float(note.get("length_beats") or 0),
+                         float(velocity) if isinstance(velocity, (int, float)) else 0.8])
     return rows
 
 
@@ -132,7 +159,7 @@ def _destination(requested: dict[str, Any] | None, role: str, snapshot: dict[str
     if isinstance(requested, dict) and isinstance(requested.get("new_row"), dict):
         hint = str(requested["new_row"].get("instrument_hint") or hint)
         name = str(requested["new_row"].get("name") or name)
-    chosen = choose_instrument(manifest, role, tags, hint)
+    chosen = str(instrument_id) if instrument_id else choose_instrument(manifest, role, tags, hint)
     return {"new_row": {"name": name[:80], "instrument_hint": (hint or chosen or role)[:80]}}, chosen
 
 

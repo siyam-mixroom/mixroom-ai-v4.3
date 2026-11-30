@@ -309,7 +309,9 @@ class _AiV3SimulatedProjectState {
 }
 
 class AiV3CommandPreparer {
-  const AiV3CommandPreparer();
+  const AiV3CommandPreparer({this.deferMixGoals = false});
+
+  final bool deferMixGoals;
 
   AiV3PreparedBundle prepare({
     required AiV3Plan plan,
@@ -4533,7 +4535,10 @@ class AiV3CommandPreparer {
             preparedReference = Map<String, dynamic>.from(reference);
           }
           final shouldDefer =
-              actions.isNotEmpty || rawRowRef is Map || rawGroupRef is Map;
+              deferMixGoals ||
+              actions.isNotEmpty ||
+              rawRowRef is Map ||
+              rawGroupRef is Map;
           if (shouldDefer &&
               scope == 'row' &&
               preparedTarget['row_id'] is int) {

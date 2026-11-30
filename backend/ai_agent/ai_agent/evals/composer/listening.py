@@ -15,6 +15,14 @@ CRITERIA: tuple[tuple[str, str], ...] = (
     ("original", "The part does not copy a recording."),
 )
 SCALE = (1, 2, 3, 4, 5)
+PAIR_CRITERIA = (
+    ("coherence", "The parts relate musically and serve the same phrase."),
+    ("groove", "The rhythm fits the intended feel."),
+    ("expression", "Timing and dynamics suit the instrument and style."),
+    ("development", "The melodic or rhythmic idea develops where the brief calls for it."),
+    ("arrangement", "The part serves its section and leaves room for the remainder."),
+    ("alignment", "The candidate delivers the stated objective."),
+)
 
 
 def blank_sheet(pattern_ids: list[str]) -> dict[str, Any]:
@@ -22,4 +30,16 @@ def blank_sheet(pattern_ids: list[str]) -> dict[str, Any]:
         "status": "unscored",
         "criteria": [{"id": key, "prompt": text, "scale": list(SCALE)} for key, text in CRITERIA],
         "items": [{"pattern_id": pattern_id, "scores": {key: None for key, _text in CRITERIA}} for pattern_id in pattern_ids],
+    }
+
+
+def blank_pairs(pairs: list[dict[str, str]]) -> dict[str, Any]:
+    return {
+        "status": "unscored",
+        "criteria": [{"id": key, "prompt": text, "scale": list(SCALE)} for key, text in PAIR_CRITERIA],
+        "pairs": [
+            {"pair": pair["pair"], "brief": pair["brief"],
+             "scores": {letter: {key: None for key, _ in PAIR_CRITERIA} for letter in ("A", "B")},
+             "overall_preference": None, "comments": None} for pair in pairs
+        ],
     }

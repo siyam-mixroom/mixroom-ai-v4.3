@@ -11,6 +11,8 @@ file behavior changes.
 
 The V4 assistant stores its delivery journal in app-support storage. A journal records a scoped run or batch and its receipt. Final replies stay in the completion inbox until a project autosave contains the matching chat message ID and text. Project JSON and the live DAW remain authoritative for project state. [Assistant delivery](ai_agent_refactor/COMMUNICATION_ARCHITECTURE.md)
 
+Assistant waveform WAVs live in the app's temporary cache for the duration of each query. Isolated fader trial results never enter the project schema. Only an accepted transactional fader edit is eligible for normal saves and Undo. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
+
 Mixroom projects combine timeline state, audio assets, generated data,
 preferences, undo/recovery metadata, and optional cloud-facing state. This page
 points to the code that owns those concerns and records the invariants that
@@ -1422,3 +1424,9 @@ PRO-214 shared Studio/Education projects retain their project ID, actual owner, 
 and `readRepliesAloud` (default false). Older projects use those defaults. Request
 status and drag position belong to the open editor; existing clip, chat history,
 archive and recovery formats still apply.
+
+## Composer V2 generated material
+
+Generated MIDI reaches saved projects through verified create or replacement commands. Composition candidates and WAV measurement data live outside the project file, and the editor persists the selected edit through its normal save path. [Composer V2 architecture](composer_v2/COMPOSER_V2_ARCHITECTURE.md)
+
+V4 mix eligibility is derived from the active editor and its bounded render. Imported media and editable MIDI retain their existing project representation. The production checkpoint references only verified project revisions and placement receipts. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

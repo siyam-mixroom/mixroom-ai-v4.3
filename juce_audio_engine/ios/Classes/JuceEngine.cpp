@@ -8754,6 +8754,9 @@ juce::String renderOfflineSnapshotToFile(
     bool contextBuilt = false;
     const auto buildContext = [&]
     {
+        mixroom::fx::ScopedOfflineTransport analysisClock(options.analysisDurationSeconds > 0.0);
+        if (options.analysisDurationSeconds > 0.0)
+            mixroom::fx::setGlobalTempoBpm(snapshot.tempoBpm);
         contextBuilt = buildOfflineExportContext(snapshot,
                                                  sampleRate,
                                                  clampedBlockSize,
@@ -8788,9 +8791,10 @@ juce::String renderOfflineSnapshotToFile(
         return {};
     }
 
-    const double tailSeconds = getGraphTailLengthSeconds(context->graph);
-    const int64 totalSamples =
-        (int64)std::ceil((contentDurationSeconds + tailSeconds) * sampleRate);
+    const double duration = options.analysisDurationSeconds > 0.0
+        ? options.analysisDurationSeconds
+        : contentDurationSeconds + getGraphTailLengthSeconds(context->graph);
+    const int64 totalSamples = (int64)std::ceil(duration * sampleRate);
     if (totalSamples <= 0)
     {
         if (progressCallback)
@@ -9059,20 +9063,37 @@ double JuceEngine::getExportProgress() const
 
 juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOptions &rawOptions)
 {
-    scanPluginsIfNeeded();
     const auto options = sanitiseExportOptions(rawOptions);
-    exportInProgressAtomic.store(true, std::memory_order_relaxed);
-    exportProgressAtomic.store(0.0, std::memory_order_relaxed);
+    const bool isolated = options.isolatedRowGainId >= 0;
+    const bool analysis = options.analysisDurationSeconds > 0.0;
+    if (!std::isfinite(options.analysisDurationSeconds) || options.analysisDurationSeconds < 0.0 ||
+        options.analysisDurationSeconds > 30.0 || (analysis && !options.preserveRealtimePlayback))
+        return {};
+    if (isolated && (!options.preserveRealtimePlayback || options.bypassMasterProcessing ||
+                     options.bypassGroupProcessing || options.dryClipRender ||
+                     !analysis || options.timelineStartSeconds != 0.0 ||
+                     !std::isfinite(options.isolatedRowGainUi) || options.isolatedRowGainUi < 0.0 ||
+                     options.isolatedRowGainUi > 3.0 || isTransportPlaying() || isRecording()))
+        return {};
+    if (!isolated)
+        scanPluginsIfNeeded();
+    if (!analysis)
+    {
+        exportInProgressAtomic.store(true, std::memory_order_relaxed);
+        exportProgressAtomic.store(0.0, std::memory_order_relaxed);
+    }
 
     struct ExportProgressGuard
     {
-        explicit ExportProgressGuard(std::atomic<bool> &activeRef) : active(activeRef) {}
+        ExportProgressGuard(std::atomic<bool> &activeRef, bool shouldReset) : active(activeRef), reset(shouldReset) {}
         ~ExportProgressGuard()
         {
-            active.store(false, std::memory_order_relaxed);
+            if (reset)
+                active.store(false, std::memory_order_relaxed);
         }
         std::atomic<bool> &active;
-    } exportProgressGuard(exportInProgressAtomic);
+        bool reset;
+    } exportProgressGuard(exportInProgressAtomic, !analysis);
 
     const bool hadLiveCallback =
         !options.preserveRealtimePlayback && metronomeCallback != nullptr;
@@ -9119,7 +9140,8 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         snapshot.masterGainUi = masterGainUi;
         snapshot.masterPanUi = masterPanUi;
         snapshot.masterMuted = masterMuted;
-        compactMasterFxChain();
+        if (!isolated)
+            compactMasterFxChain();
         snapshot.masterGainAutomationPoints = masterGainAutomationPoints;
         snapshot.masterPanAutomationPoints = masterPanAutomationPoints;
         snapshot.masterEffectAutomationLanes.clear();
@@ -9136,12 +9158,18 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
                 const auto nodeId = masterEffectChain->getReference(i);
                 auto node = graph.getNodeForId(nodeId);
                 if (node == nullptr)
+                {
+                    if (isolated)
+                        return {};
                     continue;
+                }
 
                 const auto pluginId =
                     (i >= 0 && i < masterEffectIds.size())
                         ? masterEffectIds[i]
                         : (node->getProcessor() != nullptr ? node->getProcessor()->getName() : juce::String{});
+                if (isolated && !isBuiltInEffectIdentifier(pluginId))
+                    return {};
                 snapshot.masterEffects.push_back(captureEffectSnapshot(pluginId, node));
             }
         }
@@ -9149,7 +9177,8 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         snapshot.rows.reserve(rows.size());
         for (int rowIndex = 0; rowIndex < (int)rows.size(); ++rowIndex)
         {
-            compactRowFxChain(rowIndex);
+            if (!isolated)
+                compactRowFxChain(rowIndex);
             const auto &rowState = rows[(size_t)rowIndex];
 
             ExportRowSnapshot rowSnapshot;
@@ -9170,12 +9199,18 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
                 const auto nodeId = rowState.fxChain.getReference(fxIndex);
                 auto node = graph.getNodeForId(nodeId);
                 if (node == nullptr)
+                {
+                    if (isolated)
+                        return {};
                     continue;
+                }
 
                 const auto pluginId =
                     (fxIndex >= 0 && fxIndex < rowState.fxIds.size())
                         ? rowState.fxIds[fxIndex]
                         : (node->getProcessor() != nullptr ? node->getProcessor()->getName() : juce::String{});
+                if (isolated && !isBuiltInEffectIdentifier(pluginId))
+                    return {};
                 rowSnapshot.effects.push_back(captureEffectSnapshot(pluginId, node));
             }
 
@@ -9185,7 +9220,8 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         snapshot.groups.reserve(trackGroups.size());
         for (auto &groupState : trackGroups)
         {
-            compactTrackGroupFxChain(groupState);
+            if (!isolated)
+                compactTrackGroupFxChain(groupState);
 
             ExportGroupSnapshot groupSnapshot;
             groupSnapshot.id = groupState.id;
@@ -9199,12 +9235,18 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
                 const auto nodeId = groupState.fxChain.getReference(fxIndex);
                 auto node = graph.getNodeForId(nodeId);
                 if (node == nullptr)
+                {
+                    if (isolated)
+                        return {};
                     continue;
+                }
 
                 const auto pluginId =
                     (fxIndex >= 0 && fxIndex < groupState.fxIds.size())
                         ? groupState.fxIds[fxIndex]
                         : (node->getProcessor() != nullptr ? node->getProcessor()->getName() : juce::String{});
+                if (isolated && !isBuiltInEffectIdentifier(pluginId))
+                    return {};
                 groupSnapshot.effects.push_back(captureEffectSnapshot(pluginId, node));
             }
 
@@ -9217,7 +9259,10 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
             if (!clip.alive)
                 continue;
 
-            if (clip.isMidi && liveProcessorForClip(clip) != nullptr)
+            if (isolated && ((clip.isMidi && !isBuiltInMidiInstrumentIdentifier(clip.midiInstrumentId)) ||
+                             (!clip.isMidi && !juce::File(clip.sourceFilePath).existsAsFile())))
+                return {};
+            if (!isolated && clip.isMidi && liveProcessorForClip(clip) != nullptr)
                 captureHostedMidiProcessorState(liveProcessorForClip(clip), clip.midiPluginState);
 
             ExportClipSnapshot clipSnapshot;
@@ -9250,6 +9295,15 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
                 midiAutomationByClipId[clip.clipId];
             snapshot.clips.push_back(std::move(clipSnapshot));
         }
+    }
+
+    if (isolated)
+    {
+        auto row = std::find_if(snapshot.rows.begin(), snapshot.rows.end(), [&](const auto &item)
+                                { return item.rowId == options.isolatedRowGainId; });
+        if (row == snapshot.rows.end())
+            return {};
+        row->gainUi = static_cast<float>(options.isolatedRowGainUi);
     }
 
     juce::String clipSnapshotError;
@@ -9297,6 +9351,7 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
             applyBypassMasterProcessingOptions(snapshot);
     }
 
+    mixroom::fx::ScopedOfflineTransport transport(analysis);
     mixroom::fx::setGlobalTempoBpm(snapshot.tempoBpm);
     const auto result = renderOfflineSnapshotToFile(
         snapshot,
@@ -9307,19 +9362,17 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         formatManager,
         pluginFormatManager,
         pluginList,
-        [this](double progress)
+        [this, analysis](double progress)
         {
-            exportProgressAtomic.store(
-                juce::jlimit(0.0, 1.0, progress),
-                std::memory_order_relaxed);
+            if (!analysis)
+                exportProgressAtomic.store(juce::jlimit(0.0, 1.0, progress), std::memory_order_relaxed);
         });
 
     mixroom::fx::setGlobalTempoBpm(previousTempoBpm);
     mixroom::fx::setGlobalTransportSeconds(previousFxSeconds);
     mixroom::fx::setGlobalTransportPlaying(previousFxPlaying);
-    exportProgressAtomic.store(
-        result.isNotEmpty() ? 1.0 : 0.0,
-        std::memory_order_relaxed);
+    if (!analysis)
+        exportProgressAtomic.store(result.isNotEmpty() ? 1.0 : 0.0, std::memory_order_relaxed);
     return result;
 }
 

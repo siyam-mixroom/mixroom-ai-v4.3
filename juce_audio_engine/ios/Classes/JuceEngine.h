@@ -6233,9 +6233,12 @@ public:
         // realtime callback attached while that graph renders so background
         // sharing preparation cannot pause live playback.
         bool preserveRealtimePlayback{false};
+        int isolatedRowGainId{-1};
+        double isolatedRowGainUi{2.0};
         // Trim leading project silence from an offline artifact while keeping
         // the source clip's absolute placement in its caller.
         double timelineStartSeconds{0.0};
+        double analysisDurationSeconds{0.0};
     };
 
     static JuceEngine &get();

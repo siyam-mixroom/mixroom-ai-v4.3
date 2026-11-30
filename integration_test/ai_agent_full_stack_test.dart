@@ -8,6 +8,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -34,12 +35,20 @@ void main() {
     final location = File('${root.path}/fixture-path');
     final directory = restartStage == 'reopen'
         ? Directory(await location.readAsString())
-        : (await createDevelopmentEvalFixture('empty_one_row')).directory;
-    if (restartStage == 'terminate')
+        : (await createDevelopmentEvalFixture(
+            scenario == 'peak' || scenario == 'mix_scopes'
+                ? 'peak_refinement'
+                : 'empty_one_row',
+          )).directory;
+    if (restartStage == 'terminate') {
       await location.writeAsString(directory.path);
+    }
     final projectFile = File('${directory.path}/project.json');
     final cancelBeforeVerification = Completer<void>();
     final verificationPaused = Completer<void>();
+    List<Map>? generatedNotes;
+    String? calibratedDigest;
+    Map<String, Object?>? savedCalibration;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
       beforeVerifyAiBatch: () async {
@@ -49,6 +58,18 @@ void main() {
       },
       beforeApplyAiBatch: (frame) {
         final commands = (frame['commands'] as List).whereType<Map>();
+        if (scenario == 'peak' && frame['label'] == 'Reduce verified true peak') {
+          expect(commands.single['name'], 'row.set_gain_db');
+          expect(frame['expected_state_digest'], calibratedDigest);
+          expect(editor.stateDigest, calibratedDigest);
+          expect(_savedAudioState(projectFile), savedCalibration);
+        }
+        if (scenario == 'midi_llm') {
+          final command = commands.single;
+          expect(command['name'], 'midi.create_clip');
+          generatedNotes = ((command['args'] as Map)['notes'] as List)
+              .cast<Map>();
+        }
         if (commands.any((command) => (command['args'] as Map)['bpm'] == 103)) {
           editor.freezeSourceWrites();
         }
@@ -107,6 +128,205 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (scenario == 'mix_scopes') {
+        await tester.runAsync(() async {
+          for (final request in [
+            'Build the mixed fixture group.',
+            'Adjust the MIDI instrument balance.',
+            'Adjust the mixed group balance.',
+            'Process the mixed master.',
+            'Mute the MIDI fixture instrument.',
+          ]) {
+            await editor.submit(request).timeout(const Duration(seconds: 40));
+          }
+        });
+        final modified = editor.snapshot();
+        expect(modified['undo_depth'], undoDepth + 6);
+        expect(modified['clips'], hasLength(3));
+        await tester.runAsync(() async {
+          for (final request in [
+            'Try mixing the muted MIDI instrument.',
+            'Try mixing the silent reference.',
+          ]) {
+            await editor.submit(request).timeout(const Duration(seconds: 40));
+          }
+          expect(editor.snapshot()['undo_depth'], undoDepth + 6);
+          expect(editor.snapshot()['rows'], modified['rows']);
+          while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {
+            await editor.undo();
+          }
+        });
+        expect(editor.snapshot()['clips'], start['clips']);
+        expect(editor.snapshot()['rows'], start['rows']);
+        return;
+      }
+      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range') {
+        await tester.runAsync(() async {
+          final production = editor.submit(
+            scenario == 'vlog_pitch_range'
+                ? 'make a nice 2m bg music for my youtube vlog video'
+                : 'make a 2minit long bg music for my youtube video',
+          );
+          await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
+          await editor.submit('Build it');
+          await production.timeout(const Duration(minutes: 3));
+        });
+        final finished = editor.snapshot();
+        final clips = (finished['clips'] as List).cast<Map>();
+        expect(clips, hasLength(24));
+        expect(clips.every((clip) => clip['kind'] == 'midi' && (clip['midi_notes'] as List).isNotEmpty), isTrue);
+        if (scenario == 'vlog_pitch_range') {
+          final arp = clips.singleWhere(
+            (clip) =>
+                clip['instrument_id'] == 'sfz.vsco_2_ce_1_1_0_tubularbells',
+          );
+          final pitches = (arp['midi_notes'] as List).cast<Map>().map(
+            (note) => note['pitch'] as int,
+          );
+          expect(pitches.length, 60);
+          expect(pitches.every((pitch) => pitch >= 60 && pitch <= 79), isTrue);
+        }
+        final end = clips.map((clip) => (clip['start_ms'] as num) + (clip['length_ms'] as num)).reduce((a, b) => a > b ? a : b);
+        expect(end, closeTo(120000, 3));
+        expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(24));
+        expect(finished['undo_depth'], greaterThan(undoDepth));
+        await tester.runAsync(() async {
+          while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {
+            await editor.undo();
+          }
+        });
+        expect(editor.snapshot()['clips'], isEmpty);
+        return;
+      }
+      if (scenario == 'peak') {
+        await tester.runAsync(
+          () => editor.submit('Configure the reference tone EQ.').timeout(const Duration(seconds: 90)),
+        );
+        await tester.runAsync(
+          () => editor.submit('Calibrate the reference tone.').timeout(const Duration(seconds: 90)),
+        );
+        final calibrated = editor.snapshot();
+        calibratedDigest = editor.stateDigest;
+        expect(calibrated['undo_depth'], undoDepth + 2);
+        final effectsBefore = await tester.runAsync(() => editor.effectChain(0));
+        expect(effectsBefore, hasLength(1));
+        await tester.runAsync(() async {
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'Calibrated the reference tone.',
+          ));
+          savedCalibration = _savedAudioState(projectFile);
+        });
+        await tester.runAsync(() async {
+          await editor.submit('Try to reduce excessive true peak using the silent row.').timeout(const Duration(seconds: 90));
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'Kept the original mix because the silent fader made no audible change.',
+          ));
+          final cache = await getTemporaryDirectory();
+          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          expect(await artifacts.list().toList(), isEmpty);
+        });
+        expect(editor.stateDigest, calibratedDigest);
+        expect(editor.snapshot()['undo_depth'], undoDepth + 2);
+        await tester.runAsync(
+          () => editor.submit('Reduce excessive true peak in the reference tone.').timeout(const Duration(seconds: 90)),
+        );
+        final trimmed = editor.snapshot();
+        expect(trimmed['undo_depth'], undoDepth + 3);
+        expect(trimmed['clips'], calibrated['clips']);
+        expect(trimmed['transport'], calibrated['transport']);
+        expect(await tester.runAsync(() => editor.effectChain(0)), effectsBefore);
+        final acceptedDigest = editor.stateDigest;
+        await tester.runAsync(() async {
+          await editor.submit('Check the reference tone headroom again.').timeout(const Duration(seconds: 90));
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'The measured headroom already meets the ceiling.',
+          ));
+          final cache = await getTemporaryDirectory();
+          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          expect(await artifacts.list().toList(), isEmpty);
+        });
+        expect(editor.stateDigest, acceptedDigest);
+        expect(editor.snapshot()['undo_depth'], undoDepth + 3);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['undo_depth'], undoDepth + 2);
+        expect(editor.snapshot()['rows'], calibrated['rows']);
+        expect(await tester.runAsync(() => editor.effectChain(0)), effectsBefore);
+        return;
+      }
+      if (scenario == 'waveform') {
+        await tester.runAsync(
+          () => editor.submit('Measure the native piano mix.').timeout(
+            const Duration(seconds: 90),
+          ),
+        );
+        expect(editor.snapshot()['clips'], hasLength(1));
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+        expect(editor.snapshot()['undo_depth'], undoDepth);
+        return;
+      }
+      if (scenario == 'segmented') {
+        await tester.runAsync(
+          () => editor
+              .submit('Compose sixteen bars of dense piano.')
+              .timeout(const Duration(seconds: 90)),
+        );
+        final clips = (editor.snapshot()['clips'] as List).cast<Map>()
+          ..sort(
+            (left, right) =>
+                (left['start_ms'] as num).compareTo(right['start_ms'] as num),
+          );
+        expect(clips, hasLength(2));
+        expect(clips.map((clip) => clip['row_id']).toSet(), hasLength(1));
+        expect(clips[0]['start_ms'], closeTo(0, 1));
+        expect(clips[1]['start_ms'], closeTo(clips[0]['length_ms'] as num, 1));
+        final beatMs = 60000 / (start['tempo_bpm'] as num);
+        expect(
+          (clips[1]['start_ms'] as num) + (clips[1]['length_ms'] as num),
+          closeTo(64 * beatMs, 2),
+        );
+        expect(
+          clips.fold<int>(
+            0,
+            (count, clip) => count + (clip['midi_notes'] as List).length,
+          ),
+          320,
+        );
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+        expect(editor.snapshot()['undo_depth'], undoDepth);
+        return;
+      }
+      if (scenario == 'midi_llm') {
+        await tester.runAsync(
+          () => editor
+              .submit(
+                'Compose a short original piano motif using local MIDI-LLM.',
+              )
+              .timeout(const Duration(seconds: 90)),
+        );
+        final expected = generatedNotes!;
+        expect(expected, isNotEmpty);
+        final clip = (editor.snapshot()['clips'] as List).cast<Map>().single;
+        final actual = (clip['midi_notes'] as List).cast<Map>();
+        expect(actual, hasLength(expected.length));
+        for (var index = 0; index < expected.length; index++) {
+          expect(actual[index]['pitch'], expected[index]['pitch']);
+          for (final key in ['start_beat', 'length_beats', 'velocity']) {
+            expect(
+              actual[index][key],
+              closeTo(expected[index][key] as num, .002),
+            );
+          }
+        }
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+        expect(editor.snapshot()['undo_depth'], undoDepth);
+        return;
+      }
       await tester.runAsync(
         () => editor
             .submit('What does tempo mean?')
@@ -227,13 +447,22 @@ void main() {
         expect(editor.snapshot()['undo_depth'], undo);
       });
     } finally {
-      if (!cancelBeforeVerification.isCompleted)
+      if (!cancelBeforeVerification.isCompleted) {
         cancelBeforeVerification.complete();
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       ProjectManager.setRootDirectoryForTesting(null);
       if (restartStage.isEmpty) await root.delete(recursive: true);
     }
   }, skip: !enabled);
+}
+
+Map<String, Object?> _savedAudioState(File projectFile) {
+  final project = jsonDecode(projectFile.readAsStringSync()) as Map;
+  return {
+    for (final key in ['rows', 'rowStates', 'rowEffects', 'tracks', 'master'])
+      key: project[key],
+  };
 }
 
 List<Map> _chatMessages(File file) {
@@ -245,8 +474,9 @@ List<Map> _chatMessages(File file) {
 Future<void> _waitFor(bool Function() check) async {
   final deadline = DateTime.now().add(const Duration(seconds: 20));
   while (!check()) {
-    if (DateTime.now().isAfter(deadline))
+    if (DateTime.now().isAfter(deadline)) {
       fail('Expected editor state did not arrive.');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 50));
   }
 }

@@ -2,6 +2,8 @@
 
 > V3 compatibility record. [ADR 0004](0004-unified-agent-runtime.md) governs V4 orchestration and contract generation. Both use the shared prepared-action execution boundary.
 
+The V4 waveform receipt and isolated fader workflow use the V4 query catalog and shared row fader executor. The V3 HTTP planner continues to use its released request and response shapes. [Composer evaluation](../composer_v2/EVALUATION_SPEC.md)
+
 Status: Accepted; server-owned context-only V3 deployed, Flutter cutover in
 release-candidate verification
 
@@ -800,3 +802,7 @@ PRO-11 Use suggestion (2026-10-17): Comment suggestions now enter V3 only throug
 The [desktop companion](../pro128_daw_pet.md) observes request/execution status
 and delivered replies. The planner boundary, confirmation, command contracts,
 transaction semantics and evaluation gates in this ADR continue to apply.
+
+V3 MIDI transaction coverage also exercises the prepared executor used by V4. Composer V2 connects to that executor through V4 command delivery. [Composer V2 architecture](../composer_v2/COMPOSER_V2_ARCHITECTURE.md)
+
+The V4 adapter opts into deferred mix materialization inside the editor transaction so playable MIDI can supply native signal evidence. V3 callers continue to use imported-audio eligibility. See the [production reliability report](../composer_v2/PRODUCTION_RELIABILITY.md).
