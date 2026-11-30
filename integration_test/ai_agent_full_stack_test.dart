@@ -262,6 +262,11 @@ void main() {
               }));
             }
           } else {
+            final processors = (editor.snapshot()['master_effects'] as List).cast<Map>();
+            final gain = processors.singleWhere((effect) => effect['effect_id'] == 'Gain');
+            expect(gain['bypassed'], false);
+            expect((gain['params'] as Map)['volume'], closeTo(.57, .001));
+            expect(processors.any((effect) => effect['effect_id'] == 'EQ 3-Band' && effect['bypassed'] == false), true);
             final audio = sourceClips.singleWhere((clip) => clip['clip_id'] == 'unrelated_reference');
             Future<Map?> rowWaveform() async {
               final rows = (await editor.midiFixture('row_evidence'))?['rows'] as List;
@@ -295,6 +300,7 @@ void main() {
                 'initial': measured, 'after_asset_replacement': changed,
                 'before_curve': beforeCurve, 'after_curve': afterCurve,
                 'curve_project_revision_preserved': editor.stateDigest == revision,
+                'active_master_processors': processors,
               }));
             }
             print('V2.1 row evidence refreshed after same-path replacement and resolved-curve edit');
