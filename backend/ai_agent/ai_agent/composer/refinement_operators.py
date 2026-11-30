@@ -109,9 +109,11 @@ def alternatives(request: RefinementRequest, source: list[MidiNote], *, clip_sta
     elif any(a.end_beat > b.start_beat + 1e-6 for a, b in pairwise(original)):
         return [], "unsupported_polyphonic_line"
     elif request.objective == "phrase_development":
+        if bar <= 0 or abs(clip_start - round(clip_start / bar) * bar) > 1e-6:
+            return [], "unsupported_phrase_meter_phase"
         choices, reason = _phrase(request, original, selected, movable, attacks, bar, length)
     else:
-        choices, reason = _bass(request, original, movable, attacks, kicks)
+        choices, reason = _bass(request, original, movable, attacks, kicks, clip_start)
     accepted = []
     seen = set()
     for edits, description, before, after in choices:
@@ -126,8 +128,12 @@ def alternatives(request: RefinementRequest, source: list[MidiNote], *, clip_sta
             continue
         seen.add(identity)
         accepted.append(Alternative(revised, description, round(before, 5), round(after, 5), changes))
-    # Ordered by measured improvement, fewer touched notes, then source order.
-    return sorted(accepted, key=lambda item: (item.after - item.before, len(item.changed), item.changed))[:3], reason
+    # Prefer eligible timing changes when both dimensions are requested. The
+    # measurements use different units, so a search considers one criterion.
+    timing = [item for item in accepted if item.measurement in {
+        "distance_to_displaced_pickup", "near_kick_onset_error_beats",
+    }]
+    return sorted(timing or accepted, key=lambda item: (item.after - item.before, len(item.changed), item.changed))[:3], reason
 
 
 def _phrase(request, notes, selected, movable, attacks, bar, length):
@@ -163,20 +169,17 @@ def _phrase(request, notes, selected, movable, attacks, bar, length):
         if "onset" in request.editable and not request.preservation.preserve_groove:
             for index in reversed(interior):
                 note = notes[index]
-                if index not in attacks or abs(note.start_beat % 1) > 1e-6:
+                if index not in attacks or abs(note.start_beat - round(note.start_beat)) > 1e-6:
                     continue
                 for delay in (.125, .1875):
                     shifted = note.model_copy(update={"start_beat": round(note.start_beat + delay, 5)})
                     choices.append(({index: shifted}, "distance_to_displaced_pickup", .125, abs(.125 - delay)))
         if choices:
             break
-    # Accent and rhythmic criteria have different units. An explicit rhythmic
-    # edit takes precedence when both dimensions are requested.
-    rhythm = [choice for choice in choices if choice[1] == "distance_to_displaced_pickup"]
-    return rhythm or choices, "no_meaningful_phrase_development"
+    return choices, "no_meaningful_phrase_development"
 
 
-def _bass(request, notes, movable, attacks, kicks):
+def _bass(request, notes, movable, attacks, kicks, clip_start):
     if not kicks:
         return [], "missing_reliable_kick_reference"
     if request.preservation.preserve_groove:
@@ -185,11 +188,12 @@ def _bass(request, notes, movable, attacks, kicks):
     nearby = []
     for index, note in enumerate(notes):
         kick = min(kicks, key=lambda beat: abs(beat - note.start_beat))
-        distance = abs(kick - note.start_beat)
+        distance = round(abs(kick - note.start_beat), 5)
         if .035 <= distance <= .125 and index in attacks:
-            # Preserve intentional on-grid anchors and avoid jumping across a
-            # quarter-beat boundary unless landing exactly on its nearby kick.
-            if abs(note.start_beat - round(note.start_beat)) < 1e-6:
+            # Automatic anchors are project quarter-note beats. The candidate
+            # still uses the supplied clip-local kick position.
+            project_beat = clip_start + note.start_beat
+            if abs(project_beat - round(project_beat)) < 1e-6:
                 continue
             nearby.append((distance, index, kick))
     if "onset" in request.editable and nearby:
@@ -198,7 +202,6 @@ def _bass(request, notes, movable, attacks, kicks):
             selected = nearby[:count]
             edits = {i: notes[i].model_copy(update={"start_beat": round(kick, 5)}) for _, i, kick in selected}
             choices.append((edits, "near_kick_onset_error_beats", sum(distance for distance, _, _ in selected), 0.))
-        return choices, "already_aligned_or_locked"
     if "velocity" in request.editable:
         for i in sorted(movable):
             note = notes[i]

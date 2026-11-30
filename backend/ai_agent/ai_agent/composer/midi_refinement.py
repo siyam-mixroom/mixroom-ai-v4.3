@@ -233,18 +233,30 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     proposals, reason = alternatives(request, original, clip_start=start, length=length, bar=bar,
                                      pitches=pitches, kicks=tuple(sorted(kick_beats)))
     if not proposals:
+        limits = {
+            "unsupported_phrase_meter_phase": "Choose a phrase whose clip starts on a project bar boundary.",
+            "uncertain_chord_context": "Chord comparison needs at least two simultaneous, non-overlapping triads with matching note durations within each chord.",
+            "uncertain_overlapping_chords": "Chord comparison needs simultaneous triads that do not overlap each other.",
+        }
         return refused("unsupported" if reason.startswith(("unsupported", "invalid", "uncertain")) else "safe_no_change",
-                       reason, references=references, render_attempts=0)
+                       reason, references=references, render_attempts=0,
+                       **({"message": limits[reason]} if reason in limits else {}))
     requested = request.phrase_range
     edit = (requested.start_beat, requested.end_beat) if requested else (float(start), float(start + length))
     window = (max(0., edit[0] - min(1., bar)), round(edit[1] + .75 * tempo / 60., 6))
     # Native startup costs up to four seconds plus a partial internal block.
     if window[1] * 60. / tempo > 25.9 or (window[1] - window[0]) * 60. / tempo < .4:
-        return refused("unsupported", "context_and_tail_exceed_native_budget", editable_range=list(edit))
+        return refused("unsupported", "context_and_tail_exceed_native_budget", editable_range=list(edit),
+                       message="MIDI comparisons need the editable range and its release tail within the project's first 25.9 seconds.")
     if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
         return refused("stale", "project_or_request_changed")
 
     searches: list[dict[str, Any]] = []
+
+    def search_evidence(stop: str) -> dict[str, Any]:
+        return {"render_attempts": 1 + len(searches), "alternatives": searches, "search_stop": stop,
+                "cycles": 1, "reserved_final_render_attempts": 1}
+
     if deadline - monotonic() < 5.:
         return refused("budget_exhausted", "no_time_for_baseline", render_attempts=0)
     try:
@@ -253,9 +265,12 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     except (BridgeError, TimeoutError) as exc:
         if isinstance(exc, BridgeError) and exc.code in {"cancelled", "stale_state"}:
             raise
-        return refused("unsupported", "baseline_render_unavailable", render_attempts=1)
-    if not baseline.get("source_fingerprint") or not baseline.get("preview_ref"):
-        return refused("unsupported", "baseline_render_unavailable", render_attempts=1)
+        if isinstance(exc, BridgeError) and exc.code == "unsupported_midi_profile":
+            return refused("unsupported", exc.code, message=exc.message, search=search_evidence("baseline_profile_unsupported"))
+        return refused("comparison_unavailable", "baseline_render_unavailable", search=search_evidence("baseline_failed"),
+                       failure=exc.code if isinstance(exc, BridgeError) else "timeout")
+    if any(not baseline.get(key) for key in ("source_fingerprint", "preview_ref", "pcm_sha256", "render_fingerprint")):
+        return refused("comparison_unavailable", "baseline_render_unavailable", search=search_evidence("baseline_evidence_missing"))
     winner: tuple[Alternative, dict[str, Any]] | None = None
     search_stop = "alternatives_exhausted"
     for number, proposal in enumerate(proposals, 1):
@@ -272,7 +287,8 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
         except (BridgeError, TimeoutError) as exc:
             if isinstance(exc, BridgeError) and exc.code in {"cancelled", "stale_state"}:
                 raise
-            searches.append({"alternative": number, "decision": "render_unavailable"})
+            searches.append({"alternative": number, "decision": "render_unavailable",
+                             "failure": exc.code if isinstance(exc, BridgeError) else "timeout"})
             search_stop = "render_failed"
             break
         reason = compare_midi_audio(baseline, report)
@@ -284,11 +300,17 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
                          "musical_heuristic": proposal.evidence()})
         if reason is None and winner is None:
             winner = proposal, report
-    measurements = {"render_attempts": 1 + len(searches), "alternatives": searches, "search_stop": search_stop,
-                    "cycles": 1, "reserved_final_render_attempts": 1}
+    measurements = search_evidence(search_stop)
+    unavailable = {"render_unavailable", "unverified_matching_renders", "candidate_audition_unavailable"}
+    usable = sum(result["decision"] not in unavailable for result in searches)
+    measurements.update(usable_comparisons=usable, complete=search_stop == "alternatives_exhausted" and usable == len(proposals))
     if winner is None:
-        outcome = "budget_exhausted" if search_stop == "time_reserved_for_verification" else "safe_no_change"
-        return refused(outcome, "unchanged_baseline_selected", search=measurements, baseline=render_evidence(baseline))
+        outcome, stopped = (
+            ("budget_exhausted", "time_reserved_for_verification") if search_stop == "time_reserved_for_verification" else
+            ("safe_no_change", "unchanged_baseline_selected") if measurements["complete"] else
+            ("comparison_unavailable", "candidate_comparison_incomplete")
+        )
+        return refused(outcome, stopped, search=measurements, baseline=render_evidence(baseline))
     proposal, selected = winner
     if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
         return refused("stale", "project_or_request_changed", search=measurements)

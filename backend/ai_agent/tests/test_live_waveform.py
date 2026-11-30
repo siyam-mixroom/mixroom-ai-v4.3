@@ -51,6 +51,19 @@ def test_midi_waveform_binds_candidate_to_exact_clip_revision_and_window(changes
     assert ("waveform" in result["analysis"]) is valid
 
 
+@pytest.mark.parametrize(("row_id", "window", "valid"), [(2, (4, 12), True), (3, (4, 12), False), (2, (0, 8), False)])
+def test_scoped_row_waveform_cannot_claim_another_row_or_window(row_id, window, valid):
+    report = {"project_revision": "r", "sha256": "d" * 64, "sample_rate": 48000, "channels": 2,
+              "frames": 192000, "range_beats": list(window), "version": "native-wave-audio-1",
+              "render_config": "juce_solo_pre_master_pcm16_v1", "loudness": {"evaluator": "ffmpeg version test"}}
+    analysis = {"source": "render", "window_beats": list(window), "pcm_sample_rate": 48000,
+                "pcm_channels": 2, "pcm_duration_seconds": 4, "waveform": report}
+    payload = {"rows": [{"row_id": row_id, "analysis": analysis}]}
+    scope_waveforms("analysis.rows", payload, revision="r", scope="s", run_id="run", query_id="query",
+                    args={"row_ids": [2], "range": {"start_beat": 4, "end_beat": 12}})
+    assert ("waveform" in analysis) is valid
+
+
 @pytest.mark.parametrize(("condition", "outcome", "queries"), [
     ("valid", "proposal", 2), ("steered", "steered", 1), ("stale", "stale_state", 2),
     ("unsafe", "no_verified_improvement_for_peak_objective", 2), ("silent", "baseline_unmeasured", 1),

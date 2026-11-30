@@ -172,7 +172,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       addRow(chords ? 'Chords' : bass ? 'Bass' : 'Melody',
           kind: 'instrument', instrumentId: piano, instrumentName: pianoName);
       addRow('Original backing audio');
-      final onset = fixtureId == 'midi_stale_v21' ? 0.0 : 2.0;
+      final onset = fixtureId == 'midi_stale_v21' ? 0.0 : bass && refinementVariant == 0 ? 2.05 : 2.0;
       Map<String, dynamic> note(int pitch, double beat, double length, double velocity) => {
         'id': 'fixture-${pitch}_$beat',
         'pitch': pitch,
@@ -200,8 +200,8 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
               note(
                 (bass ? const [43, 43, 45, 40][index % 4]
                     : const [60, 64, 67, 64][index % 4]) + transpose,
-                index + (bass ? [.0625, .0875, .1125, .1][refinementVariant] : 0.0),
-                .5,
+                index + (bass ? [0.0, .0875, .1125, .1][refinementVariant] : 0.0),
+                fixtureId == 'midi_phrase_v21' && refinementVariant == 0 ? 1.0 : .5,
                 .55,
               ),
         ],
@@ -214,7 +214,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
         addRow('Kick reference', kind: 'instrument', instrumentId: drum, instrumentName: drumName);
         addMidiClip(
           id: 'kick_reference', label: 'Kick only', row: 2,
-          instrumentId: drum, instrumentName: drumName, offset: onset,
+          instrumentId: drum, instrumentName: drumName, offset: 2.0,
           durationMs: 4000,
           notes: [for (var i = 0; i < 8; i++) note(36, i.toDouble(), .25, .68)],
         );
@@ -1125,6 +1125,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   );
   final refinementFixture = fixtureId.startsWith('midi_') && fixtureId.endsWith('_v21');
   final eq = {'effectId': 'EQ 3-Band', 'bypassed': false, 'params': <String, dynamic>{}};
+  final gain = {'effectId': 'Gain', 'bypassed': false, 'params': <String, dynamic>{'volume': .57}};
   if (refinementFixture) {
     rows[1].addAll({'rowId': 101, 'groupId': 'fixture-backing'});
     rowEffects[0]['effects'] = [eq];
@@ -1149,7 +1150,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     'master': <String, dynamic>{
       'gain': 2.0,
       'pan': 0.5,
-      'effects': <String, dynamic>{'effects': refinementFixture ? [eq] : const <Map<String, dynamic>>[]},
+      'effects': <String, dynamic>{'effects': refinementFixture ? [eq, gain] : const <Map<String, dynamic>>[]},
     },
     'ui': <String, dynamic>{
       'showProducerCaptureUi': false,

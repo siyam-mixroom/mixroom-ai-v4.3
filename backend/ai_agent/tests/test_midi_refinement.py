@@ -81,13 +81,21 @@ def test_final_verification_requires_exact_signal_and_virtual_state():
     assert midi_refinement.verify_pcm_match(trial, {})["status"] == "applied_verification_unavailable"
 
 
-@pytest.mark.parametrize(("render_failure", "deadline_seconds", "decision", "attempts"), [
-    (False, 60., "candidate_selected", 4),
-    (True, 60., "safe_no_change", 2),
-    (False, 1., "budget_exhausted", 0),
+@pytest.mark.parametrize(("case", "deadline_seconds", "decision", "attempts"), [
+    ("all", 60., "candidate_selected", 4),
+    ("baseline", 60., "comparison_unavailable", 1),
+    ("first", 60., "comparison_unavailable", 2),
+    ("later", 60., "candidate_selected", 3),
+    ("unbound", 60., "comparison_unavailable", 4),
+    ("loud", 60., "safe_no_change", 4),
+    ("identical", 60., "safe_no_change", 4),
+    ("locked", 60., "safe_no_change", 0),
+    ("stale_state", 60., "stale_state", 2),
+    ("cancelled", 60., "cancelled", 2),
+    ("all", 1., "budget_exhausted", 0),
 ])
 async def test_candidate_search_counts_failed_attempts_reserves_final_and_keeps_baseline(
-    monkeypatch, render_failure, deadline_seconds, decision, attempts,
+    monkeypatch, case, deadline_seconds, decision, attempts,
 ):
     from time import monotonic
 
@@ -110,21 +118,41 @@ async def test_candidate_search_counts_failed_attempts_reserves_final_and_keeps_
         assert revision == "before" and start == 3 and end == 13.5 and retain and seconds <= 35
         baseline = {**_BASELINE, "range_beats": [start, end], "preview_ref": "ref", "preview_expires_at_ms": 999_999,
                     "render_fingerprint": "after" if notes else "original-state"}
-        if not notes:
+        attempt = len(calls)
+        if ((case == "baseline" and attempt == 1) or (case in {"first", "cancelled", "stale_state"} and attempt == 2)
+                or (case == "later" and attempt == 3)):
+            raise BridgeError(case if case in {"cancelled", "stale_state"} else "query_failed", "Fixture render failed")
+        if not notes or case == "identical":
             return baseline
-        if render_failure:
-            raise BridgeError("query_failed", "Fixture render failed")
+        if case == "unbound":
+            return {}
+        if case == "loud":
+            baseline["loudness"] = {"integrated_lufs": -10., "true_peak_dbtp": -1.}
         return {**baseline, "sha256": f"wav{len(calls)}", "pcm_sha256": f"pcm{len(calls)}"}
 
     bridge.query.return_value = {"render_fingerprint": "after"}
     monkeypatch.setattr(midi_refinement, "render_midi_trial", render)
-    request = RefinementRequest(clip_id="clip", objective="phrase_development", editable=["onset"])
-    result = await midi_refinement.choose_refinement(
+    request = RefinementRequest.model_validate({"clip_id": "clip", "objective": "phrase_development", "editable": ["onset"],
+                                               "preservation": {"intentional_repetition": case == "locked"}})
+    comparison = midi_refinement.choose_refinement(
         bridge, {"instruments": [{"instrument_id": "piano", "kind": "builtin"}]}, request, [],
         deadline=monotonic() + deadline_seconds,
     )
+    if decision in {"cancelled", "stale_state"}:
+        with pytest.raises(BridgeError) as failure:
+            await comparison
+        assert failure.value.code == decision and len(calls) == attempts
+        bridge.batch.assert_not_awaited()
+        return
+    result = await comparison
     assert result["decision"] == decision and len(calls) == attempts
     assert ("proposal" in result) is (decision == "candidate_selected")
+    if case == "later":
+        assert result["search"]["usable_comparisons"] == 1 and not result["search"]["complete"]
+        assert result["search"]["search_stop"] == "render_failed"
+    if attempts:
+        assert result["search"]["render_attempts"] == attempts
+        assert result["search"]["reserved_final_render_attempts"] == 1
     bridge.batch.assert_not_awaited()
 
 

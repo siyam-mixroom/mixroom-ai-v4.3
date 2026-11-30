@@ -59,6 +59,12 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
                 (args["start_beat"], args["end_beat"]), range_beats, strict=True))
         ):
             continue
+        if target == "analysis.rows" and args:
+            if "row_ids" in args and row.get("row_id") not in args["row_ids"]:
+                continue
+            if window := args.get("range"):
+                if abs(window["start_beat"] - range_beats[0]) > 1e-6 or abs(window["end_beat"] - range_beats[1]) > 1e-6:
+                    continue
         if target == MIDI_TRIAL_QUERY and (
             not args or args.get("expected_state_digest") != revision or args.get("clip_id") != report.get("trial_clip_id")
             or report.get("trial_candidate") is not (args.get("notes") is not None)

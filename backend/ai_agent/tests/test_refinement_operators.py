@@ -16,10 +16,10 @@ def melody():
 
 
 def apply(source, objective, editable, **args):
-    context = {key: args.pop(key) for key in ("kicks", "pitches") if key in args}
-    context.setdefault("pitches", set(range(128)))
+    context = {"clip_start": 4, "length": 8, "bar": 4, "pitches": set(range(128))}
+    context.update({key: args.pop(key) for key in (*context, "kicks") if key in args})
     request = RefinementRequest(clip_id="target", objective=objective, editable=editable, **args)
-    return alternatives(request, source, clip_start=4, length=8, bar=4, **context)
+    return alternatives(request, source, **context)
 
 
 def test_phrase_has_bounded_distinct_candidates_and_preserves_outside_scope_and_anchors():
@@ -43,6 +43,42 @@ def test_phrase_contrasts_interior_accents_instead_of_gaming_repeat_count():
     assert winner.notes[5].velocity < source[5].velocity < winner.notes[6].velocity
     assert all((a.start_beat, a.length_beats, a.pitch) == (b.start_beat, b.length_beats, b.pitch)
                for a, b in zip(source, winner.notes, strict=True))
+
+
+def test_phrase_combined_request_keeps_accents_when_timing_would_overlap():
+    source = [note.model_copy(update={"length_beats": 1.}) for note in melody()]
+    context = {"clip_start": 0, "preservation": {"anchor_attacks": [6], "locked_notes": [7]}}
+    velocity, _ = apply(source, "phrase_development", ["velocity"], **context)
+    both, _ = apply(source, "phrase_development", ["onset", "velocity"], **context)
+    assert len(velocity) == 2 and both == velocity
+    assert all(item.changed == (5, 6) and item.notes[7] == source[7] for item in both)
+    assert all(item.notes[6].start_beat == source[6].start_beat for item in both)
+    assert not apply(source, "phrase_development", ["onset", "velocity"],
+                     preservation={"intentional_repetition": True})[0]
+    assert apply(source, "phrase_development", ["velocity"], clip_start=.1)[1] == "unsupported_phrase_meter_phase"
+
+
+def test_bass_combined_request_keeps_accents_after_overlapping_timing_is_rejected():
+    source = [event(43, *data) for data in [(0,.4,.55), (.9,.9,.55), (1.8,.4,.55), (2.8,.4,.55), (4,.4,.55), (4.5,.4,.52)]]
+    context = {"clip_start": 0, "length": 10, "kicks": (0., 1., 4.), "reference_clip_ids": ["kick"]}
+    velocity, _ = apply(source, "bass_kick", ["velocity"], **context)
+    both, _ = apply(source, "bass_kick", ["onset", "velocity"], **context)
+    assert len(velocity) == 2 and both == velocity
+    assert all(choice.notes[1] == source[1] for choice in both)
+
+
+@pytest.mark.parametrize("project_offset", [.1, 0])
+def test_bass_metrical_grid_is_invariant_under_fractional_clip_origin(project_offset):
+    results = []
+    for origin in (0., .1):
+        notes = [event(43, round(beat + project_offset - origin, 5)) for beat in range(1, 9)]
+        candidates, _ = apply(notes, "bass_kick", ["onset"], clip_start=origin, length=10,
+                              kicks=tuple(beat - origin for beat in range(1, 9)), reference_clip_ids=["kick"],
+                              preservation={"anchor_attacks": [8 + project_offset]})
+        results.append([(c.changed, [round(n.start_beat + origin, 5) for n in c.notes]) for c in candidates])
+    assert results[0] == results[1]
+    assert bool(results[0]) is bool(project_offset)
+    assert all(7 not in indices for indices, _ in results[0])
 
 
 @pytest.mark.parametrize(("transform", "options"), [
