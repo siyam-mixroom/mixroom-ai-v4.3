@@ -9,6 +9,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _editorSessionReady &&
       _liveMidiEventPlaybackSupported &&
       !_isProjectLoading &&
+      !_isLoadingNextScreen &&
+      !_backButtonExitInFlight &&
       !_isLoadingAudio &&
       !_isSyncing &&
       !_usingCompatibilityAudio &&

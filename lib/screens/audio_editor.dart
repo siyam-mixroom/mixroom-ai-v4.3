@@ -25578,7 +25578,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleBackPressed() async {
-    if (_projectRenameInFlight) return;
+    if (_projectRenameInFlight || _midiImportApplying) return;
     if (_commentAssistanceVisible) {
       setState(() {
         _commentAssistanceSource = null;
