@@ -50,3 +50,11 @@ AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 \
 ```
 
 The fixture starts with an empty project and sends `make a 2minit long bg music for my youtube video` through Flutter chat. It approves Quiet Current in the editor and follows the normal WebSocket, gateway, worker, Planner, Composer and transactional editor path. The plan corrects the original to four 15-bar sections at 120 BPM in 4/4. The success check requires 20 verified section-role placements, 24 unique physical clips, segmented piano copies in all four sections, 240 beats and four audible 30-second windows. It checks the stored terminal message and durable receipts before verifying native Undo restores the starting clip list.
+
+## Vlog arpeggio rollback
+
+In run `e477c71d`, the editor rolled back the six-command composition batch because the Tubular Bells arpeggio contained MIDI notes 81 and 82. The instrument's bundled SFZ maps MIDI 60–79. The worker's stored V4 capability manifest had 30 instruments and no pitch ranges. The cold V4 connection had taken its instrument metadata from a V3 context whose sample-library cache had never been populated.
+
+V4 now reads the playable ranges through the same editor lookup that verifies generated notes and sends them in the initial capability manifest. The lookup reads instrument definitions without indexing the user's sample library. Composer can voice the arpeggio to the actual range before submitting edits. The editor retains the final check against the destination instrument's settings. The capability format, project storage and V3 planner path retain their existing contracts.
+
+The `vlog_pitch_range` macOS fixture sends the reported prompt through a cold V4 session. Its scripted F-major arpeggio produces both offending pitches when rendered without an instrument range. The fixture checks that the gateway receives MIDI 60–79 for Tubular Bells and that the editor writes only pitches in that range.

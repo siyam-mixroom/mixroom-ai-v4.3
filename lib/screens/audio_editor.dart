@@ -86068,6 +86068,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final existing = _aiAgentSession;
     if (existing != null) return existing;
     final facts = await _loadAiAgentFacts(force: true);
+    final catalog = facts.context.data['instrument_catalog'];
+    // A V4 session can start before V3 has indexed the sample library. Resolve
+    // the pitch ranges now so Composer and the editor validate the same notes.
+    final instruments = await Future.wait(<Future<Map<String, dynamic>?>>[
+      if (catalog is List)
+        for (final item in catalog.whereType<Map>())
+          _aiAgentInstrumentWithPitchRange(Map<String, dynamic>.from(item)),
+    ]);
     final version = await aiAgentAppVersion();
     if (!mounted) {
       throw const AiAgentException(
@@ -86080,7 +86088,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!mounted) {
       throw const AiAgentException('The editor closed before the assistant connected.');
     }
-    final catalog = facts.context.data['instrument_catalog'];
     final effects = facts.context.data['effects'];
     final connected = _aiAgentSession;
     if (connected != null) return connected;
@@ -86102,12 +86109,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         isolatedPeakTrial: AiAgentWaveformEvaluator.enabled(
           LlmConfig.aiAgentBaseUrl.trim(),
         ),
-        instruments: catalog is List
-            ? catalog
-                  .whereType<Map>()
-                  .map((item) => Map<String, dynamic>.from(item))
-                  .toList(growable: false)
-            : const <Map<String, dynamic>>[],
+        instruments: instruments.whereType<Map<String, dynamic>>().toList(
+          growable: false,
+        ),
         effects: effects is List
             ? effects
                   .whereType<Map>()
@@ -86128,6 +86132,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     _aiAgentSession = session;
     return session;
+  }
+
+  Future<Map<String, dynamic>?> _aiAgentInstrumentWithPitchRange(
+    Map<String, dynamic> item,
+  ) async {
+    final instrumentId = item['instrument_id'] as String;
+    final spec = _findInstrumentSpecById(instrumentId);
+    if (spec == null) return null;
+    final pitches = await _playableMidiPitchesForInstrument(
+      instrumentId,
+      _instrumentParamsFromSpec(spec),
+    );
+    if (pitches.isEmpty) return null;
+    return <String, dynamic>{
+      ...item,
+      'playable_pitch_ranges': compactMidiPitchRanges(pitches),
+    };
   }
 
   Future<({AiV3CoreContext context, ProjectState project})> _loadAiAgentFacts({

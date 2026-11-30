@@ -3423,3 +3423,5 @@ For the combined native test, start disposable loopback Postgres and Redis, migr
 Run `test_composer_v2.py` for MIDI preservation, source safety, seeded rendering and candidate selection. The opt-in macOS full-stack case exercises the local MIDI-LLM provider and the native transaction. [Composer V2 fixtures and commands](composer_v2/TEST_REPORT.md)
 
 The native V4 `two_minutes` fixture uses disposable PostgreSQL and Redis, scripted model responses and an actual debug JUCE render. Its reproduction command and evidence assertions are in the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
+
+Use the native V4 `vlog_pitch_range` scenario to reproduce a cold-session instrument capability mismatch. The fixture compares the advertised Tubular Bells range with the committed pitches and exercises the same production entry point as the editor. See the [run details](composer_v2/PRODUCTION_RELIABILITY.md).

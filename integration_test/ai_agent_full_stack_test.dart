@@ -160,9 +160,13 @@ void main() {
         expect(editor.snapshot()['rows'], start['rows']);
         return;
       }
-      if (scenario == 'two_minutes') {
+      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range') {
         await tester.runAsync(() async {
-          final production = editor.submit('make a 2minit long bg music for my youtube video');
+          final production = editor.submit(
+            scenario == 'vlog_pitch_range'
+                ? 'make a nice 2m bg music for my youtube vlog video'
+                : 'make a 2minit long bg music for my youtube video',
+          );
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
           await production.timeout(const Duration(minutes: 3));
@@ -171,6 +175,17 @@ void main() {
         final clips = (finished['clips'] as List).cast<Map>();
         expect(clips, hasLength(24));
         expect(clips.every((clip) => clip['kind'] == 'midi' && (clip['midi_notes'] as List).isNotEmpty), isTrue);
+        if (scenario == 'vlog_pitch_range') {
+          final arp = clips.singleWhere(
+            (clip) =>
+                clip['instrument_id'] == 'sfz.vsco_2_ce_1_1_0_tubularbells',
+          );
+          final pitches = (arp['midi_notes'] as List).cast<Map>().map(
+            (note) => note['pitch'] as int,
+          );
+          expect(pitches.length, 60);
+          expect(pitches.every((pitch) => pitch >= 60 && pitch <= 79), isTrue);
+        }
         final end = clips.map((clip) => (clip['start_ms'] as num) + (clip['length_ms'] as num)).reduce((a, b) => a > b ? a : b);
         expect(end, closeTo(120000, 3));
         expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(24));

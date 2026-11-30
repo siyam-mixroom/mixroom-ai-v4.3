@@ -106,3 +106,9 @@ A repeat run with the original typo in the user message and no structured durati
 The standalone signed macOS debug app was built with a loopback `AI_AGENT_BASE_URL` and explicit `AI_AGENT_WAVEFORM_PYTHON` and `AI_AGENT_WAVEFORM_FFMPEG` paths. The app launched and initialized JUCE and FFmpeg. The local gateway passed PostgreSQL and Redis readiness and an authenticated V4 handshake. The local worker loaded the existing OpenAI configuration with `AGENT_TOKEN_BUDGET=300000`. The handshake did not invoke a model.
 
 The native `waveform` regression passed with verified master, clip and row evidence. The native `mix_scopes` regression passed with an imported tone and playable MIDI. It verified row, group and master edits, muted and silent refusals, durable rollback receipts and complete Undo. This fixture ran without the optional waveform evaluator and used native PCM to establish mix eligibility. An unavailable installed instrument asset remains a separate native fault-injection case.
+
+## Vlog arpeggio regression
+
+The macOS `vlog_pitch_range` case passed through a cold V4 session, approval, composition, arrangement, mix, measured mastering and Undo. The gateway received MIDI 60–79 for Tubular Bells. The native editor committed the arpeggio's 60 notes in that range and completed the 120-second scripted arrangement. The regression also confirms that rendering the same scripted notation without the range produces MIDI 81 and 82. No hosted model call was made.
+
+The backend suite passed 375 tests with 13 opt-in skips. The focused Flutter suite passed 489 tests with 4 skips. Python type checking and contract generation checks passed. The rebuilt standalone app was opened against the existing local V4 backend.
