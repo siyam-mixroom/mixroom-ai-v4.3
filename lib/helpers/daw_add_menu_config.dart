@@ -28,6 +28,7 @@ List<DawAddMenuActionConfig> buildDawAddMenuActions({
   required bool usesTabletAddMenu,
   required int selectedGroupRowCount,
   required bool rowGroupingSelectionMode,
+  bool showMidiImport = false,
 }) {
   final actions = <DawAddMenuActionConfig>[
     DawAddMenuActionConfig(
@@ -38,6 +39,9 @@ List<DawAddMenuActionConfig> buildDawAddMenuActions({
       id: 'instrument',
       title: 'Add Instrument Lane',
     ),
+    if (showMidiImport)
+      const DawAddMenuActionConfig(id: 'import_midi', title: 'Import MIDI file'),
+
   ];
 
   if (!usesTabletAddMenu) {

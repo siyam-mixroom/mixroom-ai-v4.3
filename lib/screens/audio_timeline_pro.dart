@@ -6212,12 +6212,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
     final startMs = _magnetEnabled ? _segmentStartMsForTap(rawMs) : rawMs;
     final endMs = startMs + _sampleDropDurationMs(data);
     final row = _rowForLocalY(local.dy);
+    final isMidi = data?.isMidiFile ?? false;
     if (row == null) {
       final newRowTop = _timelinePaintHeight;
       final newRowBottom = newRowTop + _rowHeight;
       final withinNewRowLane =
           local.dy >= newRowTop && local.dy <= newRowBottom;
-      if (!allowNewRow || !withinNewRowLane) return null;
+      if ((!allowNewRow || !withinNewRowLane) && !isMidi) return null;
       return SampleDropPlacement(
         targetKind: SampleDropTargetKind.appendNewAudioRow,
         startMs: startMs,
@@ -6230,7 +6231,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
       row: row,
       startMs: startMs,
       endMs: endMs,
-      allowed: !_isInstrumentLane(row),
+      allowed: isMidi
+          ? _isInstrumentLane(row) || widget.canCreateRowFromSampleDrop
+          : !_isInstrumentLane(row),
     );
   }
 
@@ -6290,6 +6293,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
       globalOffset,
       data: data,
       notifyEntered: true,
+      allowNewRow: data?.isMidiFile ?? false,
     );
   }
 

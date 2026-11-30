@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 enum DesktopFileDropKind {
   mixroom,
   audio,
+  midi,
   folder,
   unknown,
 }
@@ -31,6 +32,7 @@ class DesktopFileDropItem {
 
   bool get isMixroom => kind == DesktopFileDropKind.mixroom;
   bool get isAudio => kind == DesktopFileDropKind.audio;
+  bool get isMidi => !isDirectory && kind == DesktopFileDropKind.midi;
   bool get isFolder => kind == DesktopFileDropKind.folder;
 
   static DesktopFileDropItem? fromMap(Map<dynamic, dynamic> map) {
@@ -43,6 +45,7 @@ class DesktopFileDropItem {
       kind: switch (rawKind) {
         'mixroom' => DesktopFileDropKind.mixroom,
         'audio' => DesktopFileDropKind.audio,
+        'midi' => DesktopFileDropKind.midi,
         'folder' => DesktopFileDropKind.folder,
         _ => DesktopFileDropKind.unknown,
       },
@@ -66,6 +69,8 @@ class DesktopFileDragEvent {
       items.where((item) => item.isAudio).toList(growable: false);
 
   bool get hasAudio => items.any((item) => item.isAudio);
+
+  Iterable<DesktopFileDropItem> get midiItems => items.where((item) => item.isMidi);
 
   static DesktopFileDragEvent? fromRaw(
     DesktopFileDragPhase phase,

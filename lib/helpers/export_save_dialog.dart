@@ -34,6 +34,7 @@ class ExportSaveDialog {
     required String sourceFilePath,
     required String suggestedFileName,
     String? desktopDialogTitle,
+    bool propagateFailure = false,
   }) async {
     if (kIsWeb) return null;
 
@@ -57,6 +58,7 @@ class ExportSaveDialog {
           return trimmed;
         }
       } catch (_) {
+        if (propagateFailure) rethrow;
         return null;
       }
       return null;
@@ -127,6 +129,9 @@ class ExportSaveDialog {
         return 'audio/aac';
       case 'flac':
         return 'audio/flac';
+      case 'mid':
+      case 'midi':
+        return 'audio/midi';
       case 'ogg':
         return 'audio/ogg';
       default:

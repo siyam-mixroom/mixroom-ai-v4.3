@@ -715,7 +715,8 @@ class MainFlutterWindow: NSWindow {
       let ext = resolved.pathExtension.lowercased()
       let looksLikeMixroom = path.lowercased().hasSuffix(".mixroom")
       let looksLikeAudio = supportedAudioExtensions.contains(ext)
-      if !exists && !looksLikeMixroom && !looksLikeAudio && !isDirectory.boolValue {
+      let looksLikeMidi = ext == "mid" || ext == "midi"
+      if !exists && !looksLikeMixroom && !looksLikeAudio && !looksLikeMidi && !isDirectory.boolValue {
         return nil
       }
 
@@ -726,6 +727,8 @@ class MainFlutterWindow: NSWindow {
         kind = "folder"
       } else if looksLikeAudio {
         kind = "audio"
+      } else if looksLikeMidi {
+        kind = "midi"
       } else {
         return nil
       }

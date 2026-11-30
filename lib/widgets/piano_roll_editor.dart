@@ -2956,15 +2956,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         final src = _copiedNotes![i];
         final id = '${now}_$i';
         _notes.add(
-          MidiNote(
-            id: id,
-            pitch: _clampPitch(src.pitch),
-            startBeat: _snapBeat(
-              insertionBeat + (src.startBeat - minCopiedBeat),
-            ),
-            lengthBeats: _snapLengthBeat(src.lengthBeats),
-            velocity: src.velocity,
-          ),
+          src.copy(newId: id)
+            ..pitch = _clampPitch(src.pitch)
+            ..startBeat = _snapBeat(insertionBeat + (src.startBeat - minCopiedBeat))
+            ..lengthBeats = _snapLengthBeat(src.lengthBeats),
         );
         pastedIds.add(id);
       }

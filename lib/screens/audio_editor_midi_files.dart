@@ -1,0 +1,570 @@
+part of 'audio_editor.dart';
+
+enum _MidiExportScope { clip, track, project }
+
+extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
+  bool get _canImportMidiFile =>
+      _midiFilesSupported &&
+      _allowProjectMutation() &&
+      _editorSessionReady &&
+      _liveMidiEventPlaybackSupported &&
+      !_isProjectLoading &&
+      !_isLoadingAudio &&
+      !_isSyncing &&
+      !_usingCompatibilityAudio &&
+      !_isRecording &&
+      !_isMidiClipRecording &&
+      !_recordTransitionInFlight &&
+      !_recordStartVisualPending &&
+      !_projectRenameInFlight &&
+      !_v3ExecutionInProgress &&
+      !_undoManager.isCapturingActions;
+
+  bool get _midiFilesSupported =>
+      !kIsWeb &&
+      (Platform.isMacOS ||
+          Platform.isWindows ||
+          Platform.isIOS ||
+          Platform.isAndroid);
+
+  bool get _canExportMidiFile =>
+      _midiFilesSupported &&
+      _editorSessionReady &&
+      !_isProjectLoading &&
+      !_midiImportApplying &&
+      !_isViewOnly &&
+      _projectAccessPolicy.isValid &&
+      _projectAccessError == null &&
+      _pendingSharedAccessReduction == null;
+
+  Future<void> _importMidiFile({
+    String? droppedPath,
+    int? droppedRowId,
+    double? droppedTimeMs,
+  }) async {
+    if (!_canImportMidiFile || _midiFileBusy) return;
+    _midiFileBusy = true;
+    try {
+      final path =
+          droppedPath ??
+          (await _runFilePickerRequest(
+            () => FilePicker.platform.pickFiles(
+              type: Platform.isIOS ? FileType.any : FileType.custom,
+              allowedExtensions: Platform.isIOS ? null : midiFileExtensions,
+            ),
+          ))?.files.singleOrNull?.path;
+      if (path == null || !mounted || !_canImportMidiFile) return;
+      final preview = await readStandardMidiFile(path);
+      if (!mounted || !_canImportMidiFile) return;
+      final projectBeat =
+          (droppedTimeMs ?? _globalAudioClock.inMicroseconds / 1000) *
+          _tempo /
+          60000;
+      final instruments = preview.parts.map(_midiImportInstrument).toList();
+      final plan = await showMidiImportOptions(
+        context,
+        name: p.basename(path),
+        preview: preview,
+        startBeat: math.max(0, projectBeat),
+        instruments: instruments.map(_instrumentNameFromId).toList(),
+        destinations: {
+          for (final row in _rows)
+            if (_canImportMidiToRow(row)) row.rowId: row.name,
+        },
+        preferredRowId: droppedRowId,
+        canAdoptTempo:
+            preview.bpm == _clampTempo(preview.bpm) &&
+            !preview.hasMapChanges &&
+            (preview.bpm - _tempo).abs() >= 0.0001,
+      );
+      if (plan == null || !mounted) return;
+      await _applyMidiFileImport(preview, plan, instruments);
+    } on MidiFileException catch (error) {
+      if (mounted) _showSmallNotice(error.message);
+    } on AiV3TransactionFailure<void> catch (error) {
+      if (mounted) {
+        _showSmallNotice(
+          error.rollbackIncomplete
+              ? 'MIDI import failed and recovery was incomplete. Check the arrangement before saving.'
+              : 'MIDI import failed. The arrangement was restored.',
+        );
+      }
+      unawaited(CrashReportingService.instance.captureException(error));
+    } catch (_) {
+      if (mounted) _showSmallNotice('Could not open the MIDI file.');
+    } finally {
+      _midiFileBusy = false;
+    }
+  }
+
+  bool _canImportMidiToRow(TimelineRow row) =>
+      row.isInstrumentLane &&
+      row.instrumentId.trim().isNotEmpty &&
+      !_instrumentIdUsesExternalPlugin(row.instrumentId) &&
+      _findInstrumentSpecById(row.instrumentId) != null;
+
+  String _midiImportInstrument(MidiFilePart part) {
+    final program = part.program ?? 0;
+    final choices = switch (program) {
+      _ when part.channel == 10 => [
+        'sfz.virtuosity.mixroom_drum_kit',
+        kPreferredDrumKitInstrumentId,
+        'mixroom.drum_808_starter',
+      ],
+      >= 32 && <= 39 => ['mixroom.sub_bass', 'mixroom.mellow_sub'],
+      >= 40 && <= 51 => ['mixroom.soft_pad', 'mixroom.vanilla_poly'],
+      >= 24 && <= 31 => ['sfz.guitar.steel_acoustic'],
+      >= 16 && <= 23 => ['mixroom.house_organ'],
+      _ => [kPreferredPianoInstrumentId, 'mixroom.warm_keys'],
+    };
+    return [...choices, 'mixroom.basic_synth'].firstWhere(
+      (id) =>
+          _findInstrumentSpecById(id) != null &&
+          _canUseInstrumentForCurrentPlan(id),
+    );
+  }
+
+  Future<void> _applyMidiFileImport(
+    MidiFilePreview preview,
+    MidiImportOptions options,
+    List<String> instruments,
+  ) async {
+    final selected = options.partIndices;
+    final targetId = options.destinationRowId;
+    final previousTempo = _tempo;
+    final tempo = options.adoptTempo ? preview.bpm : previousTempo;
+    final startMs = options.startBeat * 60000 / tempo;
+
+    void validate() {
+      if (!mounted || !_canImportMidiFile || _tempo != previousTempo) {
+        throw const MidiFileException(
+          'The project changed. Try importing again.',
+        );
+      }
+      if (selected.any(
+        (i) =>
+            (options.startBeat + preview.parts[i].endBeat) * 60 / tempo > 28800,
+      )) {
+        throw const MidiFileException(
+          'The MIDI extends past the supported arrangement length.',
+        );
+      }
+      if (targetId == null && !_canAddRows(selected.length)) {
+        throw const MidiFileException(
+          'There is not enough room for the selected MIDI tracks.',
+        );
+      }
+      if (targetId != null) {
+        final target = _rowIndexForId(targetId);
+        if (selected.length != 1 ||
+            !_isValidRowIndex(target) ||
+            !_canImportMidiToRow(_rows[target])) {
+          throw const MidiFileException(
+            'Choose a compatible instrument track.',
+          );
+        }
+        final part = preview.parts[selected.single];
+        // Compare in beats so a requested tempo change does not change the result.
+        final endBeat = options.startBeat + part.endBeat;
+        if (_audioTracks.any(
+          (clip) =>
+              clip.rowId == targetId &&
+              clip.offset * _tempo / 60 < endBeat - 1e-8 &&
+              (clip.offset + _clipTimelineDurationSec(clip)) * _tempo / 60 >
+                  options.startBeat + 1e-8,
+        )) {
+          throw const MidiFileException(
+            'Choose an empty position or import to new tracks.',
+          );
+        }
+      }
+    }
+
+    validate();
+    _updateMidiImportApplying(true);
+    try {
+      if (_isPlaying) await _pausePlayback();
+      await _projectAutosaveCoordinator.flush();
+      validate();
+      _projectAutosaveCoordinator.suspend();
+      final imported = <(AudioTrack, MidiFilePart, int, String, Duration)>[];
+      try {
+        await const AiV3LocalTransaction<EditorUndoAction, void>().run(
+          executeAndCapture: () => _undoManager.captureActions(() async {
+            await JuceAudioEngine.beginGraphMutationBatch();
+            try {
+              if (options.adoptTempo) {
+                final before = _captureProjectTempoSnapshot();
+                try {
+                  await _applyProjectTempoChange(tempo, recordUndo: true);
+                } catch (_) {
+                  await _applyProjectTempoSnapshot(before);
+                  rethrow;
+                }
+              }
+              for (final index in selected) {
+                if (!mounted || !_allowProjectMutation()) {
+                  throw const ProjectAccessDenied();
+                }
+                final part = preview.parts[index];
+                var rowId = targetId;
+                if (rowId == null) {
+                  final instrument = instruments[index];
+                  final name = part.name;
+                  final create = RowCreateUndoAction(
+                    previousSelectedRowId: _isValidRowIndex(_selectedRow)
+                        ? _rowIdAt(_selectedRow)
+                        : null,
+                    persistedDescriptor: {
+                      'name': name,
+                      'midi': true,
+                      'instrumentId': instrument,
+                      'position': 'end',
+                      'referenceRowId': null,
+                    },
+                    createRow: (preferredId) => _createAiRow(
+                      name: name,
+                      midi: true,
+                      instrumentId: instrument,
+                      position: 'end',
+                      referenceRowId: null,
+                      preferredRowId: preferredId,
+                    ),
+                    deleteRow: _deleteAiCreatedRow,
+                    applySelection: _applyRowSelectionUndoState,
+                  );
+                  await _undoManager.execute(create);
+                  rowId = create.currentRowId;
+                }
+                final row = _rowIndexForId(rowId);
+                if (!_isValidRowIndex(row) ||
+                    !_canImportMidiToRow(_rows[row])) {
+                  throw StateError('midi_import_destination_changed');
+                }
+                final lane = _rows[row];
+                final trim = Duration(
+                  microseconds: (part.endBeat * 60000000 / tempo).ceil(),
+                );
+                final action = AddMidiClipAction(
+                  addMidiClip:
+                      ({
+                        required instrumentId,
+                        required instrumentName,
+                        required instrumentParams,
+                        required midiNotes,
+                        required row,
+                        required timeMs,
+                        trimEndRequested,
+                      }) => _addMidiTrack(
+                        instrumentId: instrumentId,
+                        instrumentName: instrumentName,
+                        instrumentParams: instrumentParams,
+                        midiNotes: midiNotes,
+                        row: row,
+                        timeMs: timeMs,
+                        trimEndRequested: trimEndRequested,
+                        label: part.name,
+                        strictInstrumentLane: true,
+                        notifyUi: false,
+                        startWaveform: false,
+                        updateProjectDuration: false,
+                      ),
+                  tracks: _audioTracks,
+                  restoreTrack: _addClipFromUndoPayload,
+                  instrumentId: lane.instrumentId,
+                  instrumentName: lane.instrumentName.isEmpty
+                      ? _instrumentNameFromId(lane.instrumentId)
+                      : lane.instrumentName,
+                  instrumentParams: lane.instrumentParams,
+                  midiNotes: [
+                    for (final note in part.notes)
+                      note.copy(newId: const Uuid().v4()),
+                  ],
+                  row: row,
+                  timeMs: startMs,
+                  trimEnd: trim,
+                  onRemove: _syncRemovedClipFadesAfterUndo,
+                );
+                await _undoManager.execute(action);
+                if (!action.didChange) {
+                  throw StateError('midi_import_clip_failed');
+                }
+                imported.add((
+                  _audioTracks.last,
+                  part,
+                  rowId,
+                  lane.instrumentId,
+                  trim,
+                ));
+              }
+            } finally {
+              await JuceAudioEngine.endGraphMutationBatch();
+            }
+          }),
+          verify: () async {
+            if (!mounted ||
+                !_allowProjectMutation() ||
+                imported.length != selected.length ||
+                (_tempo - tempo).abs() > 0.0001) {
+              return false;
+            }
+            for (final entry in imported) {
+              final clip = entry.$1;
+              final nativeSeconds = await _runWithAndroidEngineCriticalSection(
+                () => JuceAudioEngine.getTrackDuration(clip.engineClipId),
+              );
+              if (!nativeSeconds.isFinite ||
+                  nativeSeconds <= 0 ||
+                  (nativeSeconds - _clipTimelineDurationSec(clip)).abs() >
+                      0.001) {
+                return false;
+              }
+            }
+            if (!mounted || !_allowProjectMutation()) return false;
+            return imported.every((entry) {
+              final (clip, part, rowId, instrument, trim) = entry;
+              return _audioTracks.contains(clip) &&
+                  clip.isMidi &&
+                  clip.engineClipId >= 0 &&
+                  clip.rowId == rowId &&
+                  clip.instrumentId == instrument &&
+                  clip.label == part.name &&
+                  clip.trimEnd == trim &&
+                  (clip.offset - startMs / 1000).abs() < 1e-8 &&
+                  clip.midiNotes.length == part.notes.length &&
+                  Iterable<int>.generate(part.notes.length).every((index) {
+                    final actual = clip.midiNotes[index];
+                    final expected = part.notes[index];
+                    return actual.pitch == expected.pitch &&
+                        actual.startBeat == expected.startBeat &&
+                        actual.lengthBeats == expected.lengthBeats &&
+                        actual.velocity == expected.velocity &&
+                        actual.midiChannel == expected.midiChannel &&
+                        actual.midiProgram == expected.midiProgram &&
+                        actual.midiFilePpq == expected.midiFilePpq;
+                  });
+            });
+          },
+          observe: () async => [],
+          rollback: (action) => action.undo(),
+          rollbackAll: _undoEditorActionsInReverse,
+          commit: (actions) async {
+            final compound = CompoundUndoAction(
+              'Import MIDI file',
+              actions,
+              batchGraphMutations: true,
+              atomicRedo: true,
+            );
+            await _undoManager.addWithoutExecute(compound);
+            if (_undoManager.lastAction != compound) {
+              throw StateError('midi_import_commit_failed');
+            }
+          },
+        );
+      } finally {
+        _projectAutosaveCoordinator.resume();
+      }
+      if (!mounted) return;
+      _updateOverallDurationIfNeeded();
+      _scheduleProjectAutosave();
+      _showSmallNotice(
+        L10n.translateWithParams(context, 'Imported {count} MIDI parts.', {
+          'count': selected.length.toString(),
+        }),
+      );
+    } finally {
+      _updateMidiImportApplying(false);
+    }
+  }
+
+  Future<void> _exportMidiFile() async {
+    if (!_canExportMidiFile || _midiFileBusy) return;
+    if (!_audioTracks.any((clip) => clip.isMidi && clip.midiNotes.isNotEmpty)) {
+      _showSmallNotice('The project has no MIDI notes to export.');
+      return;
+    }
+    _midiFileBusy = true;
+    try {
+      final clipIndex = _timelinePrimarySelectedClipIndex;
+      final selected = clipIndex >= 0 && clipIndex < _audioTracks.length
+          ? _audioTracks[clipIndex]
+          : null;
+      final rowId = _isValidRowIndex(_selectedRow)
+          ? _rowIdAt(_selectedRow)
+          : null;
+      final scope = await showEditorGlassDialog<_MidiExportScope>(
+        context: context,
+        builder: (dialogContext) => buildMidiFileDialog(
+          title: 'Export MIDI file',
+          content: const Text('Choose which MIDI notes to export.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            if (selected != null &&
+                selected.isMidi &&
+                selected.midiNotes.isNotEmpty)
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, _MidiExportScope.clip),
+                child: const Text('Selected clip'),
+              ),
+            if (_audioTracks.any(
+              (clip) =>
+                  clip.rowId == rowId &&
+                  clip.isMidi &&
+                  clip.midiNotes.isNotEmpty,
+            ))
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, _MidiExportScope.track),
+                child: const Text('Selected track'),
+              ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _MidiExportScope.project),
+              child: const Text('Project'),
+            ),
+          ],
+        ),
+      );
+      if (scope == null || !mounted || !_canExportMidiFile) return;
+
+      final tracks = <MidiExportTrack>[];
+      var melodicChannel = 0;
+      const channels = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16];
+      for (final row in _rows) {
+        final clips = <MidiExportClip>[];
+        for (final clip in _audioTracks) {
+          if (!clip.isMidi ||
+              clip.rowId != row.rowId ||
+              clip.midiNotes.isEmpty ||
+              (scope == _MidiExportScope.clip && clip != selected) ||
+              (scope == _MidiExportScope.track && clip.rowId != rowId)) {
+            continue;
+          }
+          final sourceBeatsPerSecond = _resolvedClipSourceTempoBpm(clip) / 60;
+          clips.add(
+            MidiExportClip(
+              offsetBeat: clip.offset * _tempo / 60,
+              trimStartBeat:
+                  clip.trimStart.inMicroseconds / 1e6 * sourceBeatsPerSecond,
+              trimEndBeat:
+                  clip.trimEnd.inMicroseconds / 1e6 * sourceBeatsPerSecond,
+              notes: clip.midiNotes
+                  .map((note) => note.copy())
+                  .toList(growable: false),
+            ),
+          );
+        }
+        if (clips.isEmpty) continue;
+        final drumKit = _isMidiExportDrumKit(row.instrumentId);
+        tracks.add(
+          MidiExportTrack(
+            name: row.name,
+            defaultChannel: drumKit
+                ? 10
+                : channels[melodicChannel++ % channels.length],
+            clips: clips,
+          ),
+        );
+      }
+      final bytes = await buildStandardMidiFile(
+        tracks,
+        bpm: _tempo,
+        numerator: _timeSignatureNumerator,
+        denominator: _timeSignatureDenominator,
+      );
+      if (!mounted || !_canExportMidiFile) return;
+      final name = ExportSaveDialog.buildSuggestedFileName(
+        baseName: _projectName,
+        extension: 'mid',
+      );
+      final saved = await _saveMidiExport(bytes, name);
+      if (saved && mounted) _showSmallNotice('MIDI file exported.');
+    } on MidiFileException catch (error) {
+      if (mounted) _showSmallNotice(error.message);
+    } catch (_) {
+      if (mounted) {
+        _showSmallNotice(
+          'Could not save the MIDI file. Check the destination and its permissions.',
+        );
+      }
+    } finally {
+      _midiFileBusy = false;
+    }
+  }
+
+  bool _isMidiExportDrumKit(String instrumentId) {
+    final spec = _findInstrumentSpecById(instrumentId);
+    return spec?['category'] == 'drum' ||
+        instrumentId == 'mixroom.drum_808_starter' ||
+        instrumentId.contains('drum_kit') ||
+        instrumentId == 'sfz.fischer.tr_808';
+  }
+
+  Future<bool> _saveMidiExport(Uint8List bytes, String name) async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      final directory = await (await getTemporaryDirectory()).createTemp(
+        'mixroom-midi-',
+      );
+      try {
+        final source = await File(p.join(directory.path, name))
+            .writeAsBytes(bytes, flush: true);
+        if (!mounted || !_canExportMidiFile) return false;
+        final saved = await _runFilePickerRequest(
+          () => ExportSaveDialog.saveExportedFile(
+            sourceFilePath: source.path,
+            suggestedFileName: name,
+            propagateFailure: true,
+          ),
+        );
+        return saved != null && saved.isNotEmpty;
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    }
+
+    var path = await _runFilePickerRequest(
+      () => FilePicker.platform.saveFile(
+        dialogTitle: 'Export MIDI file',
+        fileName: name,
+        type: FileType.custom,
+        allowedExtensions: midiFileExtensions,
+        lockParentWindow: true,
+      ),
+    );
+    if (path == null || path.isEmpty || !mounted || !_canExportMidiFile) {
+      return false;
+    }
+    if (p.extension(path).isEmpty) path = '$path.mid';
+    if (!isStandardMidiPath(path)) {
+      throw const MidiFileException('Use a .mid or .midi file name.');
+    }
+    final exists = await File(path).exists();
+    if (!mounted || !_canExportMidiFile) return false;
+    if (exists) {
+      final confirmed = await showEditorGlassDialog<bool>(
+        context: context,
+        builder: (dialogContext) => buildMidiFileDialog(
+          title: 'Replace MIDI file?',
+          content: Text(p.basename(path!)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Replace'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || !_canExportMidiFile) return false;
+    }
+    await writeStandardMidiFile(path, bytes, overwrite: exists);
+    return true;
+  }
+}

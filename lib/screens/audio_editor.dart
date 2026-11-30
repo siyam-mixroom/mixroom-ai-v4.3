@@ -1,4 +1,6 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/helpers/standard_midi_file.dart';
+import 'package:mixroom/widgets/midi_file_import_dialog.dart';
 import 'package:mixroom/ai/chat_wait_label.dart';
 import 'package:mixroom/widgets/ai_chat_request_feedback.dart';
 import 'package:mixroom/helpers/editor_text_entry.dart';
@@ -287,6 +289,8 @@ import 'package:record/record.dart';
 import 'package:mixroom/widgets/sample_browser_panel.dart';
 import 'package:mixroom/widgets/export_success_preview_player.dart';
 import 'package:crypto/crypto.dart' as crypto;
+
+part 'audio_editor_midi_files.dart';
 
 @visibleForTesting
 bool shouldMidiClipLabelFollowInstrument({
@@ -8530,6 +8534,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'Audio is temporarily unavailable. Please try again.';
   StreamSubscription<DesktopFileDragEvent>? _desktopFinderDropSub;
   SampleDragData? _finderSampleDragData;
+  bool _midiFileBusy = false;
+  bool _midiImportApplying = false;
+
+  void _updateMidiImportApplying(bool active) {
+    if (mounted) setState(() => _midiImportApplying = active);
+  }
+
   String? _finderSampleDragDurationPath;
   bool _midiDevicePollBusy = false;
   Map<String, String> _knownMidiDevicesById = <String, String>{};
@@ -11539,7 +11550,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _performEditorUndo() async {
     if (!_allowProjectMutation()) return;
-    if (_v3ExecutionInProgress) return;
+    if (_v3ExecutionInProgress || _midiImportApplying) return;
     await _commitPendingProjectTempoUndo();
     final action = await _undoManager.undo();
     if (action != null && _producerDataMode) {
@@ -11589,7 +11600,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _performEditorRedo() async {
     if (!_allowProjectMutation()) return;
-    if (_v3ExecutionInProgress) return;
+    if (_v3ExecutionInProgress || _midiImportApplying) return;
     await _commitPendingProjectTempoUndo();
     final action = await _undoManager.redo();
     if (action != null && _producerDataMode) {
@@ -12161,7 +12172,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return true;
     }
 
-    if (_v3ExecutionInProgress) {
+    if (_v3ExecutionInProgress || _midiImportApplying) {
       if (_desktopMidiHeldKeys.isNotEmpty) {
         unawaited(_releaseAllDesktopMidiNotes());
       }
@@ -23174,6 +23185,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           actions,
           batchGraphMutations:
               _commandBool(command, 'batchGraphMutations') ?? false,
+          atomicRedo: _commandBool(command, 'atomicRedo') ?? false,
         );
       case 'clipPresenceAdd':
       case 'clipPresenceDelete':
@@ -35497,6 +35509,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double? crossfade,
     List<AutomationPoint>? automation,
     bool rowAlreadyEnsured = false,
+    bool strictInstrumentLane = false,
     bool notifyUi = true,
     bool updateProjectDuration = true,
     bool startWaveform = true,
@@ -35522,16 +35535,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    if (!rowAlreadyEnsured) {
+    if (strictInstrumentLane &&
+        (!_isValidRowIndex(row) ||
+            !_rows[row].isInstrumentLane ||
+            _rows[row].instrumentId != instrumentId)) {
+      return;
+    }
+    if (!strictInstrumentLane && !rowAlreadyEnsured) {
       if (!await _ensureRowIndexExists(row)) return;
       await _ensureRowExistsForClipInsertion();
     }
-    final safeRow = await _ensureInstrumentLaneForMidiClip(
-      row: _rowCount == 0 ? 0 : row.clamp(0, _rowCount - 1).toInt(),
-      instrumentId: instrumentId,
-      instrumentName: instrumentName,
-      instrumentParams: instrumentParams,
-    );
+    final safeRow = strictInstrumentLane
+        ? row
+        : await _ensureInstrumentLaneForMidiClip(
+            row: _rowCount == 0 ? 0 : row.clamp(0, _rowCount - 1).toInt(),
+            instrumentId: instrumentId,
+            instrumentName: instrumentName,
+            instrumentParams: instrumentParams,
+          );
     if (safeRow < 0) return;
     final safeTimeMs = math.max(0.0, timeMs);
     final rowId = _rowIdAt(safeRow);
@@ -35909,6 +35930,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         engineClipId,
         allowReuse: allowEngineClipIdReuse,
       );
+      if (strictInstrumentLane && !allowEngineClipIdReuse) {
+        throw _EditorUndoCaptureRollbackException(
+          StateError('midi_clip_admission_rollback_failed'),
+        );
+      }
     }
   }
 
@@ -39869,21 +39895,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleDesktopFinderDragHover(DesktopFileDragEvent event) {
-    if (!event.hasAudio || event.location == null) {
-      if (!event.hasAudio) {
-        _clearDesktopFinderDragPreview();
-      }
+    final file = event.hasAudio
+        ? event.audioItems.first
+        : _canImportMidiFile
+        ? event.midiItems.firstOrNull
+        : null;
+    if (file == null || event.location == null) {
+      _clearDesktopFinderDragPreview();
       return;
     }
 
-    final firstAudio = event.audioItems.first;
     final existing = _finderSampleDragData;
-    if (existing == null || existing.filePath != firstAudio.path) {
+    if (existing == null || existing.filePath != file.path) {
       _finderSampleDragData = SampleDragData(
-        filePath: firstAudio.path,
-        label: p.basename(firstAudio.path),
+        filePath: file.path,
+        label: p.basename(file.path),
+        isMidiFile: file.isMidi,
       );
-      unawaited(_resolveFinderSampleDragDuration(firstAudio.path));
+      if (file.isAudio) unawaited(_resolveFinderSampleDragDuration(file.path));
     }
 
     if (!_sampleDragActive) {
@@ -39936,6 +39965,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final dragData = _finderSampleDragData;
     _clearDesktopFinderDragPreview();
 
+    final location = event.location;
+    final midiItems = event.midiItems.toList();
+    final midiPlacement = location == null || midiItems.isEmpty
+        ? null
+        : _timelineController.placementForExternalSampleDrop(
+            location,
+            data: SampleDragData(
+              filePath: midiItems.first.path,
+              label: p.basename(midiItems.first.path),
+              isMidiFile: true,
+            ),
+          );
+    final midiRow = midiPlacement?.row;
+    final midiRowId = midiRow != null && _isValidRowIndex(midiRow)
+        ? _rowIdAt(midiRow)
+        : null;
+
     SampleDropPlacement? placement;
     if (event.location != null && event.hasAudio) {
       placement = _timelineController.placementForExternalSampleDrop(
@@ -39949,16 +39995,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
-    if (placement != null && !placement.allowed) {
-      await _handleDesktopFinderDropBatch(event.items, skipAudio: true);
-      return;
-    }
-
     await _handleDesktopFinderDropBatch(
       event.items,
       dropRow: placement?.row,
       dropTimeMs: placement?.startMs,
+      skipAudio: placement?.allowed == false,
     );
+    if (midiPlacement == null || !midiPlacement.allowed) return;
+    for (final item in midiItems) {
+      if (!mounted || !_canImportMidiFile) return;
+      await _importMidiFile(
+        droppedPath: item.path,
+        droppedRowId: midiRowId,
+        droppedTimeMs: midiPlacement.startMs,
+      );
+    }
   }
 
   Future<void> _handleDesktopFinderDropBatch(
@@ -42420,6 +42471,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (action == 'audio') {
       await _pickAndInsertAudioTrack();
+      return;
+    }
+    if (action == 'import_midi') {
+      await _importMidiFile();
       return;
     }
     if (action == 'capture_deck') {
@@ -49581,6 +49636,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     ),
                                   ),
                                 ),
+                                if (_midiFilesSupported)
+                                  EditorPopupButton(
+                                    key: const ValueKey('editor_export_midi'),
+                                    onPressed: _canExportMidiFile
+                                        ? () async {
+                                            await _closeProjectSettings();
+                                            if (mounted) await _exportMidiFile();
+                                          }
+                                        : null,
+                                    child: Text(L10n.translate(context, 'Export MIDI file')),
+                                  ),
                                 const SizedBox(height: 10),
                               ],
                               if (show(ProjectSettingsSection.audio) &&
@@ -77918,10 +77984,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _insertAiFailureSystemText(summary);
       return;
     }
-    if (_v3ExecutionInProgress) {
+    if (_v3ExecutionInProgress || _midiImportApplying) {
       final summary = L10n.translate(
         context,
-        'Another AI change is still being applied. Please wait for it to finish.',
+        _midiImportApplying
+            ? 'MIDI import is in progress. Please wait for it to finish.'
+            : 'Another AI change is still being applied. Please wait for it to finish.',
       );
       _monitorAiApply('skipped', summary);
       _insertAiFailureSystemText(summary);
@@ -86803,7 +86871,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         errorMessage: 'This editor cannot run $missing.',
       );
     }
-    if (!_allowProjectMutation() || _v3ExecutionInProgress) {
+    if (!_allowProjectMutation() ||
+        _v3ExecutionInProgress ||
+        _midiImportApplying) {
       return aiAgentCommandResult(
         batchId: batchId,
         ok: false,
@@ -93265,12 +93335,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   List<MidiNote> _cloneMidiNotesForNewClip(List<MidiNote> notes) {
     return notes
         .map(
-          (note) => MidiNote(
-            id: 'midi_${DateTime.now().microsecondsSinceEpoch}_${const Uuid().v4()}',
-            pitch: note.pitch,
-            startBeat: note.startBeat,
-            lengthBeats: note.lengthBeats,
-            velocity: note.velocity,
+          (note) => note.copy(
+            newId: 'midi_${DateTime.now().microsecondsSinceEpoch}_${const Uuid().v4()}',
           ),
         )
         .toList(growable: false);
@@ -93983,18 +94049,45 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _showRowLimitReachedNotice();
       return false;
     }
-    final rowId = await JuceAudioEngine.addRow(
-      instrumentRow.name,
-      iconId: instrumentRow.iconId,
-      preferredRowId: preferredRowId,
-    );
-    if (rowId < 0) return false;
-    await _applyRowsToEditorState(
-      <TimelineRow>[..._rows, instrumentRow.copyWith(rowId: rowId)],
-      refreshAutomationTargets: false,
-      syncClipRows: false,
-    );
-    return true;
+    int? addedId;
+    try {
+      final rowId = await createEditorRowAtomically(
+        createNativeRow: () => JuceAudioEngine.addRow(
+          instrumentRow.name,
+          iconId: instrumentRow.iconId,
+          preferredRowId: preferredRowId,
+        ),
+        applyCreatedRow: (id) async {
+          if (_rowIndexForId(id) >= 0) {
+            throw StateError('row_create_identity_collision');
+          }
+          addedId = id;
+          await _applyRowsToEditorState(
+            <TimelineRow>[..._rows, instrumentRow.copyWith(rowId: id)],
+            refreshAutomationTargets: false,
+            syncClipRows: false,
+          );
+          if (_rowIndexForId(id) < 0) {
+            throw StateError('row_create_result_missing');
+          }
+        },
+        removeNativeRow: (id) async =>
+            id == addedId && await JuceAudioEngine.removeRow(id),
+        restorePreviousState: () => _applyRowsToEditorState(
+          _rows.where((row) => row.rowId != addedId).toList(),
+          refreshAutomationTargets: false,
+          syncClipRows: false,
+        ),
+        reconcileFromEngine: () =>
+            _reloadRowsFromEngine(refreshAutomationTargets: false),
+      );
+      return rowId >= 0;
+    } on StateError catch (error) {
+      if (error.message.startsWith('row_create_rollback_failed:')) {
+        throw _EditorUndoCaptureRollbackException(error);
+      }
+      rethrow;
+    }
   }
 
   Future<bool> _insertInstrumentLaneImpl(
@@ -97694,12 +97787,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                     selectedGroupRowCount,
                                                 rowGroupingSelectionMode:
                                                     _rowGroupingSelectionMode,
+                                                showMidiImport:
+                                                    _midiFilesSupported,
                                               );
                                           IconData addMenuActionIcon(
                                             String id,
                                           ) {
                                             switch (id) {
                                               case 'instrument':
+                                              case 'import_midi':
                                                 return Icons.piano;
                                               case 'group_rows':
                                                 return canGroupRows
@@ -97817,6 +97913,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                                       canGroupRows,
                                                                 )
                                                               : null,
+                                                          enabled:
+                                                              addMenuActions[index].id !=
+                                                                  'import_midi' ||
+                                                              _canImportMidiFile,
                                                           plainSurface:
                                                               addMenuUsesAnchoredDesktopStyle,
                                                           onTap: () {
@@ -98717,6 +98817,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           ),
                         _buildProgressIndicator(),
                         _buildAiBatchProcessingOverlay(),
+                        if (_midiImportApplying)
+                          const Positioned.fill(
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                ModalBarrier(
+                                  dismissible: false,
+                                  color: Colors.black54,
+                                ),
+                                CircularProgressIndicator(
+                                  semanticsLabel: 'Importing MIDI',
+                                ),
+                              ],
+                            ),
+                          ),
                         if (!_isViewOnly &&
                             _chatExpanded &&
                             !_v3ExecutionInProgress)
@@ -101785,7 +101900,12 @@ class EditorUndoManager extends ChangeNotifier {
     if (_redo.isEmpty) return null;
     final entry = _redo.removeLast();
     final a = entry.action;
-    await a.redo();
+    try {
+      await a.redo();
+    } catch (_) {
+      if (a is CompoundUndoAction && a.atomicRedo) _redo.add(entry);
+      rethrow;
+    }
     _undo.add(entry);
     _lastAction = a;
     notifyListeners();
@@ -105987,11 +106107,13 @@ class CompoundUndoAction extends EditorUndoAction {
   final String _description;
   final List<EditorUndoAction> actions;
   final bool batchGraphMutations;
+  final bool atomicRedo;
 
   CompoundUndoAction(
     this._description,
     this.actions, {
     this.batchGraphMutations = false,
+    this.atomicRedo = false,
   });
 
   @override
@@ -106013,6 +106135,7 @@ class CompoundUndoAction extends EditorUndoAction {
       'description': _description,
       'actions': commands,
       if (batchGraphMutations) 'batchGraphMutations': true,
+      if (atomicRedo) 'atomicRedo': true,
     };
   }
 
@@ -106031,8 +106154,20 @@ class CompoundUndoAction extends EditorUndoAction {
 
   @override
   Future<void> redo() => _run(() async {
-    for (final a in actions) {
-      await a.redo();
+    final completed = <EditorUndoAction>[];
+    try {
+      for (final action in actions) {
+        await action.redo();
+        if (atomicRedo) {
+          if (!action.didChange) throw StateError('compound_redo_incomplete');
+          completed.add(action);
+        }
+      }
+    } catch (_) {
+      if (completed.isNotEmpty) {
+        await _undoEditorActionsInReverse(completed);
+      }
+      rethrow;
     }
   });
 

@@ -70,20 +70,31 @@ class MidiNote {
   double lengthBeats;
   double velocity; // 0..1
 
+  // Original interchange metadata. Playback still uses the row's instrument.
+  final int? midiChannel; // 1..16
+  final int? midiProgram; // 0..127
+  final int? midiFilePpq;
+
   MidiNote({
     required this.id,
     required this.pitch,
     required this.startBeat,
     required this.lengthBeats,
     required this.velocity,
+    this.midiChannel,
+    this.midiProgram,
+    this.midiFilePpq,
   });
 
-  MidiNote copy() => MidiNote(
-        id: id,
+  MidiNote copy({String? newId}) => MidiNote(
+        id: newId ?? id,
         pitch: pitch,
         startBeat: startBeat,
         lengthBeats: lengthBeats,
         velocity: velocity,
+        midiChannel: midiChannel,
+        midiProgram: midiProgram,
+        midiFilePpq: midiFilePpq,
       );
 
   Map<String, dynamic> toJson() => {
@@ -92,15 +103,26 @@ class MidiNote {
         'startBeat': startBeat,
         'lengthBeats': lengthBeats,
         'velocity': velocity,
+        if (midiChannel != null) 'midiChannel': midiChannel,
+        if (midiProgram != null) 'midiProgram': midiProgram,
+        if (midiFilePpq != null) 'midiFilePpq': midiFilePpq,
       };
 
   static MidiNote fromJson(Map<String, dynamic> json) {
+    int? optionalInt(String key, int minimum, int maximum) {
+      final value = json[key];
+      return value is int && value >= minimum && value <= maximum ? value : null;
+    }
+
     return MidiNote(
       id: (json['id'] as String?) ?? '',
       pitch: (json['pitch'] as num?)?.toInt() ?? 60,
       startBeat: (json['startBeat'] as num?)?.toDouble() ?? 0.0,
       lengthBeats: (json['lengthBeats'] as num?)?.toDouble() ?? 1.0,
       velocity: ((json['velocity'] as num?)?.toDouble() ?? 0.8).clamp(0.0, 1.0),
+      midiChannel: optionalInt('midiChannel', 1, 16),
+      midiProgram: optionalInt('midiProgram', 0, 127),
+      midiFilePpq: optionalInt('midiFilePpq', 1, 32767),
     );
   }
 }

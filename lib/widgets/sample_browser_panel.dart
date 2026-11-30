@@ -21,11 +21,13 @@ class SampleDragData {
   final String filePath;
   final String label;
   final Duration? duration;
+  final bool isMidiFile;
 
   const SampleDragData({
     required this.filePath,
     required this.label,
     this.duration,
+    this.isMidiFile = false,
   });
 }
 
