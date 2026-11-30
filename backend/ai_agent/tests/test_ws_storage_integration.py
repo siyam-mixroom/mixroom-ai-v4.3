@@ -35,7 +35,7 @@ from ai_agent.workers import runner
 from ai_agent.workers.worker import Worker
 from fake_daw import FakeDaw
 
-from .hosted_acceptance_report import artifact, hosted_report
+from .hosted_acceptance_report import artifact, hosted_report, run_termination
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("AI_AGENT_WS_STORAGE_TESTS") != "1",
@@ -943,7 +943,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     if midi_capture:
         path = Path(midi_capture)
         assert path.is_absolute()
-        if scenario in _V21_REQUESTS:
+        if scenario in _V21_REQUESTS or os.environ.get("AI_AGENT_NATIVE_MIDI_PILOT") == "1":
             path = path / scenario
             await asyncio.to_thread(path.mkdir)
             midi_capture = str(path)
@@ -1183,6 +1183,9 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                     "native_waveform_reports": [item["waveform"] for item in peak_query_reports if item["waveform"]],
                     "model_calls": len(calls), "input_tokens": run.input_tokens, "output_tokens": run.output_tokens,
                     "estimated_cost_usd": run.cost_usd, "native_exit_code": result,
+                    "termination": {"reason": run_termination(run.status, run.current_node,
+                                                               (run.terminal_frame or {}).get("text") or "",
+                                                               (run.error or {}).get("code"))},
                     "calls": [{field: getattr(call, field) for field in ("provider", "model", "role", "latency_ms",
                                "input_tokens", "output_tokens", "cost_usd")} for call in calls],
                 }
@@ -1201,9 +1204,13 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             if hosted_case in {"vlog", "cinematic"}:
                 target = 120 if hosted_case == "vlog" else 30
                 assert production.get("status") == "completed" and placement.get("complete"), report
-                assert abs(placement["duration_seconds"] - target) <= max(2.0, target * .04), report
+                tolerance = max(2.0, target * .04)
+                assert abs(placement["duration_seconds"] - target) <= tolerance, report
                 assert placement["verified_parts"] == placement["required_parts"] > 0, report
-                assert (report["audio_coverage"] or {}).get("audible_windows", 0) > 0, report
+                coverage = report["audio_coverage"] or {}
+                assert coverage.get("scope") == "contiguous_windows", report
+                assert len(coverage["windows"]) == coverage["audible_windows"] == coverage["expected_windows"] > 0, report
+                assert abs(coverage["rendered_seconds"] - target) <= tolerance, report
             elif hosted_case == "house":
                 assert production.get("status") == "completed" and placement.get("complete"), report
                 roles = {part["role"] for part in placement.get("parts", [])
@@ -1230,6 +1237,12 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 decision = refinement.get("decision")
                 hosted_details["task_outcome"] = decision if decision in {"safe_no_change", "unsupported"} else "failed"
                 assert decision == "verified_applied", report
+                changes = refinement["musical_evidence"]["changed_notes"]
+                assert changes and all(
+                    change["before"] != change["candidate"]
+                    and {**change["candidate"], "velocity": change["before"]["velocity"]} == change["before"]
+                    for change in changes
+                ), report
                 edit, = [item for item in command_receipts if item["run_id"] == run_id and item["ok"]]
                 choice, = [item for item in approval if item["run_id"] == run_id]
                 assert await delivery.receipt(run_id, edit["batch_id"]) is not None

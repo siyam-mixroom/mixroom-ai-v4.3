@@ -381,11 +381,16 @@ void main() {
         final originalNotes = (before['midi_notes'] as List).cast<Map>();
         final revisedNotes = (after['midi_notes'] as List).cast<Map>();
         expect(originalNotes, hasLength(8));
+        expect(revisedNotes, hasLength(originalNotes.length));
         expect(revisedNotes.take(4), originalNotes.take(4));
-        expect(revisedNotes.where((note) => !originalNotes.contains(note)), hasLength(2));
+        final changedAccents = <int>[];
         for (var index = 0; index < originalNotes.length; index++) {
+          if (revisedNotes[index]['velocity'] != originalNotes[index]['velocity']) {
+            changedAccents.add(index);
+          }
           expect({...revisedNotes[index], 'velocity': originalNotes[index]['velocity']}, originalNotes[index]);
         }
+        expect(changedAccents, hasLength(2));
         expect({...after, 'midi_notes': originalNotes}, before);
         expect(afterClips.singleWhere((clip) => clip['kind'] == 'audio'),
             beforeClips.singleWhere((clip) => clip['kind'] == 'audio'));
