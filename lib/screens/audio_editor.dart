@@ -8824,6 +8824,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final Map<String, DateTime> _dawPanelOpenedAt = <String, DateTime>{};
   bool _feedbackSubmissionInFlight = false;
   final TextEditingController _chatTextController = TextEditingController();
+  List<AiAgentMidiReference> _midiReferenceDraft = const [];
+  DateTime? _midiReferenceDraftExpires;
   late final InstrumentClassifier _classifier;
   late final SpleeterStemSeparator _spleeterStemSeparator;
   final FocusNode _chatFocusNode = FocusNode();
@@ -86227,6 +86229,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _submitAiAgentPrompt(
     String userText, {
     String? displayText,
+    List<AiAgentMidiReference> references = const [],
   }) async {
     if (_isThinking) return false;
     final conversationId = aiAgentConversationId(_ensureAiAgentConversationSessionId());
@@ -86235,6 +86238,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!mounted || _isThinking) return false;
       if (await session.hasSavedRun(conversationId)) {
         if (!mounted || _isThinking) return false;
+        if (references.isNotEmpty) {
+          _showSmallNotice('Finish the active request before sending these references.');
+          return false;
+        }
         _queueAiAgentFollowUp(userText);
         final ok = await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
         if (ok) unawaited(_sendAiAgentFollowUps());
@@ -86247,7 +86254,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _reportAiChatFailure(error, stackTrace, stage: 'ai_agent_recovery');
       return false;
     }
-    final ok = await _runAiAgentTurn(userText, displayText: displayText);
+    final ok = await _runAiAgentTurn(userText, displayText: displayText, references: references);
     unawaited(_sendAiAgentFollowUps());
     return ok;
   }
@@ -86271,6 +86278,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? displayText,
     bool bubbleShown = false,
     String? resumedConversation,
+    List<AiAgentMidiReference> references = const [],
   }) async {
     _aiAgentStatusPhase = null;
     _aiAgentTaskPlan = null;
@@ -86286,12 +86294,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     try {
       session = await _ensureAiAgentSession();
       if (!_isChatFlowActive(chatFlowId)) return false;
+      if (!_midiReferenceDraftIsCurrent(references)) {
+        throw const AiAgentException('An attached MIDI reference changed. Remove it and attach a current clip.');
+      }
       final reply = resumedConversation != null
           ? await session.resume(resumedConversation)
           : await session.send(
               userText,
               conversationId: conversationId,
-              selection: _aiAgentSelection(),
+              selection: _aiAgentSelection(references),
             );
       final completion = session.lastCompletion;
       if (completion != null) {
@@ -86402,7 +86413,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       .map(AiAgentCompletion.fromJson).toList()
     ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
-  Map<String, dynamic>? _aiAgentSelection() {
+  Map<String, dynamic>? _aiAgentSelection(List<AiAgentMidiReference> references) {
     final primary = _timelinePrimarySelectedClipIndex;
     final clipIds = <String>[
       for (final index in <int>[primary, ..._timelineSelectedClipIndices])
@@ -86413,7 +86424,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       rowId: _selectedRow >= 0 && _selectedRow < _rows.length
           ? _rows[_selectedRow].rowId
           : null,
-      clipIds: clipIds,
+      clipIds: references.isEmpty ? clipIds : references.map((clip) => clip.clipId).toList(),
+      references: references,
+      referenceRevision: references.isEmpty ? null : _freshAiV3StateFingerprint(),
       playheadBeat: _globalAudioClock.inMilliseconds * _tempo / 60000.0,
     );
   }
@@ -89707,6 +89720,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _submitBottomChatPrompt() async {
     if (!_allowProjectMutation()) return;
     final text = _chatTextController.text.trim();
+    final references = _midiReferenceDraft;
+    if (text.isNotEmpty && references.isNotEmpty) {
+      if (!_midiReferenceDraftIsCurrent(references)) {
+        _showSmallNotice('An attached MIDI reference changed or expired. Remove it before sending.');
+        return;
+      }
+      if (_isThinking || _aiAgentTurnRunning || _aiAgentChoice != null) {
+        _showSmallNotice('Finish the active request before sending these references.');
+        return;
+      }
+      if (await _submitAiAgentPrompt(text, references: references) &&
+          mounted && identical(_midiReferenceDraft, references)) {
+        if (_chatTextController.text.trim() == text) _chatTextController.clear();
+        _removeMidiReferenceDraft();
+      }
+      return;
+    }
     if (text.isNotEmpty &&
         _aiAgentTurnRunning &&
         (_aiAgentChoice == null || _aiAgentChoice!.isCompleted)) {
@@ -90901,6 +90931,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       agentModeLabel: LlmConfig.aiAgentEnabled ? 'Agent' : null,
       sendsFollowUps: LlmConfig.aiAgentEnabled && _aiAgentTurnRunning,
     );
+    if (_midiReferenceDraft.isNotEmpty) {
+      chatBar = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InputChip(
+            label: Text(_midiReferenceDraft.length == 1
+                ? '1 MIDI reference' : '${_midiReferenceDraft.length} MIDI references'),
+            onDeleted: _isThinking ? null : _removeMidiReferenceDraft,
+          ),
+          chatBar,
+        ],
+      );
+    }
     if (_aiChatConnection.offline || _aiChatConnection.restored) {
       chatBar = Stack(
         clipBehavior: Clip.none,

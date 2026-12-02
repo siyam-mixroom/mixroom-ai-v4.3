@@ -84,6 +84,27 @@ def harmony_problem(harmony: dict[str, Any], project: dict[str, Any]) -> str | N
     return None
 
 
+def bound_midi_references(selection: dict[str, Any], project_id: str,
+                         snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate the submitted reference scope against the exact DAW revision."""
+    if not snapshot.get("state_digest") or snapshot["state_digest"] != selection.get("reference_revision"):
+        raise ValueError("The project changed after attaching MIDI references.")
+    clips = {clip["clip_id"]: clip for clip in snapshot.get("clips") or []}
+    references = selection["references"]
+    if len({reference["clip_id"] for reference in references}) != len(references):
+        raise ValueError("Attach distinct MIDI clips.")
+    for reference in references:
+        clip = clips.get(reference["clip_id"], {})
+        start, length = clip.get("start_beat"), clip.get("length_beats")
+        left, right = (reference["range"][field] for field in ("start_beat", "end_beat"))
+        if (reference["project_id"] != project_id or reference.get("read_only") is not True
+                or clip.get("kind") != "midi" or not clip.get("note_count")
+                or not isinstance(start, (int, float)) or not isinstance(length, (int, float))
+                or not start - .008 <= left < right <= start + length + .008):
+            raise ValueError("An attached MIDI reference is no longer available in this project.")
+    return references
+
+
 def resolve_references(brief: dict[str, Any], args: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     rows = {row["row_id"]: row for row in snapshot.get("rows") or [] if row.get("row_id") is not None}
     clips = {clip["clip_id"]: clip for clip in snapshot.get("clips") or [] if clip.get("clip_id")}
@@ -221,14 +242,19 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         return (target.get("clip_id") == clip["clip_id"] or
                 ("row_id" in target and target["row_id"] == clip.get("row_id")))
 
+    selection = snapshot.get("selection") or {}
+    bindings = {reference["clip_id"]: reference for reference in selection.get("references") or []}
+
     def clip_role(clip: dict[str, Any]) -> str | None:
         row = rows.get(clip.get("row_id"), {})
-        role = str(row.get("musical_role") or row.get("role") or "").lower()
+        binding_role = bindings.get(clip["clip_id"], {}).get("role")
+        role = str(binding_role if binding_role not in (None, "unspecified") else
+                   row.get("musical_role") or row.get("role") or "").lower()
         if role in {"kick", "snare", "hat", "hats", "percussion"} or "drum_kit" in str(row.get("instrument_id")):
             return "drums"
         return role or None
 
-    selected_ids = (snapshot.get("selection") or {}).get("clip_ids") or []
+    selected_ids = selection.get("clip_ids") or []
     candidates = [clip for clip in clips if overlaps(clip) or clip["clip_id"] in selected_ids
                   or any(related(clip, item) for item in relationships)]
     candidates.sort(key=lambda clip: (
@@ -252,9 +278,19 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         role = clip_role(clip)
         reference_only = not overlaps(clip)
         origin = clip["start_beat"]
-        part = describe_part(notes, role=role, start_beat=clip["start_beat"], length_beats=clip["length_beats"],
-                             project_window=(origin, origin + min(length, clip["length_beats"])) if reference_only else (left, right),
-                             clip_id=clip["clip_id"], detailed=bool(brief.get("song_direction")))
+        window = (origin, origin + min(length, clip["length_beats"])) if reference_only else (left, right)
+        if binding := bindings.get(clip["clip_id"]):
+            span = binding["range"]
+            window = (span["start_beat"], span["end_beat"])
+            notes = [note.model_copy(update={"start_beat": max(note.start_beat, window[0] - origin),
+                                            "length_beats": min(note.end_beat, window[1] - origin)
+                                            - max(note.start_beat, window[0] - origin)})
+                     for note in notes if note.start_beat + origin < window[1] and note.end_beat + origin > window[0]]
+            if not notes:
+                unavailable += 1
+                continue
+        part = describe_part(notes, role=role, start_beat=origin, length_beats=clip["length_beats"],
+                             project_window=window, clip_id=clip["clip_id"], detailed=bool(brief.get("song_direction")))
         part["reference_only"] = reference_only
         part["requested_relations"] = [item["relation"] for item in requested if related(clip, item)]
         measured.append(clip)
