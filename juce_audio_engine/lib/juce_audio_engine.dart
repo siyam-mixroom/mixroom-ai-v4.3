@@ -1574,6 +1574,9 @@ class JuceAudioEngine {
     bool analysisWithProjectHistory = false,
     int? isolatedRowGainId,
     double? isolatedRowGainUi,
+    bool wholeSongMasterAnalysis = false,
+    double? isolatedMasterGainUi,
+    int? renderBudgetMs,
   }) async {
     try {
       final result = await _ch.invokeMethod<String>(
@@ -1593,6 +1596,10 @@ class JuceAudioEngine {
           if (analysisDurationSeconds != null)
             'analysisDurationSeconds': analysisDurationSeconds,
           if (analysisWithProjectHistory) 'analysisWithProjectHistory': true,
+          if (wholeSongMasterAnalysis) 'wholeSongMasterAnalysis': true,
+          if (isolatedMasterGainUi != null)
+            'isolatedMasterGainUi': isolatedMasterGainUi,
+          if (renderBudgetMs != null) 'renderBudgetMs': renderBudgetMs,
           if (isolatedRowGainId != null && isolatedRowGainUi != null) ...{
             'isolatedRowGainId': isolatedRowGainId,
             'isolatedRowGainUi': isolatedRowGainUi,

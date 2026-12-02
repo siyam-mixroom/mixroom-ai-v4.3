@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import '../ai_gain_units.dart';
 import 'ai_v3_midi_boundary.dart';
 
 import '../../helpers/timeline_tempo_mapping.dart';
@@ -1081,6 +1082,19 @@ class AiV3CommandPreparer {
           label = 'Adjust ${resolved.label} by ${args['delta_db']} dB';
           verifiedLabel =
               'Adjusted ${resolved.label} by ${args['delta_db']} dB';
+          break;
+        case 'project.set_master_gain_db':
+          commandActions.add(
+            AssistantAction(type: 'v3_mix_actions', data: {
+              'command_id': command.commandId,
+              'actions': [MixAction('set_master_gain', {
+                'mode': 'set',
+                'value': rowGainDbToUi((args['gain_db'] as num).toDouble()),
+              }).toJson()],
+            }),
+          );
+          label = 'Apply verified master gain';
+          verifiedLabel = label;
           break;
         case 'row.set_gain_db':
           final resolved = resolveRowCommandTarget();
@@ -4835,6 +4849,10 @@ class AiV3CommandPreparer {
       receipts: List<Map<String, dynamic>>.unmodifiable(receipts),
       executionPolicy: aiV3ExecutionPolicyForCommandTypes(
         preparedPlan.commands.map((command) => command.type),
+        policies: const {
+          ...aiV3ExecutionPolicyByCommandType,
+          'project.set_master_gain_db': AiV3ExecutionPolicy.autoApply,
+        },
       ),
       preview: <String>[
         preparedPlan.userMessage,

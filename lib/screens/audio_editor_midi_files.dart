@@ -39,6 +39,14 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _projectAccessError == null &&
       _pendingSharedAccessReduction == null;
 
+  bool get _canPrepareMidiReference =>
+      LlmConfig.aiAgentEnabled &&
+      _canMutateProject &&
+      !_isThinking &&
+      !_aiAgentTurnRunning &&
+      _aiAgentSession?.hasActiveTurn != true &&
+      _chatTextController.text.trim().isEmpty;
+
   Future<void> _importMidiFile({
     String? droppedPath,
     int? droppedRowId,
@@ -74,6 +82,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             if (_canImportMidiToRow(row)) row.rowId: row.name,
         },
         preferredRowId: droppedRowId,
+        canPrepareAiReference: _canPrepareMidiReference,
         canAdoptTempo:
             preview.bpm == _clampTempo(preview.bpm) &&
             !preview.hasMapChanges &&
@@ -368,6 +377,18 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       }
       if (!mounted) return;
       _updateOverallDurationIfNeeded();
+      if (options.prepareAiReference && imported.length == 1) {
+        final reference = imported.single.$1;
+        // Let the timeline reconcile the inserted clip before selecting it.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !_canPrepareMidiReference ||
+              !_audioTracks.contains(reference)) {
+            return;
+          }
+          _prepareImportedMidiReference(reference);
+        });
+      }
       _scheduleProjectAutosave();
       _showSmallNotice(
         L10n.translateWithParams(context, 'Imported {count} MIDI parts.', {
@@ -377,6 +398,30 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     } finally {
       _updateMidiImportApplying(false);
     }
+  }
+
+  void _prepareImportedMidiReference(AudioTrack clip) {
+    final prompt = L10n.translate(
+      context,
+      'Use the selected imported MIDI clip as a read-only reference. Create '
+      'one complementary instrument clip on a new track at the same position. '
+      'Keep the imported clip and its notes unchanged.',
+    );
+    _chatTextController.value = TextEditingValue(
+      text: prompt,
+      selection: TextSelection.collapsed(offset: prompt.length),
+    );
+    setState(() {
+      _restoreAiV3ClipSelection(
+        selectedClipIds: [clip.clipId],
+        primaryClipId: clip.clipId,
+        selectedRowId: clip.rowId,
+      );
+      _chatExpanded = true;
+      _chatInputActive = true;
+    });
+    _setDawPanelVisible('chat_panel', true);
+    _setDawPanelVisible('chat_input', true);
   }
 
   Future<void> _exportMidiFile() async {

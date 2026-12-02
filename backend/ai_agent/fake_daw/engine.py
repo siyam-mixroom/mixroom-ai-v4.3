@@ -26,6 +26,7 @@ CONTRACTS = Path(__file__).resolve().parent.parent / "contracts"
 # The shipping editor (lib/ai_agent/ai_agent_protocol.dart) has no handler for
 # these yet. Tests that need one pass it in extra_commands.
 NOT_ADVERTISED = frozenset({
+    "project.set_master_gain_db",
     "effect.ensure_hosted_plugin", "midi.import_file", "project.duplicate", "project.export",
     "project.set_key", "project.set_time_signature",
 })

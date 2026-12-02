@@ -6235,6 +6235,9 @@ public:
         bool preserveRealtimePlayback{false};
         int isolatedRowGainId{-1};
         double isolatedRowGainUi{2.0};
+        bool wholeSongMasterAnalysis{false};
+        double isolatedMasterGainUi{-1.0};
+        int renderBudgetMs{0};
         // Trim leading project silence from an offline artifact while keeping
         // the source clip's absolute placement in its caller.
         double timelineStartSeconds{0.0};

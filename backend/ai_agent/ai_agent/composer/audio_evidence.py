@@ -8,8 +8,10 @@ from typing import Any
 
 _BANDS = ("low", "lowmid", "mid", "high")
 PEAK_TRIAL_QUERY = "analysis.peak_trial"
+WHOLE_SONG_PEAK_QUERY = "analysis.whole_song_peak"
+MASTER_GAIN_COMMAND = "project.set_master_gain_db"
 MIDI_TRIAL_QUERY = "analysis.midi_trial"
-ANALYSIS_QUERIES = frozenset({"analysis.clip", "analysis.rows", "analysis.master", PEAK_TRIAL_QUERY, MIDI_TRIAL_QUERY})
+ANALYSIS_QUERIES = frozenset({"analysis.clip", "analysis.rows", "analysis.master", PEAK_TRIAL_QUERY, MIDI_TRIAL_QUERY, WHOLE_SONG_PEAK_QUERY})
 
 
 def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: str | None,
@@ -26,6 +28,9 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
         config = "juce_isolated_row_trim_pcm16_v1"
     elif target == MIDI_TRIAL_QUERY:
         config = "juce_isolated_midi_pcm16_v2"
+    elif target == WHOLE_SONG_PEAK_QUERY:
+        config = "juce_whole_song_master_pcm16_v1"
+    max_seconds = 140.01 if target == WHOLE_SONG_PEAK_QUERY else 30.01
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -45,7 +50,7 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
                 or re.fullmatch(r"[0-9a-f]{64}", digest) is None
                 or not isinstance(rate, int) or not 8000 <= rate <= 192000 or rate != data.get("pcm_sample_rate")
                 or channels not in (1, 2) or channels != data.get("pcm_channels")
-                or not isinstance(frames, int) or not 0 < frames <= 30.01 * rate or duration is None
+                or not isinstance(frames, int) or not 0 < frames <= max_seconds * rate or duration is None
                 or abs(frames / rate - duration) > .004
                 or not isinstance(loudness, dict) or not isinstance(loudness.get("evaluator"), str)
                 or not loudness["evaluator"].startswith("ffmpeg version ")
@@ -65,6 +70,14 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
             if window := args.get("range"):
                 if abs(window["start_beat"] - range_beats[0]) > 1e-6 or abs(window["end_beat"] - range_beats[1]) > 1e-6:
                     continue
+        if target == WHOLE_SONG_PEAK_QUERY and (
+            not args or args.get("expected_state_digest") != revision or rate != 48000 or channels != 2
+            or range_beats[0] != 0 or report.get("pcm_layout") != "stereo_lr"
+            or args.get("gain_db") != report.get("trial_gain_db")
+            or not all(_hash(report.get(key)) for key in ("protected_fingerprint", "render_fingerprint", "pcm_sha256"))
+            or _finite(report.get("observed_gain_db")) is None
+        ):
+            continue
         if target == MIDI_TRIAL_QUERY and (
             not args or args.get("expected_state_digest") != revision or args.get("clip_id") != report.get("trial_clip_id")
             or report.get("trial_candidate") is not (args.get("notes") is not None)

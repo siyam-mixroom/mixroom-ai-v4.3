@@ -66,9 +66,13 @@ class AiAgentWaveformEvaluator {
     required double durationSeconds,
     required int sampleRate,
     required String configuration,
+    bool wholeSong = false,
+    AiAgentRenderBudget? budget,
   }) async {
     if (!enabled(gateway)) return null;
+    if (budget?.stopped == true) return null;
     Process? process;
+    Timer? guard;
     try {
       final child = process = await Process.start(
         _python,
@@ -84,6 +88,7 @@ class AiAgentWaveformEvaluator {
           '$endBeat',
           '--ffmpeg',
           _ffmpeg,
+          if (wholeSong) ...['--max-seconds', '141'],
         ],
         includeParentEnvironment: false,
         environment: const {
@@ -91,6 +96,14 @@ class AiAgentWaveformEvaluator {
           'OPENBLAS_NUM_THREADS': '1',
         },
       );
+      if (budget != null) {
+        guard = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+          if (budget.stopped) {
+            timer.cancel();
+            child.kill();
+          }
+        });
+      }
       final lines = child.stdout.transform(utf8.decoder);
       final response = lines.fold(StringBuffer(), (output, chunk) {
         if (output.length + chunk.length > 24000) {
@@ -99,11 +112,15 @@ class AiAgentWaveformEvaluator {
         }
         return output..write(chunk);
       });
-      final results = await Future.wait<dynamic>([
-        child.exitCode,
-        child.stderr.drain<void>(),
-        response,
-      ]).timeout(const Duration(seconds: 30));
+      final results =
+          await Future.wait<dynamic>([
+            child.exitCode,
+            child.stderr.drain<void>(),
+            response,
+          ]).timeout(
+            budget == null ? const Duration(seconds: 30) : budget.remaining,
+          );
+      if (budget?.stopped == true) return null;
       if (results[0] != 0) {
         debugPrint('Local waveform meter failed with exit ${results[0]}.');
         return null;
@@ -117,6 +134,7 @@ class AiAgentWaveformEvaluator {
             endBeat: endBeat,
             durationSeconds: durationSeconds,
             sampleRate: sampleRate,
+            wholeSong: wholeSong,
           )) {
         debugPrint(
           'Local waveform meter returned an incompatible render report.',
@@ -130,7 +148,16 @@ class AiAgentWaveformEvaluator {
       );
       return null;
     } finally {
-      process?.kill();
+      guard?.cancel();
+      if (process != null) {
+        process.kill();
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } on TimeoutException {
+          process.kill(ProcessSignal.sigkill);
+          await process.exitCode;
+        }
+      }
     }
   }
 }
@@ -142,6 +169,7 @@ bool aiAgentWaveformMatches(
   required double endBeat,
   required double durationSeconds,
   required int sampleRate,
+  bool wholeSong = false,
 }) {
   final range = report['range_beats'];
   final frames = report['frames'];
@@ -153,16 +181,44 @@ bool aiAgentWaveformMatches(
       report['version'] == 'native-wave-audio-1' &&
       report['project_revision'] == revision &&
       report['sample_rate'] == sampleRate &&
-      (channels == 1 || channels == 2) &&
+      (channels == 2 || (!wholeSong && channels == 1)) &&
       range is List &&
       range.length == 2 &&
       range[0] == startBeat &&
       range[1] == endBeat &&
       frames is int &&
       frames > 0 &&
-      (frames / sampleRate - durationSeconds).abs() <= .004 &&
+      frames / sampleRate >= durationSeconds - .004 &&
+      frames / sampleRate <= durationSeconds + (wholeSong ? 20.004 : .004) &&
       hash is String &&
       RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) &&
       loudness is Map &&
       loudness['evaluator'] is String;
+}
+
+/// One deadline covers both the JUCE clone render and its local meter.
+class AiAgentRenderBudget {
+  AiAgentRenderBudget(this.limit, this.cancelled);
+
+  final Duration limit;
+  final bool Function() cancelled;
+  final Stopwatch _clock = Stopwatch()..start();
+
+  Duration get remaining => limit - _clock.elapsed;
+  bool get stopped => remaining.inMilliseconds <= 0 || cancelled();
+
+  Timer watchNative(File output) {
+    final marker = File('${output.path}.cancel');
+    return Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      if (stopped) {
+        timer.cancel();
+        // Only touch the private directory owned by the current render.
+        try {
+          marker.writeAsBytesSync(const [1]);
+        } on FileSystemException {
+          // The independent native deadline still bounds this render.
+        }
+      }
+    });
+  }
 }

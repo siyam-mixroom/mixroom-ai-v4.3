@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import math
+from time import monotonic
 from typing import Any
 
 from ..bridge.daw_bridge import DawBridge
-from .audio_evidence import PEAK_TRIAL_QUERY
+from ..config import get_settings
+from .audio_evidence import MASTER_GAIN_COMMAND, PEAK_TRIAL_QUERY, WHOLE_SONG_PEAK_QUERY
 from .technical_audio import compare_peak_safety
 
 
@@ -53,3 +55,69 @@ async def choose_peak_trim(bridge: DawBridge, args: dict[str, Any], seen_steerin
         return {"ok": False, "error": "stale_state"}
     return {"ok": True, "proposal": {"row_id": row_id, "gain_db": chosen}, "baseline": baseline,
             "trial": trial, "revision_before": revision, "snapshot": snapshot}
+
+
+def supports_whole_song_peak(manifest: dict[str, Any]) -> bool:
+    settings = get_settings()
+    return (settings.composer_whole_song_peak_enabled and bool((manifest.get("access") or {}).get("can_mutate"))
+            and MASTER_GAIN_COMMAND in manifest.get("commands", [])
+            and {WHOLE_SONG_PEAK_QUERY, "project.snapshot"} <= set(manifest.get("queries") or []))
+
+
+async def render_whole_song_peak(bridge: DawBridge, revision: str, gain: float | None, *, deadline: float) -> dict[str, Any]:
+    remaining = min(get_settings().composer_whole_song_render_seconds, deadline - monotonic() - 1.)
+    if remaining < .1:
+        raise TimeoutError
+    response = await bridge.query(WHOLE_SONG_PEAK_QUERY, {
+        "expected_state_digest": revision, "gain_db": gain, "budget_ms": int(remaining * 1000),
+    }, timeout_s=remaining + 1.)
+    waveform = (response.get("analysis") or {}).get("waveform") if isinstance(response, dict) else None
+    if not isinstance(waveform, dict) or not waveform.get("scope") or waveform.get("project_revision") != revision:
+        return {}
+    return {key: waveform[key] for key in (
+        "version", "project_revision", "range_beats", "sample_rate", "frames", "channels", "scope", "query_id", "run_id",
+        "render_config", "sha256", "pcm_sha256", "protected_fingerprint", "render_fingerprint", "observed_gain_db", "trial_gain_db", "loudness",
+    ) if key in waveform}
+
+
+async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering: list[str], *, deadline: float) -> dict[str, Any]:
+    original = await render_whole_song_peak(bridge, revision, None, deadline=deadline)
+    levels = original.get("loudness") or {}
+    peak, loudness, gain = levels.get("true_peak_dbtp"), levels.get("integrated_lufs"), original.get("observed_gain_db")
+    if not isinstance(peak, (int, float)) or not isinstance(loudness, (int, float)) or not isinstance(gain, (int, float)):
+        return {"decision": "render_unavailable"}
+    if peak <= -1.:
+        return {"decision": "already_meets_ceiling", "baseline": original}
+    minimum = round(max(.25, peak + 1.1), 2)
+    trims = tuple(dict.fromkeys((minimum, .9))) if minimum <= .9 else ()
+    for trim in trims[:get_settings().composer_whole_song_peak_candidates]:
+        if gain - trim < -60:
+            break
+        if await bridge.steering(seen_steering):
+            return {"decision": "steered"}
+        chosen = round(gain - trim, 4)
+        trial = await render_whole_song_peak(bridge, revision, chosen, deadline=deadline)
+        if not trial or trial.get("protected_fingerprint") != original.get("protected_fingerprint"):
+            return {"decision": "render_unavailable", "baseline": original}
+        verdict = compare_peak_safety(original, trial, expected_revisions=(revision, revision))
+        if verdict["choose"] == "trial" and trial["pcm_sha256"] != original["pcm_sha256"]:
+            return {"decision": "approval_required", "baseline": original, "candidate": trial,
+                    "proposal": {"gain_db": chosen, "candidate_fingerprint": trial["render_fingerprint"]},
+                    "revision_before": revision}
+    return {"decision": "no_verified_improvement", "baseline": original}
+
+
+async def verify_whole_song_peak(bridge: DawBridge, trial: dict[str, Any], revision: str, *, deadline: float) -> dict[str, Any]:
+    final = await render_whole_song_peak(bridge, revision, None, deadline=deadline)
+    candidate = trial["candidate"]
+    gain = final.get("observed_gain_db")
+    if not final:
+        return {"decision": "applied_verification_unavailable"}
+    # Same protected MIDI and routing, exact fader, same render configuration,
+    # and identical PCM with the candidate frozen before approval.
+    matched = (isinstance(gain, (int, float)) and abs(gain - trial["proposal"]["gain_db"]) <= .001
+               and all(final.get(key) == candidate.get(key) for key in (
+                   "protected_fingerprint", "render_fingerprint", "pcm_sha256", "range_beats", "sample_rate", "frames", "channels", "render_config")))
+    valid = compare_peak_safety(trial["baseline"], final, expected_revisions=(trial["revision_before"], revision))
+    return {"decision": "verified_applied" if matched and valid["choose"] == "trial" else "applied_verification_mismatch",
+            "final": final}

@@ -7,6 +7,7 @@ import json
 import math
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import wave
@@ -146,14 +147,21 @@ def artifact_hash(path: Path) -> str:
         raise ValueError("The audio artifact exceeds the local evaluation limit.")
     return hashlib.sha256(content).hexdigest()
 
+def _stop_meter(signum: int, _frame: Any) -> None:
+    # Raising unwinds subprocess.run, which terminates and reaps its FFmpeg child.
+    raise SystemExit(128 + signum)
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _stop_meter)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wav", type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--beats", type=float, nargs=2, required=True)
     parser.add_argument("--ffmpeg")
+    parser.add_argument("--max-seconds", type=int, default=45)
     args = parser.parse_args()
-    print(json.dumps(measure_wav(args.wav, revision=args.revision, range_beats=tuple(args.beats), ffmpeg_path=args.ffmpeg), allow_nan=False))
+    print(json.dumps(measure_wav(args.wav, revision=args.revision, range_beats=tuple(args.beats), ffmpeg_path=args.ffmpeg, max_seconds=args.max_seconds), allow_nan=False))
 
 
 if __name__ == "__main__":

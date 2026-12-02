@@ -297,6 +297,8 @@ class AiAgentSession {
 
   bool get hasActiveTurn => _turn != null && !_turn!.isCompleted;
 
+  bool get queryActive => hasActiveTurn && !_closed && !_cancelled && !_finishing;
+
   bool get canSteerActiveRun => _runState == 'running' && _canSendSteering;
 
   bool get _canSendSteering =>
