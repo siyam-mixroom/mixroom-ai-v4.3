@@ -377,10 +377,17 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       }
       if (!mounted) return;
       _updateOverallDurationIfNeeded();
-      if (options.prepareAiReference &&
-          imported.length == 1 &&
-          _canPrepareMidiReference) {
-        _prepareImportedMidiReference(imported.single.$1);
+      if (options.prepareAiReference && imported.length == 1) {
+        final reference = imported.single.$1;
+        // Let the timeline reconcile the inserted clip before selecting it.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !_canPrepareMidiReference ||
+              !_audioTracks.contains(reference)) {
+            return;
+          }
+          _prepareImportedMidiReference(reference);
+        });
       }
       _scheduleProjectAutosave();
       _showSmallNotice(
