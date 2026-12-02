@@ -993,6 +993,9 @@ async def confirm(state: AgentState) -> dict[str, Any]:
                 "I built the arrangement and verified the approved pitch repair in its rendered window. "
                 "The pitch edit is available in Undo."
             )
+        elif verification.get("applied"):
+            production["status"] = "partial"
+            production.pop("verified_revision", None)
         update.update(production_outcome=production, stop=True, result_text=update.get(
             "result_text", "The arrangement is saved. I couldn't verify the proposed pitch repair."))
     if applied.get("snapshot_text") is not None:
