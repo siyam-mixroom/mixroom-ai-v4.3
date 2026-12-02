@@ -21,8 +21,6 @@ async def choose_phrase_ending(bridge: DawBridge, manifest: dict[str, Any], clip
                                seen_steering: list[str]) -> dict[str, Any]:
     snapshot = await bridge.snapshot("essential")
     revision = snapshot.get("state_digest")
-    if isinstance(request, HarmonicRepair) and request.revision != revision:
-        return refused("stale", "project_or_request_changed", render_attempts=0)
     project = snapshot.get("project") or {}
     tempo, meter = project.get("tempo_bpm"), project.get("meter")
     clip = next((item for item in snapshot.get("clips") or [] if item.get("clip_id") == clip_id), {})
@@ -350,7 +348,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
             **({"diagnosis": diagnosis} if diagnosis is not None else {}), "objective": request.objective, "musical_evidence": evidence,
             "observed": {"editable_range": list(edit), "render_range": list(window), "context_start_beat": 0,
                          "reference_coverage": references, "source_notes": len(original)},
-            "constraints": request.model_dump()["preservation"], "editable": request.editable,
+            "constraints": request.preservation.model_dump(), "editable": list(request.editable),
             "evidence_limits": ["musical heuristics", "no human preference measurement", "bounded release tail"],
             "baseline": render_evidence(baseline), "candidate": render_evidence(selected), "search": measurements,
             "proposal": {"clip_id": request.clip_id, "notes": accepted_notes}, "length_beats": length,
