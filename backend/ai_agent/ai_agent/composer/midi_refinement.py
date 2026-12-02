@@ -266,6 +266,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
     # Native startup costs up to four seconds plus a partial internal block.
     if window[1] * 60. / tempo > 25.9 or (window[1] - window[0]) * 60. / tempo < .4:
         return refused("unsupported", "context_and_tail_exceed_native_budget", editable_range=list(edit),
+                       **({"diagnosis": diagnosis} if diagnosis is not None else {}),
                        message="MIDI comparisons need the editable range and its release tail within the project's first 25.9 seconds.")
     if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
         return refused("stale", "project_or_request_changed")

@@ -896,11 +896,13 @@ async def _master_with_musical_review(state: GoalState, ctx: dispatch.JobContext
                 return result
             plan = state.get("plan") or {}
             requests = production_repairs(plan, state.get("arrangement_verification") or {}, snapshot)
-            early = [request for request in requests
-                     if request.phrase_range.end_beat * 60 / plan["project"]["tempo_bpm"] + .75 <= 25.9]
-            audition.update(eligible_clips=len(early), arrangement_candidates=len(requests))
+            audible_limit = (25.9 - .75) * plan["project"]["tempo_bpm"] / 60.
+            audition.update(eligible_clips=sum(request.phrase_range.end_beat <= audible_limit for request in requests),
+                            arrangement_candidates=len(requests))
             seen = ctx.meta.get("steering_seen") or []
-            for request in early[:8]:
+            # Late clips can yield bounded symbolic findings even when they
+            # cannot be auditioned and must stay unchanged.
+            for request in requests[:8]:
                 active_clip = request.clip_id
                 comparison = await choose_refinement(ctx.bridge, ctx.manifest, request, seen, deadline=deadline)
                 if diagnosis := comparison.get("diagnosis"):
