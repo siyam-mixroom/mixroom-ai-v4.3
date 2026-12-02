@@ -1,7 +1,12 @@
 """The quality runner uses existing arrangement/bridge behavior and explicit evidence boundaries."""
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+import shutil
+import struct
+import wave
 from collections import Counter
 
 import pytest
@@ -11,7 +16,7 @@ from ai_agent.composer.section_evaluation import section_review
 from ai_agent.evals.composer.flutter_regression import failures
 from ai_agent.evals.composer.quality_benchmark import compare, run_case
 from ai_agent.evals.composer.quality_corpus import load_corpus
-from ai_agent.evals.composer.quality_listening import WEIGHTS, prepare, summarize
+from ai_agent.evals.composer.quality_listening import WEIGHTS, prepare, prepare_hosted, summarize
 from ai_agent.evals.composer.soft_focus import soft_focus_findings
 
 
@@ -106,3 +111,41 @@ def test_listening_rejects_a_native_song_pair_with_saved_solo_routing(tmp_path):
     with pytest.raises(ValueError, match="saved solo routing"):
         prepare(source, output, seed=1)
     assert not output.exists()
+
+
+def test_hosted_listening_rechecks_native_sources_and_blinds_matched_audio(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("requires FFmpeg to normalize and remeasure the disposable listening pair")
+    reports = []
+    for arm, amplitude in (("v3", 4000), ("v4_whole_song", 2500)):
+        report = tmp_path / f"{arm}.json"
+        reports.append(report)
+        report.write_text(json.dumps({"comparison_arm": arm, "request": "Compose a short cue.",
+                                     "technical_completion": "passed", "task_outcome": "success",
+                                     "registry_sha256": "fixture", "fixture_config_sha256": "fixed", "source_sha": "fixed"}))
+        capture = tmp_path / f"{arm}-artifacts" / "listening-evidence"
+        capture.mkdir(parents=True)
+        master = capture / "master.wav"
+        with wave.open(str(master), "wb") as out:
+            out.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+            out.writeframes(b"".join(struct.pack("<hh", sample, sample) for sample in (
+                round(amplitude * math.sin(index * 2 * math.pi * 440 / 48000)) for index in range(48000)
+            )))
+        digest = hashlib.sha256(master.read_bytes()).hexdigest()
+        (capture / "manifest.json").write_text(json.dumps({
+            "version": "juce-full-song-v1", "project_revision": digest, "render_source_sha256": digest,
+            "routing_sha256": digest, "sample_rate": 48000, "channels": 2, "bit_depth": 16, "timeline_seconds": 1.,
+            "takes": [{"kind": kind, "artifact": name, "track_ids": [1], "group_id": None, "start_seconds": 0, "sha256": digest}
+                      for kind, name in (("master", "master.wav"), ("track", "track-1.wav"))],
+        }))
+    packet = tmp_path / "packet"
+    assert prepare_hosted(*reports, packet, seed=199, ffmpeg=ffmpeg).is_file()
+    audience = packet / "audience"
+    manifest = json.loads((audience / "manifest.json").read_text())
+    assert summarize(manifest, [])["status"] == "pending"
+    assert "Composer V4" not in (audience / "manifest.json").read_text()
+    assert all((audience / item["file"]).is_file() for item in manifest["pairs"][0]["audio"].values())
+    master.write_bytes(b"stale")
+    with pytest.raises(ValueError, match="native manifest"):
+        prepare_hosted(*reports, tmp_path / "stale", seed=199, ffmpeg=ffmpeg)

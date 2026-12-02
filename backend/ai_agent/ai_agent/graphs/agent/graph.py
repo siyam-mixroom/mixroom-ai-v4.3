@@ -50,6 +50,7 @@ from .tools import (
     PROJECT_COMPARE,
     REFINE_MIDI,
     REFINE_TRUE_PEAK,
+    REFINE_WHOLE_SONG_PEAK,
     RESUME_PRODUCTION,
     VERIFY_MIDI_REFINEMENT,
     AgentTools,
@@ -91,6 +92,7 @@ class AgentState(TypedDict, total=False):
     receipts: list[dict[str, Any]]
     steering_ids: list[str]
     peak_refinement_attempted: bool
+    whole_song_peak_attempted: bool
     midi_refinement_attempted: bool
     midi_refinement_outcome: dict[str, Any] | None
     midi_verification_retry: dict[str, Any] | None
@@ -150,6 +152,7 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "receipts": [],
         "steering_ids": [],
         "peak_refinement_attempted": False,
+        "whole_song_peak_attempted": False,
         "midi_refinement_attempted": False,
         "midi_refinement_outcome": None,
         "active_run_id": ctx.run_id,
@@ -322,6 +325,15 @@ async def tools(state: AgentState) -> dict[str, Any]:
         outcome = await _run_goal(ctx, record["args"], resume_value=None, goal_thread=record["thread"], continuation=record)
         return {**update, **await _after_goal(state, ctx, first, outcome, args=record["args"], goal_thread=record["thread"]),
                 "productions": (state.get("productions") or 0) + 1, "production_approval": None}
+    if first := next((call for call in calls if call["name"] == REFINE_WHOLE_SONG_PEAK), None):
+        if (len(calls) != 1 or first.get("args") or state.get("whole_song_peak_attempted") or state.get("plan_pending")
+                or operations + 8 > settings.agent_tool_operations
+                or not any(tool.name == REFINE_WHOLE_SONG_PEAK for tool in kit.tools)):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "whole_song_workflow_unavailable_or_budgeted"})}
+        update.update(whole_song_peak_attempted=True, tool_operations=operations + 8)
+        deadline = min(cfg["started"] + settings.agent_turn_timeout_seconds,
+                       time.monotonic() + settings.composer_whole_song_refinement_seconds)
+        return {**update, **await _prepare_whole_song_peak(ctx, first, rounds, deadline=deadline)}
     if first := next((call for call in calls if call["name"] == REFINE_TRUE_PEAK), None):
         if (len(calls) != 1 or state.get("peak_refinement_attempted") or operations + 7 > settings.agent_tool_operations
                 or not any(tool.name == REFINE_TRUE_PEAK for tool in kit.tools)):
@@ -436,6 +448,89 @@ async def tools(state: AgentState) -> dict[str, Any]:
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
+
+
+def _whole_song_approval(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int,
+                         result: dict[str, Any], *, production: bool = False) -> dict[str, Any]:
+    from ...composer.audio_evidence import MASTER_GAIN_COMMAND
+
+    original, trial = (result[key]["loudness"] for key in ("baseline", "candidate"))
+    text = (f"I rendered the whole song twice. The original measured {original['true_peak_dbtp']:.1f} dBTP "
+            f"and {original['integrated_lufs']:.1f} LUFS. The isolated master trim measured "
+            f"{trial['true_peak_dbtp']:.1f} dBTP and {trial['integrated_lufs']:.1f} LUFS. Apply that master gain?")
+    return {"kind": "confirm", "question_id": stable_id(ctx.run_id, f"whole-song-peak:{round_no}"),
+            "prompt": text, "commands": [{"name": MASTER_GAIN_COMMAND, "args": result["proposal"]}],
+            "digest": result["revision_before"], "label": "Apply verified master gain", "round": round_no, "calls": [call],
+            "whole_song_trial": result, "production_peak": production, "expires_ms": int(time.time() * 1000) + 110_000}
+
+
+async def _prepare_whole_song_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
+    from ...composer.peak_refinement import choose_whole_song_peak
+
+    selection = deadline - get_settings().composer_whole_song_render_seconds
+    result: dict[str, Any] = {"decision": "budget_exhausted"}
+    if selection - time.monotonic() > 1:
+        try:
+            async with asyncio.timeout_at(selection):
+                revision = (await ctx.bridge.snapshot("essential")).get("state_digest")
+                if isinstance(revision, str) and revision:
+                    result = await choose_whole_song_peak(ctx.bridge, revision, ctx.meta.get("steering_seen") or [], deadline=selection)
+        except TimeoutError:
+            pass
+        except BridgeError as exc:
+            if await _cancelled(ctx):
+                raise
+            result = {"decision": exc.code}
+    if result.get("proposal"):
+        return {"pending": _whole_song_approval(ctx, call, round_no, result)}
+    return {"messages": _answer_calls([call], {"ok": result["decision"] == "already_meets_ceiling", "applied": False, **result})}
+
+
+async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, Any], *, deadline: float) -> dict[str, Any]:
+    from ...composer.peak_refinement import supports_whole_song_peak, verify_whole_song_peak
+
+    calls = pending["calls"]
+    if (not supports_whole_song_peak(ctx.manifest) or deadline - time.monotonic() < get_settings().composer_whole_song_render_seconds
+            or await _cancelled(ctx)):
+        text = "The master trim was not applied. The original mix is still in the project."
+        return {"messages": _answer_calls(calls, {"ok": False, "applied": False, "message": text}),
+                "receipts": [], "stop": True, "result_text": text}
+    applied = await _apply(ctx, pending, confirmed=True)
+    if not applied["receipts"]:
+        return {**applied, "stop": True, "result_text": "The approved master trim was not applied. The project may have changed while you reviewed it."}
+    revision = applied.get("revision_after")
+    if revision == pending["digest"]:
+        text = "No master gain change was verified."
+        return {**applied, "messages": _answer_calls(calls, {"ok": False, "applied": False, "message": text}),
+                "stop": True, "result_text": text}
+    proof: dict[str, Any] = {"decision": "applied_verification_unavailable"}
+    if revision:
+        try:
+            async with asyncio.timeout_at(deadline):
+                proof = await verify_whole_song_peak(ctx.bridge, pending["whole_song_trial"], revision, deadline=deadline)
+        except (TimeoutError, BridgeError):
+            # The durable receipt remains authoritative even if the read-only verification stops.
+            pass
+    readback = (applied["receipts"][0].get("readback") or {}).get("gain_db")
+    target = pending["whole_song_trial"]["proposal"]["gain_db"]
+    verified = (proof["decision"] == "verified_applied" and isinstance(readback, (int, float))
+                and not isinstance(readback, bool) and abs(readback - target) <= .001)
+    if proof["decision"] == "verified_applied" and not verified:
+        proof["decision"] = "applied_readback_unavailable"
+    if verified:
+        levels = proof["final"]["loudness"]
+        lead = "I built the arrangement and verified the master gain" if pending.get("production_peak") else "I applied and verified the master gain"
+        text = (f"{lead} at {levels['true_peak_dbtp']:.1f} dBTP "
+                f"and {levels['integrated_lufs']:.1f} LUFS. The edit is available in Undo.")
+    else:
+        text = "The master gain was saved. The final native render could not verify the approved comparison. Review the result before keeping it."
+    payload = {"ok": verified, "applied": True, "verified": verified, **proof,
+               "baseline": pending["whole_song_trial"]["baseline"], "candidate": pending["whole_song_trial"]["candidate"],
+               "receipt_ids": [receipt.get("command_id") for receipt in applied["receipts"]], "message": text}
+    return {**applied, "messages": _answer_calls(calls, payload), "stop": True, "result_text": text,
+            "whole_song_verification": {"scope": "whole_song", **{name: payload[name] for name in (
+                "applied", "verified", "decision", "baseline", "candidate", "receipt_ids")},
+                **({"final": proof["final"]} if "final" in proof else {})}}
 
 
 async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
@@ -593,6 +688,9 @@ def _midi_refinement_prompt(result: dict[str, Any]) -> tuple[str, str]:
         "bass_kick": ("Refine bass against the kick", "Bass pitches, note count and the kick reference stay the same."),
         "chord_voicing": ("Refine the chord voicing", "Chord pitch classes, attacks, durations and velocities stay the same."),
     }[objective]
+    if result["musical_evidence"].get("criterion") == "simultaneous_register_overlap_semitone_beats":
+        title = "Separate the registers"
+        preservation += " The pitched reference stays unchanged."
     changed = len(result["musical_evidence"]["changed_note_indices"])
     return title, (f"Apply the compared MIDI variation? {title} with changes to {changed} note(s). {preservation} "
                    "The audio passed the render checks. The musical comparison is heuristic.")
@@ -825,8 +923,12 @@ async def confirm(state: AgentState) -> dict[str, Any]:
     expired = bool(pending.get("midi_trial") and (
         not pending.get("preview_expiry_ms") or time.time() * 1000 >= pending["preview_expiry_ms"]
     ))
+    if pending.get("whole_song_trial"):
+        expired = int(time.time() * 1000) >= pending.get("expires_ms", 0)
     if expired or not is_confirmed(answer):
         text = "The MIDI audition expired. The original is unchanged." if expired else CANCELLED
+        if pending.get("whole_song_trial"):
+            text = "The master trim was not applied. The current arrangement remains in the project."
         declined = {"ok": False, "declined": True, "decision": "stale" if expired else "cancelled", "message": text}
         messages = _answer_calls(pending.get("calls") or [], declined) + [AIMessage(content=text)]
         return {"messages": messages, "pending": None, "stop": True, "result_text": text, "phase": "confirm",
@@ -841,6 +943,11 @@ async def confirm(state: AgentState) -> dict[str, Any]:
             return {"pending": None, **await limit({**state, "budget_reason": budget_reason or "The run reached its time limit."})}
         applied = await _apply(ctx, pending, confirmed=True)
         applied = await _verify_midi_refinement(ctx, pending, applied, deadline=deadline)
+    elif pending.get("whole_song_trial"):
+        settings = get_settings()
+        timeout = settings.agent_production_timeout_seconds if pending.get("production_peak") else settings.agent_turn_timeout_seconds
+        deadline = min(_cfg()["started"] + timeout, time.monotonic() + settings.composer_whole_song_render_seconds + 8.)
+        applied = await _commit_whole_song_peak(ctx, pending, deadline=deadline)
     else:
         applied = await _apply(ctx, pending, confirmed=True)
     update: dict[str, Any] = {
@@ -852,6 +959,12 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         **({"stop": True, "result_text": applied["result_text"]} if applied.get("stop") else {}),
         **({"midi_refinement_outcome": applied["midi_refinement_outcome"]} if applied.get("midi_refinement_outcome") else {}),
     }
+    if pending.get("production_peak") and (verification := applied.get("whole_song_verification")):
+        update["production_outcome"] = {
+            **(state.get("production_outcome") or {}),
+            "audio_verification": verification,
+            **({"status": "completed", "verified_revision": applied["revision_after"]} if verification["verified"] else {}),
+        }
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
@@ -886,6 +999,8 @@ async def produce(state: AgentState) -> dict[str, Any]:
 
 
 def route_after_goal(state: AgentState) -> str:
+    if (state.get("pending") or {}).get("whole_song_trial"):
+        return "confirm"
     return "done" if state.get("stop") else "agent"
 
 
@@ -914,6 +1029,14 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
         payload["answer"] = resume_value
     if continuation is not None:
         payload["resume_production"] = continuation
+    from ...composer.peak_refinement import supports_whole_song_peak
+
+    if supports_whole_song_peak(ctx.manifest):
+        settings = get_settings()
+        ctx.meta["whole_song_selection_deadline"] = min(
+            _cfg()["started"] + settings.agent_production_timeout_seconds,
+            time.monotonic() + settings.composer_whole_song_refinement_seconds,
+        ) - settings.composer_whole_song_render_seconds
     ctx.meta.pop("goal_verified_revision", None)
     goal_ctx = dataclasses.replace(ctx, payload=payload)
     return await _detached(invoke_goal(goal_ctx, resume_value=resume_value))
@@ -953,6 +1076,13 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
         return {"messages": [_tool_message(call, failed)], "pending": None, "plan_pending": None, "phase": "produce"}
     text = (outcome.text or "").strip() or "Done."
     details = dict(outcome.details or {})
+    audio = dict(details.get("audio_verification") or {})
+    if candidate := audio.pop("pending_native_peak", None):
+        details["audio_verification"] = audio
+        if not await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
+            return {"pending": _whole_song_approval(ctx, call, int(state.get("tool_rounds") or 0), candidate, production=True),
+                    "plan_pending": None, "production_record": None, "phase": "produce", "whole_song_peak_attempted": True,
+                    "receipts": list(state.get("receipts") or []) + list(outcome.receipts), "production_outcome": details}
     result = {
         "ok": details.get("status") == "completed",
         **details,
@@ -1263,8 +1393,8 @@ def compile_graph(checkpointer: Any):
     })
     builder.add_edge("ask", "agent")
     builder.add_conditional_edges("confirm", route_after_confirm, {"agent": "agent", "done": END})
-    builder.add_conditional_edges("produce", route_after_goal, {"agent": "agent", "done": END})
-    builder.add_conditional_edges("decide", route_after_goal, {"agent": "agent", "done": END})
+    builder.add_conditional_edges("produce", route_after_goal, {"agent": "agent", "confirm": "confirm", "done": END})
+    builder.add_conditional_edges("decide", route_after_goal, {"agent": "agent", "confirm": "confirm", "done": END})
     return builder.compile(checkpointer=checkpointer)
 
 

@@ -8727,6 +8727,15 @@ juce::String renderOfflineSnapshotToFile(
         return {};
     }
 
+    const bool bounded = options.renderBudgetMs > 0;
+    const auto cancellationFile = outFile.getSiblingFile(outFile.getFileName() + ".cancel");
+    const double deadline = juce::Time::getMillisecondCounterHiRes() + options.renderBudgetMs;
+    const auto stopped = [&] {
+        return bounded && (juce::Time::getMillisecondCounterHiRes() >= deadline || cancellationFile.existsAsFile());
+    };
+    if (stopped() || (bounded && outFile.exists()))
+        return {};
+
     juce::WavAudioFormat format;
     auto stream = std::unique_ptr<juce::FileOutputStream>(outFile.createOutputStream());
     if (!stream)
@@ -8754,8 +8763,9 @@ juce::String renderOfflineSnapshotToFile(
     bool contextBuilt = false;
     const auto buildContext = [&]
     {
-        mixroom::fx::ScopedOfflineTransport analysisClock(options.analysisDurationSeconds > 0.0);
-        if (options.analysisDurationSeconds > 0.0)
+        const bool analysis = options.analysisDurationSeconds > 0.0 || options.wholeSongMasterAnalysis;
+        mixroom::fx::ScopedOfflineTransport analysisClock(analysis);
+        if (analysis)
             mixroom::fx::setGlobalTempoBpm(snapshot.tempoBpm);
         contextBuilt = buildOfflineExportContext(snapshot,
                                                  sampleRate,
@@ -8835,6 +8845,11 @@ juce::String renderOfflineSnapshotToFile(
     int64 written = 0;
     while (rendered < totalRenderSamples)
     {
+        if ((rendered / clampedBlockSize) % 16 == 0 && stopped())
+        {
+            releaseContext();
+            return {};
+        }
         const int samplesThisBlock =
             (int)std::min<int64>((int64)clampedBlockSize, totalRenderSamples - rendered);
         if (buffer.getNumSamples() != samplesThisBlock)
@@ -8877,10 +8892,11 @@ juce::String renderOfflineSnapshotToFile(
         {
             if (options.wavDithering)
                 applyTpdfDither(buffer, bitDepth);
-            writer->writeFromAudioSampleBuffer(
-                buffer,
-                (int)validStartSample,
-                validCount);
+            if (!writer->writeFromAudioSampleBuffer(buffer, (int)validStartSample, validCount))
+            {
+                releaseContext();
+                return {};
+            }
             written += (int64)validCount;
         }
 
@@ -8896,7 +8912,7 @@ juce::String renderOfflineSnapshotToFile(
     if (progressCallback)
         progressCallback(1.0);
     releaseContext();
-    return outFile.getFullPathName();
+    return stopped() ? juce::String{} : outFile.getFullPathName();
 }
 } // namespace
 
@@ -9074,8 +9090,22 @@ double JuceEngine::getExportProgress() const
 juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOptions &rawOptions)
 {
     const auto options = sanitiseExportOptions(rawOptions);
-    const bool isolated = options.isolatedRowGainId >= 0;
-    const bool analysis = options.analysisDurationSeconds > 0.0;
+    const bool rowTrial = options.isolatedRowGainId >= 0;
+    const bool wholeSong = options.wholeSongMasterAnalysis;
+    const bool isolated = rowTrial || wholeSong;
+    const bool analysis = options.analysisDurationSeconds > 0.0 || wholeSong;
+    if (options.renderBudgetMs < 0 || options.renderBudgetMs > 180000)
+        return {};
+    if (wholeSong && (rowTrial || !options.preserveRealtimePlayback || options.dryClipRender ||
+                      options.bypassMasterProcessing || options.bypassGroupProcessing || options.restrictToAudibleClipIds ||
+                      options.timelineStartSeconds != 0.0 || options.analysisDurationSeconds != 0.0 ||
+                      options.analysisWithProjectHistory || options.clipSnapshotJson.isEmpty() ||
+                      options.format != "wav" || options.wavBitDepth != 16 || options.wavDithering ||
+                      options.sampleRate != 48000.0 || options.renderBudgetMs <= 0 ||
+                      !std::isfinite(options.isolatedMasterGainUi) ||
+                      (options.isolatedMasterGainUi != -1.0 && (options.isolatedMasterGainUi < 0.0 || options.isolatedMasterGainUi > 3.0)) ||
+                      isTransportPlaying() || isRecording()))
+        return {};
     if (!std::isfinite(options.analysisDurationSeconds) || options.analysisDurationSeconds < 0.0 ||
         options.analysisDurationSeconds > 30.0 || (analysis && !options.preserveRealtimePlayback))
         return {};
@@ -9083,7 +9113,7 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
             !std::isfinite(options.timelineStartSeconds) ||
             options.timelineStartSeconds + options.analysisDurationSeconds > 26.0))
         return {};
-    if (isolated && (!options.preserveRealtimePlayback || options.bypassMasterProcessing ||
+    if (rowTrial && (!options.preserveRealtimePlayback || options.bypassMasterProcessing ||
                      options.bypassGroupProcessing || options.dryClipRender ||
                      !analysis || (!options.analysisWithProjectHistory && options.timelineStartSeconds != 0.0) ||
                      !std::isfinite(options.isolatedRowGainUi) || options.isolatedRowGainUi < 0.0 ||
@@ -9311,7 +9341,14 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         }
     }
 
-    if (isolated)
+    if (wholeSong)
+    {
+        if (!snapshot.masterGainAutomationPoints.empty())
+            return {};
+        if (options.isolatedMasterGainUi >= 0.0)
+            snapshot.masterGainUi = static_cast<float>(options.isolatedMasterGainUi);
+    }
+    if (rowTrial)
     {
         auto row = std::find_if(snapshot.rows.begin(), snapshot.rows.end(), [&](const auto &item)
                                 { return item.rowId == options.isolatedRowGainId; });
@@ -9365,6 +9402,9 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
             applyBypassMasterProcessingOptions(snapshot);
     }
 
+    const auto contentDuration = getSnapshotEndTimeSeconds(snapshot);
+    if (wholeSong && (!std::isfinite(contentDuration) || contentDuration <= 0.0 || contentDuration > 120.001))
+        return {};
     mixroom::fx::ScopedOfflineTransport transport(analysis);
     mixroom::fx::setGlobalTempoBpm(snapshot.tempoBpm);
     const auto result = renderOfflineSnapshotToFile(
@@ -9372,7 +9412,7 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         outFile,
         options,
         offlineRenderBlockSize,
-        getSnapshotEndTimeSeconds(snapshot),
+        contentDuration,
         formatManager,
         pluginFormatManager,
         pluginList,

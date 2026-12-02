@@ -8,7 +8,7 @@ from ..bridge.daw_bridge import DawBridge
 from .audio_evidence import MIDI_TRIAL_QUERY
 from .models import MidiNote
 from .refine import vary_repeated_ending
-from .refinement_operators import Alternative, RefinementRequest, alternatives, canonical_notes
+from .refinement_operators import Alternative, ReferenceNote, RefinementRequest, alternatives, canonical_notes
 from .source import IncompleteSource, note_limit, parse_notes, source_notes
 from .theory import beats_per_bar
 from .voice_leading import pitch_ranges
@@ -209,6 +209,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
         original = canonical_notes(await source_notes(clip, read_notes))
         kick_beats: set[float] = set()
         references = []
+        reference_notes: list[ReferenceNote] = []
         for identifier in request.reference_clip_ids:
             reference = clips.get(identifier, {})
             size = reference.get("note_count")
@@ -224,6 +225,14 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
                 if not kicks:
                     return refused("unsupported", "missing_reliable_kick_mapping")
                 kick_beats.update(round(origin + event.start_beat - start, 5) for event in events if event.pitch in kicks)
+            elif request.voicing_goal == "reference_register":
+                reference_instrument = instrument_for(reference)
+                if (reference.get("row_id") == clip.get("row_id") or not reference_instrument
+                        or reference_instrument.get("kind") not in {"builtin", "sfz"} or _kick_pitches(reference_instrument)
+                        or rows.get(reference.get("row_id"), {}).get("musical_role") == "drums"):
+                    return refused("unsupported", "register_reference_must_be_another_pitched_track")
+                reference_notes.extend((event.pitch, origin + event.start_beat - start, origin + event.end_beat - start)
+                                       for event in events if origin + event.end_beat > start and origin + event.start_beat < start + length)
     except IncompleteSource:
         return refused("unsupported", "incomplete_midi")
 
@@ -231,7 +240,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     if request.objective == "bass_kick" and not kick_beats:
         return refused("unsupported", "no_observed_kick_attacks", references=references)
     proposals, reason = alternatives(request, original, clip_start=start, length=length, bar=bar,
-                                     pitches=pitches, kicks=tuple(sorted(kick_beats)))
+                                     pitches=pitches, kicks=tuple(sorted(kick_beats)), references=tuple(reference_notes))
     if not proposals:
         limits = {
             "unsupported_phrase_meter_phase": "Choose a phrase whose clip starts on a project bar boundary.",

@@ -4814,6 +4814,15 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
         options.isolatedRowGainId = [isolatedRowGainId intValue];
         options.isolatedRowGainUi = [isolatedRowGainUi doubleValue];
     }
+    NSNumber *wholeSong = settings[@"wholeSongMasterAnalysis"];
+    if ([wholeSong isKindOfClass:[NSNumber class]])
+        options.wholeSongMasterAnalysis = [wholeSong boolValue];
+    NSNumber *masterGain = settings[@"isolatedMasterGainUi"];
+    if ([masterGain isKindOfClass:[NSNumber class]])
+        options.isolatedMasterGainUi = [masterGain doubleValue];
+    NSNumber *renderBudget = settings[@"renderBudgetMs"];
+    if ([renderBudget isKindOfClass:[NSNumber class]])
+        options.renderBudgetMs = [renderBudget intValue];
     NSNumber *timelineStartSeconds = settings[@"timelineStartSeconds"];
     if ([timelineStartSeconds isKindOfClass:[NSNumber class]])
         options.timelineStartSeconds = [timelineStartSeconds doubleValue];

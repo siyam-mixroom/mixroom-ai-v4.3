@@ -10,11 +10,14 @@ import re
 import shutil
 from collections import Counter, defaultdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from ...composer.technical_audio import artifact_hash
 from .listening import SCALE
 from .soft_focus import saved_solo_state
+from .song_audio import SongRender
+from .song_benchmark import finish
 
 WEIGHTS = {"musicality": 25, "intent_alignment": 20, "arrangement": 15, "harmony": 15,
            "groove": 10, "instrument_selection": 10, "mixing": 5}
@@ -45,6 +48,10 @@ def prepare(source: Path, directory: Path, *, seed: int) -> Path:
             project = json.loads((source / folder / "project.json").read_text())
             if any(saved_solo_state(project).values()):
                 raise ValueError(f"{take_id} has saved solo routing. Render a disposable full-mix copy.")
+    return _publish(source, directory, takes, measurements, seed=seed)
+
+
+def _publish(source: Path, directory: Path, takes: list[dict[str, Any]], measurements: dict[str, Any], *, seed: int) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     audience = directory / "audience"
     audience.mkdir(exist_ok=True)
@@ -75,6 +82,43 @@ def prepare(source: Path, directory: Path, *, seed: int) -> Path:
     _write(directory / "private-answer-key.json", {"corpus": identity, "answer_key": key, "offline_cost_usd_per_arm": 0, "seed": seed})
     (audience / "listening.html").write_text(_page(manifest))
     return audience / "listening.html"
+
+
+def prepare_hosted(baseline: Path, candidate: Path, directory: Path, *, seed: int, ffmpeg: str) -> Path:
+    """Make one blind pair from comparable, completed native production reports."""
+    reports = [json.loads(path.read_text()) for path in (baseline, candidate)]
+    if [report.get("comparison_arm") for report in reports] != ["v3", "v4_whole_song"]:
+        raise ValueError("Supply the V3 and V4 whole-song reports in that order.")
+    for key in ("request", "registry_sha256", "fixture_config_sha256", "source_sha"):
+        if not reports[0].get(key) or reports[0][key] != reports[1].get(key):
+            raise ValueError(f"Keep {key} fixed across both hosted arms.")
+    if any(report.get("technical_completion") != "passed" or report.get("task_outcome") != "success" for report in reports):
+        raise ValueError("Both native production arms must complete successfully.")
+
+    with TemporaryDirectory(prefix="mixroom-hosted-listening-") as temp:
+        source = Path(temp)
+        durations = []
+        for letter, path in zip("ab", (baseline, candidate), strict=True):
+            capture = path.with_name(path.stem + "-artifacts") / "listening-evidence"
+            render = SongRender.model_validate_json((capture / "manifest.json").read_text())
+            if render.soloed_track_ids or render.soloed_group_ids:
+                raise ValueError("Both native captures must render the full mix.")
+            master = next(take for take in render.takes if take.kind == "master")
+            wav = capture / master.artifact
+            if wav.is_symlink() or wav.stat().st_size > 32 * 1024 * 1024 or artifact_hash(wav) != master.sha256:
+                raise ValueError("The captured master does not match its native manifest.")
+            take = source / f"pair-01-{letter}"
+            shutil.copyfile(wav, take.with_suffix(".wav"))
+            _write(take.with_suffix(".native.json"), render.model_dump(mode="json"))
+            durations.append(render.timeline_seconds)
+        if abs(durations[0] - durations[1]) >= .04:
+            raise ValueError("Use aligned native timelines for this listening pair.")
+        pairs = [{"id": "pair-01", "brief": reports[0]["request"], "seconds": durations[0],
+                  "a": "Composer V3 production", "b": "Composer V4 whole-song production"}]
+        _write(source / "answer-key.json", pairs)
+        finish(source, ffmpeg)
+        measurements = json.loads((source / "render-measurements.json").read_text())
+        return _publish(source, directory, pairs, measurements, seed=seed)
 
 
 def summarize(manifest: dict[str, Any], sessions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -165,6 +209,12 @@ def main() -> None:
     make.add_argument("source", type=Path)
     make.add_argument("directory", type=Path)
     make.add_argument("--seed", type=int, default=45031)
+    hosted = sub.add_parser("prepare-hosted")
+    hosted.add_argument("baseline", type=Path)
+    hosted.add_argument("candidate", type=Path)
+    hosted.add_argument("directory", type=Path)
+    hosted.add_argument("--seed", type=int, default=45031)
+    hosted.add_argument("--ffmpeg", default="ffmpeg")
     collect = sub.add_parser("summarize")
     collect.add_argument("manifest", type=Path)
     collect.add_argument("output", type=Path)
@@ -172,6 +222,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "prepare":
         print(prepare(args.source, args.directory, seed=args.seed))
+    elif args.command == "prepare-hosted":
+        print(prepare_hosted(args.baseline, args.candidate, args.directory, seed=args.seed, ffmpeg=args.ffmpeg))
     else:
         _write(args.output, summarize(json.loads(args.manifest.read_text()),
                                      [json.loads(path.read_text()) for path in args.ratings]))

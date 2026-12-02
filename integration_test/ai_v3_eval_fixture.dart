@@ -161,13 +161,15 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     case 'midi_phrase_v21':
     case 'midi_bass_v21':
     case 'midi_chord_v21':
+    case 'midi_register_v4':
     case 'midi_stale_v21':
       const piano = 'sfz.vsco.upright_piano';
       const pianoName = 'Upright Piano';
       const drum = 'sfz.virtuosity.mixroom_drum_kit';
       const drumName = 'Mixroom Acoustic Drum Kit';
       final bass = fixtureId == 'midi_bass_v21';
-      final chords = fixtureId == 'midi_chord_v21';
+      final register = fixtureId == 'midi_register_v4';
+      final chords = fixtureId == 'midi_chord_v21' || register;
       final transpose = [0, 2, -2, 3][refinementVariant];
       addRow(chords ? 'Chords' : bass ? 'Bass' : 'Melody',
           kind: 'instrument', instrumentId: piano, instrumentName: pianoName);
@@ -210,6 +212,16 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
           row: 1, withSignal: true, durationMs: 4500, gain: .55);
       await addAudioClip(id: 'overlapping_audio', label: 'Overlapping audio',
           row: 1, withSignal: true, offset: 2.25, durationMs: 4500, gain: .32);
+      if (register) {
+        const pad = 'mixroom.soft_pad';
+        addRow('Pad reference', kind: 'instrument', instrumentId: pad, instrumentName: 'Soft Pad');
+        addMidiClip(
+          id: 'pad_reference', label: 'Sustained pad', row: 2,
+          instrumentId: pad, instrumentName: 'Soft Pad', offset: onset,
+          durationMs: 4000,
+          notes: [note(47 + transpose, 0, 2, .55), note(52 + transpose, 4, 2, .55)],
+        );
+      }
       if (bass) {
         addRow('Kick reference', kind: 'instrument', instrumentId: drum, instrumentName: drumName);
         addMidiClip(
@@ -1123,7 +1135,8 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       'effects': const <Map<String, dynamic>>[],
     },
   );
-  final refinementFixture = fixtureId.startsWith('midi_') && fixtureId.endsWith('_v21');
+  final refinementFixture = fixtureId == 'midi_register_v4' ||
+      (fixtureId.startsWith('midi_') && fixtureId.endsWith('_v21'));
   final eq = {'effectId': 'EQ 3-Band', 'bypassed': false, 'params': <String, dynamic>{}};
   final gain = {'effectId': 'Gain', 'bypassed': false, 'params': <String, dynamic>{'volume': .57}};
   if (refinementFixture) {

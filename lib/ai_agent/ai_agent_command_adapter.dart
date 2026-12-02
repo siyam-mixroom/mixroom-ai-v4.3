@@ -13,7 +13,9 @@ final List<String> aiAgentCommands = List.unmodifiable(
 String? unsupportedAgentCommand(List<Map<String, dynamic>> commands) {
   for (final command in commands) {
     final name = command['name']?.toString() ?? '';
-    if (!aiAgentCommands.contains(name)) return name;
+    if (!aiAgentCommands.contains(name) &&
+        !aiAgentWholeSongPeakCommands.contains(name))
+      return name;
   }
   return null;
 }
@@ -23,6 +25,9 @@ Map<String, dynamic> aiAgentAdaptCommand(Map<String, dynamic> command) {
   final args = Map<String, dynamic>.from(
     command['args'] as Map? ?? const <String, dynamic>{},
   );
+  if (command['name'] == 'project.set_master_gain_db') {
+    args.remove('candidate_fingerprint');
+  }
   final notes = args['notes'];
   if (notes is List) {
     args['notes'] = notes
@@ -65,6 +70,7 @@ AiV3Plan aiAgentPlan({
       'question_options': const <String>[],
     },
     allowResourceRefs: true,
+    allowVerifiedMasterGain: true,
     resourceRefCommandTypes: const {'midi.create_clip'},
     maxSerializedBytes: aiAgentMaxBatchBytes,
   );

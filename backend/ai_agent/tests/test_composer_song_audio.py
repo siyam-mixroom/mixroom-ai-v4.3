@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from ai_agent.composer.technical_audio import artifact_hash, measure_wav
+from ai_agent.evals.composer.peak_audition import audition_peak_trim
 from ai_agent.evals.composer.song_audio import SongSection, compare_song_evidence, evaluate_song
 
 RATE = 48000
@@ -35,7 +36,7 @@ def capture(folder: Path, *, seconds: int = 2, tail: int = 1) -> dict[str, Any]:
     render: dict[str, Any] = {
         "version": "juce-full-song-v1", "project_revision": REVISION, "routing_sha256": "b" * 64,
         "render_source_sha256": "c" * 64, "sample_rate": RATE, "channels": 2, "bit_depth": 16,
-        "timeline_seconds": seconds, "takes": [],
+        "timeline_seconds": seconds, "takes": [], "soloed_track_ids": [], "soloed_group_ids": [],
     }
     for artifact, kind, row_ids, group_id, amplitude in (
         ("master.wav", "master", [10, 20], None, 31000), ("track-10.wav", "track", [10], None, 12000),
@@ -131,3 +132,45 @@ def test_compares_measured_renders_with_same_timing_and_reports_missing_data(tmp
     second["capture"]["timeline_seconds"] += 1
     with pytest.raises(ValueError, match="different render settings or timelines"):
         compare_song_evidence(first, second)
+
+
+def test_peak_audition_lowers_actual_pcm_peak_and_keeps_source(tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg is required for the native export audition")
+    capture(tmp_path)
+    originals = {path.name: artifact_hash(path) for path in tmp_path.iterdir()}
+    verdict = audition_peak_trim(tmp_path, expected_revision=REVISION, tempo=120, max_candidates=1)
+    assert verdict["termination"] == "verified_pcm_headroom_improvement"
+    assert verdict["resources"]["model_calls"] == 0
+    assert len(verdict["trials"]) == 1
+    trial = verdict["recommendation"]
+    assert trial["loudness"]["true_peak_dbtp"] <= -1.
+    assert abs(trial["loudness"]["integrated_lufs"] - verdict["baseline_loudness"]["integrated_lufs"]) <= 1.
+    assert {path.name: artifact_hash(path) for path in tmp_path.iterdir()} == originals
+
+
+def test_peak_audition_refuses_cancelled_soloed_and_stale_sources(tmp_path):
+    render = capture(tmp_path)
+    verdict = audition_peak_trim(tmp_path, expected_revision=REVISION, tempo=120, cancelled=lambda: True)
+    assert verdict["termination"] == "cancelled" and verdict["trials"] == []
+    render["soloed_track_ids"] = [20]
+    (tmp_path / "manifest.json").write_text(json.dumps(render))
+    verdict = audition_peak_trim(tmp_path, expected_revision=REVISION, tempo=120)
+    assert verdict["termination"] == "solo_routing" and verdict["recommendation"] is None
+    with pytest.raises(ValueError, match="different project revision"):
+        audition_peak_trim(tmp_path, expected_revision="f" * 64, tempo=120)
+
+
+def test_peak_audition_exhausts_two_trials_without_selecting_an_unsafe_trim(tmp_path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg is required for the native export audition")
+    render = capture(tmp_path)
+    master = tmp_path / "master.wav"
+    write_wav(master, seconds=3, amplitude=32767)
+    source = artifact_hash(master)
+    render["takes"][0]["sha256"] = source
+    (tmp_path / "manifest.json").write_text(json.dumps(render))
+    verdict = audition_peak_trim(tmp_path, expected_revision=REVISION, tempo=120)
+    assert verdict["termination"] == "no_measurable_improvement"
+    assert len(verdict["trials"]) == 2 and verdict["recommendation"] is None
+    assert artifact_hash(master) == source
