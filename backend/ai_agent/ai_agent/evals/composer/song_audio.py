@@ -131,15 +131,20 @@ def _measurement(source: Path, render: SongRender, start: float, end: float, tem
                        include_rms_profile=track_profile)
 
 
-def evaluate_song(directory: Path, *, expected_revision: str, tempo: float,
-                  sections: list[SongSection]) -> dict[str, Any]:
-    """Read a completed capture, check evidence and meter actual PCM."""
+def read_song_render(directory: Path, *, expected_revision: str) -> SongRender:
     manifest = directory / "manifest.json"
     if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 32768:
         raise ValueError("A completed native render manifest is required.")
     render = SongRender.model_validate_json(manifest.read_bytes())
     if render.project_revision != expected_revision:
         raise ValueError("The capture belongs to a different project revision.")
+    return render
+
+
+def evaluate_song(directory: Path, *, expected_revision: str, tempo: float,
+                  sections: list[SongSection]) -> dict[str, Any]:
+    """Read a completed capture, check evidence and meter actual PCM."""
+    render = read_song_render(directory, expected_revision=expected_revision)
     if not math.isfinite(tempo) or not 20 <= tempo <= 400:
         raise ValueError("Provide the verified project tempo between 20 and 400 BPM.")
     _validate_sections(sections, render.timeline_seconds)
