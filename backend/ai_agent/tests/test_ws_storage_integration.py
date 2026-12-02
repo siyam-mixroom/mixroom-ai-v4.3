@@ -139,8 +139,8 @@ def _two_minute_plan(request):
                 "project": {"key": "C", "scale": "major", "tempo_bpm": 128 if house else 120,
                             "meter": {"numerator": 4, "denominator": 4}}, "sections": sections,
                 "style_tags": ["house" if house else "cinematic"],
-                # Use native Gain/EQ processing in the comparison profile.
-                "mix": {"profile": "warm_spacious"}}
+                # House normally uses compression, outside this narrow profile.
+                **({"mix": {"profile": "warm_spacious"}} if house else {})}
     vlog = request.user_text == _VLOG
     shared = ("drums", "bass", "chords", "pad")
     harmony = {"harmonic_rhythm_beats": 4, "progression": [
