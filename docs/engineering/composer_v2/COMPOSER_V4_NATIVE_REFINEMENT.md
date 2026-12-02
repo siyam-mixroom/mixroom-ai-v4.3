@@ -22,7 +22,17 @@ The first complete macOS Flutter/JUCE/FastAPI/worker/PostgreSQL/Redis run used a
 
 Candidate and committed PCM hashes matched. The protected fingerprint matched the original, candidate and committed render. Undo restored the original state digest, clips, rows, groups and Undo depth. The reconnect run stored durable receipt `ce83e31f-169c-52b0-8fa3-2717b4cf1948` with a −0.60 dB fader readback. It dropped the first receipt at the socket, replayed the same transaction without another edit, and rejected a later approval after the editor revision changed. The original PCM SHA-256 was `18ba9ba7fc24ffc82cf0ade4c58f88cea2c08b4b038fad88e2e4088ea3db8500`. The candidate and committed PCM SHA-256 was `4ddd791fa6fbf266e975008c939851b54d7c2a806bfbf901d30f77ea6931ed5f`.
 
-The named Flutter failure comparison remains the release regression check. The bundle uses the updated native fixture teardown from the [whole-song audio increment](COMPOSER_V4_WHOLE_SONG_AUDIO.md). Cloud-save test reliability is tracked separately in [draft #9](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/9).
+| Gate | Result and scope |
+| --- | --- |
+| Fresh native stem capture | Two complete 120-second runs exited cleanly after waiting for JUCE shutdown. A further macOS run cancelled after native PCM writes began, removed staged files, and then captured the same project successfully. See [the stem fixture](../../../integration_test/composer_song_listening_test.dart) and [whole-song audio](COMPOSER_V4_WHOLE_SONG_AUDIO.md). |
+| Two-minute YouTube background production | The scripted production agent placed all 20 planned parts, rendered 5,760,000 frames at 48 kHz, and verified a safe fader at −10.5 dBTP and −23.8 LUFS. It performed no master edit. The fixture uses a conservative starting fader to cover this branch. |
+| Existing melody and bass against kick | The native MIDI fixtures verified a localized accent edit without changing pitches or attacks and a bounded bass timing change that preserved the kick. Both verified Undo and original MIDI outside the target clip. |
+| Piano and pad separation | The isolated Soft Pad reference stayed unchanged. The piano candidate shifted one note from MIDI 47 to 59. Simultaneous register overlap fell from six to zero semitone-beats for the affected chord. The user approved it, committed PCM matched the isolated candidate, and Undo restored the original. The octave move preserves pitch class, attack, duration and velocity. Receipt `ded4ffd6-d113-53a4-89e5-7ca1da9c2a0a`. |
+| Cloud-save test reliability | All 72 tests in the cloud-save suite passed on the separate [draft #9](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/9). |
+| Deterministic quality corpus | All 50 scripted cases passed. This uses frozen planner responses and no hosted tokens. |
+| Local tooling | The applicable Python type check reported zero errors and warnings. Ruff, V4 generated contracts, the Flutter AI IP boundary check and disposable PostgreSQL migration head `0009` passed. V3 proxy passed 506 tests and 547 subtests. |
+
+The [native full-stack fixture](../../../backend/ai_agent/tests/test_ws_storage_integration.py) contains the production, master approval and MIDI scenarios. Each starts a real loopback FastAPI gateway, PostgreSQL and Redis worker with scripted providers. The named Flutter failure comparison remains the repository regression check.
 
 ## Reproduce
 
@@ -55,6 +65,6 @@ The packet verifies the captured master fingerprints, matches playback levels an
 
 ## Remaining acceptance
 
-Release enablement requires the remaining native production scenarios, a broader suite of localized musical strategies with protected-content criteria, and a controlled hosted V3/V4 comparison. Independent listeners must judge the level-matched mixes before any musical-quality claim. Audio, MIDI and hosted model artifacts stay local. AI-assisted MIDI import and reference composition are a separate milestone.
+Release enablement requires the remaining native production scenarios and a controlled hosted V3/V4 comparison. Independent listeners must judge the level-matched mixes before any musical-quality claim. The current MIDI workflow supports bounded accent, bass timing and voicing edits. Density reduction, harmonic repair, transitions, per-track gain balancing and EQ need their own isolated candidate criteria and protected-content regressions. Audio, MIDI and hosted model artifacts stay local. The first MIDI import and reference-composition workflow is tracked in [draft #11](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/11).
 
 Disable either flag to remove the experimental path. The branch adds no database migration and leaves the default V3 and V4 behavior in place. Use the normal editor Undo command to reverse a committed trim, or revert this stacked branch to remove the native experimental profile.
