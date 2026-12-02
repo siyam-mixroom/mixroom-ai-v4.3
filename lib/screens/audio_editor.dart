@@ -4268,6 +4268,7 @@ class AudioEditorEvaluationController {
     this.beforeVerifyAiBatch,
     this.onIsolatedMidiRender,
     this.onWaveformCapture,
+    this.waveformTemporaryDirectory,
   });
 
   final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
@@ -4280,6 +4281,7 @@ class AudioEditorEvaluationController {
       onIsolatedMidiRender;
   final Future<void> Function(File wav, Map<String, dynamic> measurements)?
       onWaveformCapture;
+  final Directory? waveformTemporaryDirectory;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
   void Function(String)? _removeSampleFolder;
@@ -86858,7 +86860,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Directory? directory;
     try {
       directory = await AiAgentWaveformEvaluator.createRenderDirectory(
-        await getTemporaryDirectory(),
+        widget.evaluationController?.waveformTemporaryDirectory ??
+            await getTemporaryDirectory(),
       );
       final output = File(p.join(directory.path, 'render.wav'));
       final snapshot = midiTrial?.snapshot ?? renderSnapshot ??

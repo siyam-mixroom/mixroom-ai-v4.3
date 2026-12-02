@@ -9,7 +9,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -95,6 +94,7 @@ void main() {
     var capturedRenders = 0;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
+      waveformTemporaryDirectory: root,
       duringMidiApprovalValidation: !regressionFixture ? null : () async {
         if (!pauseApproval) return;
         approvalValidated.complete();
@@ -615,7 +615,7 @@ void main() {
             expect(editor.stateDigest, original);
             expect(editor.snapshot()['undo_depth'], depth);
             expect(editor.snapshot()['waiting_for_ai_choice'], false);
-            final artifacts = Directory('${(await getTemporaryDirectory()).path}/ai-agent-waveforms-v1');
+            final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
             expect(await artifacts.list().toList(), isEmpty);
             return;
           }
@@ -635,7 +635,7 @@ void main() {
           await editor.undo();
           expect(editor.stateDigest, original);
           expect(editor.snapshot()['undo_depth'], depth);
-          final artifacts = Directory('${(await getTemporaryDirectory()).path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
 
           final stale = editor.submit('Refine the same whole-song true peak after Undo.');
@@ -677,8 +677,7 @@ void main() {
           await _waitFor(() => _chatMessages(projectFile).any(
             (message) => message['text'] == 'Kept the original mix because the silent fader made no audible change.',
           ));
-          final cache = await getTemporaryDirectory();
-          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
         });
         expect(editor.stateDigest, calibratedDigest);
@@ -697,8 +696,7 @@ void main() {
           await _waitFor(() => _chatMessages(projectFile).any(
             (message) => message['text'] == 'The measured headroom already meets the ceiling.',
           ));
-          final cache = await getTemporaryDirectory();
-          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
         });
         expect(editor.stateDigest, acceptedDigest);
