@@ -78160,6 +78160,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ValueChanged<String>? onActionApplied,
     bool announce = true,
     bool nativeAgentMix = false,
+    Future<void> Function()? checkMasterCandidate,
     ({Future<void> Function() prepare, void Function() requireActive})? midiApproval,
   }) async {
     Map<String, dynamic>? executionReport;
@@ -78272,6 +78273,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               .run(
                 executeAndCapture: () => _undoManager.captureActions(() async {
                   if (chatFlowId != null) _throwIfChatFlowStopped(chatFlowId);
+                  await checkMasterCandidate?.call();
                   final applied = await _applyAssistantActions(
                     actions,
                     chatFlowId: chatFlowId,
@@ -83513,12 +83515,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             clip['sourceFilePath'] as String,
       ]);
 
-  Future<({String source, String candidate, String snapshot})>
+  Future<({String source, String candidate, String snapshot, String? protected})>
       _captureAiMidiRenderState(
     String clipId,
     double startBeat,
     double endBeat, {
     List<MidiNote>? notes,
+    double? masterGainOverride,
+    bool bindProtectedContent = false,
   }) async {
     final processing = [
       ..._masterEffectSnapshot.effects,
@@ -83565,7 +83569,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         aiRenderFingerprint(routing) != aiRenderFingerprint(_aiRenderRoutingState())) {
       throw const AiAgentQueryException('The project changed during render capture.');
     }
-    String fingerprint(String snapshot) {
+    String fingerprint(String snapshot, {double? masterGain}) {
       final clips = (jsonDecode(snapshot) as List).cast<Map<String, dynamic>>();
       for (var ordinal = 0; ordinal < clips.length; ordinal++) {
         final clip = clips[ordinal];
@@ -83583,7 +83587,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'window': [startBeat, endBeat],
         'sample_rate': _preferredDawSampleRate,
         'layout': 'stereo_lr',
-        'routing': routing,
+        'routing': masterGain == null ? routing : {
+          ...routing,
+          'project': {...(routing['project'] as Map<String, dynamic>), 'master_gain': masterGain},
+        },
         'clips': clips,
         'files': files,
         'bundled_assets': bundles,
@@ -83597,8 +83604,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final sourceFingerprint = fingerprint(sourceJson);
     return (
       source: sourceFingerprint,
-      candidate: notes == null ? sourceFingerprint : fingerprint(candidateJson),
+      candidate: notes == null && masterGainOverride == null
+          ? sourceFingerprint : fingerprint(candidateJson, masterGain: masterGainOverride),
       snapshot: candidateJson,
+      protected: bindProtectedContent ? fingerprint(sourceJson, masterGain: -1.0) : null,
     );
   }
 
@@ -86441,6 +86450,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         isolatedPeakTrial: AiAgentWaveformEvaluator.enabled(
           LlmConfig.aiAgentBaseUrl.trim(),
         ),
+        wholeSongPeakTrial: _wholeSongPeakTrialEnabled,
         isolatedMidiTrial: _liveMidiEventPlaybackSupported &&
             AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()),
         instruments: instruments.whereType<Map<String, dynamic>>().toList(
@@ -86536,12 +86546,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return facts;
   }
 
+  bool _wholeSongPeakMetering = false;
+  ({int? flow, String revision, double gain, String fingerprint, double endBeat, DateTime expires})?
+      _verifiedMasterGainCandidate;
+
   Future<Object> _answerAiAgentQuery(
     String name,
     Map<String, dynamic> args,
   ) async {
     if (name == 'analysis.midi_trial') {
       return _measureAiAgentMidiTrial(args);
+    }
+    if (name == 'analysis.whole_song_peak') {
+      return _measureAiAgentWholeSongPeak(args);
     }
     if (name == 'analysis.peak_trial') {
       return _measureAiAgentPeakTrial(args);
@@ -87495,6 +87512,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         errorMessage: 'Editing is unavailable. Nothing was changed.',
       );
     }
+    final masterGain = commands.any((command) => command['name'] == 'project.set_master_gain_db');
     late final AiV3Plan plan;
     late final AiV3PreparedBundle bundle;
     try {
@@ -87546,6 +87564,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         errorCode: 'prepare_failed',
         errorMessage: error.code,
       );
+    }
+    if (masterGain && (bundle.actions.length != 1 || bundle.actions.single.type != 'v3_mix_actions')) {
+      return aiAgentCommandResult(batchId: batchId, ok: false,
+        stateDigest: _freshAiV3StateFingerprint(), rolledBack: true,
+        errorCode: 'prepare_failed', errorMessage: 'The approved master gain could not be prepared.');
     }
     if (bundle.actions.isEmpty) {
       return aiAgentCommandResult(
@@ -87643,6 +87666,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         chatFlowId: _activeChatFlowId,
         announce: false,
         nativeAgentMix: true,
+        checkMasterCandidate: !masterGain ? null : () async {
+          if (!await _checkVerifiedMasterGainCandidate(commands, digest, expected)) {
+            staleRefinement = true;
+            throw StateError('stale_state');
+          }
+        },
         midiApproval: refinement == null ? null : (
           prepare: checkRefinement, requireActive: requireActiveRefinement,
         ),
@@ -87658,7 +87687,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         batchId: batchId, ok: false,
         stateDigest: _freshAiV3StateFingerprint(), rolledBack: true,
         errorCode: 'stale_state',
-        errorMessage: 'The approved preview or render inputs changed. Nothing was applied.',
+        errorMessage: 'The approved comparison or render inputs changed. Nothing was applied.',
       );
     }
     final succeeded = report?['status'] == 'succeeded';

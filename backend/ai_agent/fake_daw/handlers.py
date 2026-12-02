@@ -254,6 +254,12 @@ def _simple_row_setter(name: str, field: str, arg: str, clamp: tuple[float, floa
 
 
 _simple_row_setter("row.set_gain_db", "gain_db", "gain_db", (-60, 12))
+
+
+@handler("project.set_master_gain_db")
+def _(p, a, o):
+    raise CommandError("unsupported", "Verified whole-song gain requires a native audition.")
+
 _simple_row_setter("row.adjust_gain_db", "gain_db", "delta_db", (-60, 12), relative=True)
 _simple_row_setter("row.set_pan", "pan", "pan_signed", (-1, 1))
 _simple_row_setter("row.adjust_pan", "pan", "delta_signed", (-1, 1), relative=True)

@@ -15,6 +15,7 @@ void main() {
       LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
   const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
   const captureStems = bool.fromEnvironment('COMPOSER_SONG_STEMS');
+  const cancelDuringRender = bool.fromEnvironment('COMPOSER_SONG_ABORT');
   const selectedTake = String.fromEnvironment('COMPOSER_SONG_TAKE');
   testWidgets('renders complete disposable song projects in JUCE', (
     tester,
@@ -109,6 +110,54 @@ void main() {
               ),
             );
             expect(await output.exists(), isFalse);
+            if (cancelDuringRender) {
+              // Wait for JUCE to write PCM in its private staging directory.
+              // A cancellation before the native renderer starts is covered above.
+              var sawPcm = false;
+              bool cancelAfterNativeStart() {
+                if (sawPcm) return true;
+                for (final entity in Directory(artifacts).listSync()) {
+                  if (entity is! Directory ||
+                      !entity.path
+                          .split('/')
+                          .last
+                          .startsWith('.composer-pending-'))
+                    continue;
+                  final wave = File('${entity.path}/master.wav');
+                  if (wave.existsSync() && wave.lengthSync() > 4096) {
+                    sawPcm = true;
+                    return true;
+                  }
+                }
+                return false;
+              }
+
+              await expectLater(
+                editor.captureComposerEvidence(
+                  output,
+                  cancelled: cancelAfterNativeStart,
+                ),
+                throwsA(
+                  isA<StateError>().having(
+                    (error) => error.message,
+                    'code',
+                    'composer_render_cancelled',
+                  ),
+                ),
+              );
+              expect(sawPcm, isTrue);
+              expect(await output.exists(), isFalse);
+              expect(
+                Directory(artifacts).listSync().where(
+                  (entity) => entity.path
+                      .split('/')
+                      .last
+                      .startsWith('.composer-pending-'),
+                ),
+                isEmpty,
+              );
+              expect(editor.stateDigest, revision);
+            }
             await editor.captureComposerEvidence(
               output,
               cancelled: () => false,

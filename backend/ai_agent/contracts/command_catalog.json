@@ -2563,6 +2563,26 @@
       "client_adapter": "prepared_action"
     },
     {
+      "name": "project.set_master_gain_db",
+      "domain": "project",
+      "description": "Apply the exact master fader level from an approved native whole-song peak candidate.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "gain_db": {"type": "number", "minimum": -60, "maximum": 6},
+          "candidate_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "required": ["gain_db", "candidate_fingerprint"],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "client_adapter": "whole_song_peak_prepared_action"
+    },
+    {
       "name": "row.set_gain_db",
       "domain": "row",
       "description": "Set a row's fader to an exact level in dB.",

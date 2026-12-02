@@ -16,6 +16,7 @@ from ...bridge.daw_bridge import DawBridge
 from ...composer.audio_evidence import MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY
 from ...composer.brief import ROLES
 from ...composer.motifs import KINDS
+from ...composer.peak_refinement import supports_whole_song_peak
 from ...composer.refinement_operators import RefinementRequest
 from ...config import get_settings
 from ...contracts import Contracts, get_contracts
@@ -37,6 +38,7 @@ PROJECT_CHECKPOINT = "project_checkpoint"
 PROJECT_COMPARE = "project_compare"
 EVALUATE_MIDI = "evaluate_midi"
 REFINE_TRUE_PEAK = "refine_true_peak"
+REFINE_WHOLE_SONG_PEAK = "refine_whole_song_peak"
 REFINE_MIDI = "refine_midi"
 VERIFY_MIDI_REFINEMENT = "verify_midi_refinement"
 RESUME_PRODUCTION = "resume_production"
@@ -300,6 +302,14 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
         tools.append(StructuredTool(
             name=RESUME_PRODUCTION,
             description="Continue missing work from the last approved incomplete production when the user asks to continue it. Verified parts and completed edits are preserved.",
+            args_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
+    if mutable and supports_whole_song_peak(manifest):
+        tools.append(StructuredTool(
+            name=REFINE_WHOLE_SONG_PEAK,
+            description="Diagnose excessive true peak on the complete song and audition a small native master fader trim. "
+                        "Use only for a requested whole-song peak correction. Approval precedes any edit.",
             args_schema={"type": "object", "properties": {}, "additionalProperties": False},
             coroutine=_not_called, func=None,
         ))

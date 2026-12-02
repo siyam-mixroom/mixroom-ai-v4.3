@@ -456,6 +456,8 @@ class ScriptedNative(ScriptedTempo):
                     return _native_mix_scopes(tools, _MIX_SCOPE_REQUESTS[message.content])
                 if message.content == _WAVEFORM:
                     return _native_waveform(tools)
+                if message.content in {"Refine the whole-song true peak.", "Refine the same whole-song true peak after Undo."}:
+                    return _native_call("refine_whole_song_peak", {}, "native-whole-song-peak")
                 if message.content in {_PEAK_EFFECT, _CALIBRATE, _PEAK_REJECT, _PEAK, _PEAK_SAFE}:
                     return _native_peak(tools, request=message.content, effects=self.effects)
                 if message.content in {_PHRASE_EQ, _PHRASE}:
@@ -939,7 +941,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
 @pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak",
-                                     "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "hosted_acceptance",
+                                     "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "whole_song_peak", "hosted_acceptance",
                                      *_V21_REQUESTS, "midi_stale_v21"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     if scenario == "hosted_acceptance":
@@ -996,9 +998,12 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     if scenario == "midi_llm" and (os.environ.get("AI_AGENT_NATIVE_MIDI_LLM") != "1" or device != "macos"):
         pytest.skip("requires opt-in local MIDI-LLM and macOS")
     waveform_tools = {name: os.environ.get(name) for name in ("AI_AGENT_WAVEFORM_PYTHON", "AI_AGENT_WAVEFORM_FFMPEG")}
-    needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "midi_stale_v21", *_V21_REQUESTS}
+    needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "whole_song_peak", "midi_stale_v21", *_V21_REQUESTS}
     if needs_waveform and (device != "macos" or not all(waveform_tools.values())):
         pytest.skip("requires macOS and explicit paths to the local waveform tools")
+    if scenario == "whole_song_peak":
+        monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", True)
+    whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario == "whole_song_peak" else ""
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
     assert postgres.hostname in hosts and postgres.path.endswith("_test")
@@ -1115,22 +1120,29 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     command_receipts = []
     peak_query_reports = []
     held = {}
+    peak_replay = scenario == "whole_song_peak" and whole_song_fixture and os.environ.get("AI_AGENT_WHOLE_SONG_REPLAY") == "1"
+    dropped_peak_receipt = False
     released = set()
     received_batch = set()
     approval = []
     original = WsSession._on_frame
 
     async def drop_first_receipt(session, raw):
+        nonlocal dropped_peak_receipt
         frame = json.loads(raw)
         if hosted and frame.get("type") == "user.message" and frame.get("text") == _HOSTED_REQUESTS[hosted_case]:
             hosted_projects.add(session.project_id)
-        if (hosted or scenario in {"peak", "phrase_refinement", "midi_stale_v21", *_V21_REQUESTS}) and frame.get("type") == "query.result":
+        if (hosted or scenario in {"peak", "phrase_refinement", "whole_song_peak", "midi_stale_v21", *_V21_REQUESTS}) and frame.get("type") == "query.result":
             result = frame.get("result") or {}
             if isinstance(result, dict) and ("analysis" in result or "state_digest" in result):
                 peak_query_reports.append({"snapshot": result.get("state_digest"),
                                            "waveform": result.get("analysis", {}).get("waveform")})
         if frame.get("type") == "command.result":
             command_receipts.append(frame)
+            if peak_replay and frame.get("ok") and not dropped_peak_receipt:
+                dropped_peak_receipt = True
+                await session.ws.close(code=1012)
+                raise WebSocketDisconnect(code=1012)
             if len(command_receipts) == 1 and scenario in {"standard", "restart", "uncertain"}:
                 if scenario == "uncertain":
                     for task in list(worker._inflight):
@@ -1216,7 +1228,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         with await asyncio.to_thread(capture.open, "wb") as output:
             app = await asyncio.create_subprocess_exec(
                 "flutter", "test", "--no-pub", "-d", device, "--timeout",
-                "8m" if hosted or pilot else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21"} else "2m",
+                "8m" if hosted or pilot else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21", "whole_song_peak"} else "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
                 f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
                 *([f"--dart-define=AI_AGENT_HOSTED_CASE={hosted_case}",
@@ -1224,6 +1236,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                    f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARTIFACTS={hosted_assets}"] if hosted else []),
                 *([f"--dart-define={key}={value}" for key, value in waveform_tools.items()] if needs_waveform else []),
                 *([f"--dart-define=AI_AGENT_NATIVE_MIDI_CAPTURE={midi_capture}"] if midi_capture else []),
+                *(["--dart-define=AI_AGENT_WHOLE_SONG_PEAK=true", f"--dart-define=AI_AGENT_WHOLE_SONG_FIXTURE={whole_song_fixture}"]
+                  if scenario == "whole_song_peak" else []),
                 *(["--dart-define=AI_AGENT_NATIVE_MIDI_PILOT=true"] if pilot else []),
                 *([f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=terminate"]
                   if scenario == "restart" else []),
@@ -1369,6 +1383,38 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             assert [report["frames"] / report["sample_rate"] for report in (baseline, candidate, final)] == [3.25] * 3
             print("MIDI phrase fixture (baseline, candidate, final):",
                   [{key: report[key] for key in ("sha256", "pcm_sha256", "loudness")} for report in (baseline, candidate, final)])
+            return
+        if scenario == "whole_song_peak":
+            choice, stale_choice = approval
+            trim_wires = [item for item in command_receipts if item["run_id"] == choice["run_id"]]
+            assert len(trim_wires) == (2 if peak_replay else 1), trim_wires
+            trim = trim_wires[-1]
+            assert all(item["batch_id"] == trim["batch_id"] and item["state_digest"] == trim["state_digest"] for item in trim_wires)
+            assert trim["ok"] and len(trim["receipts"]) == 1 and trim["receipts"][0]["ok"]
+            durable = await delivery.receipt(trim["run_id"], trim["batch_id"])
+            assert durable and durable["state_digest"] == trim["state_digest"]
+            assert await delivery.receipt(trim["run_id"], choice["question_id"]) == choice
+            assert not any(item["ok"] and item["run_id"] == stale_choice["run_id"] for item in command_receipts)
+            assert await delivery.receipt(stale_choice["run_id"], stale_choice["question_id"]) == stale_choice
+            async with db.session() as session:
+                finished = await session.get(Run, trim["run_id"])
+                assert finished and finished.terminal_frame and finished.terminal_frame["text"].startswith("I applied and verified the master gain"), finished
+                stale = await session.get(Run, stale_choice["run_id"])
+                assert stale and stale.terminal_frame and "not applied" in stale.terminal_frame["text"], stale
+            reports = [item["waveform"] for item in peak_query_reports if (item["waveform"] or {}).get("render_config") == "juce_whole_song_master_pcm16_v1"]
+            reports = [item for item in reports if item["project_revision"] in {trim["state_digest"], reports[0]["project_revision"]}]
+            final_index = next(index for index, item in enumerate(reports) if item["project_revision"] == trim["state_digest"])
+            reports = reports[:final_index + 1]
+            baseline, candidate, final = reports[0], reports[-2], reports[-1]
+            assert durable["receipts"][0]["readback"]["gain_db"] == pytest.approx(candidate["trial_gain_db"], abs=.001)
+            assert baseline["project_revision"] == candidate["project_revision"] != final["project_revision"]
+            assert baseline["protected_fingerprint"] == candidate["protected_fingerprint"] == final["protected_fingerprint"]
+            assert baseline["pcm_sha256"] != candidate["pcm_sha256"] == final["pcm_sha256"]
+            assert baseline["loudness"]["true_peak_dbtp"] > -1 >= final["loudness"]["true_peak_dbtp"]
+            print("Verified whole-song master, approval and durable receipt:", json.dumps({
+                "reports": reports, "receipt": trim["receipts"][0], "undo_verified_in_editor": True,
+                "stale_approval_rejected": True, "receipt_replay_verified": bool(peak_replay),
+            }))
             return
         if scenario == "peak":
             effect, calibration, trim = command_receipts

@@ -16,7 +16,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..composer.audio_evidence import MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY
+from ..composer.audio_evidence import MASTER_GAIN_COMMAND, MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY, WHOLE_SONG_PEAK_QUERY
 from ..contracts import Contracts
 
 INSTRUMENT_ID_FIELDS = {"instrument_id"}
@@ -85,6 +85,8 @@ def build_tool_specs(contracts: Contracts, manifest: dict[str, Any], *, include_
     device = DeviceContext.from_manifest(manifest)
     specs: list[ToolSpec] = []
     for name in manifest.get("commands", []):
+        if name == MASTER_GAIN_COMMAND:
+            continue
         cmd = contracts.commands.get(name)
         if cmd is None or (command_filter is not None and name not in command_filter):
             continue
@@ -101,7 +103,7 @@ def build_tool_specs(contracts: Contracts, manifest: dict[str, Any], *, include_
         measured = set(manifest.get("measured_queries") or [])
         for name in manifest.get("queries", []):
             q = contracts.queries.get(name)
-            if q is None or name in {PEAK_TRIAL_QUERY, MIDI_TRIAL_QUERY} or (query_filter is not None and name not in query_filter):
+            if q is None or name in {PEAK_TRIAL_QUERY, MIDI_TRIAL_QUERY, WHOLE_SONG_PEAK_QUERY} or (query_filter is not None and name not in query_filter):
                 continue
             desc = q.description if name in measured or not q.when_estimated else f"{q.description} {q.when_estimated}"
             specs.append(ToolSpec(name=tool_name_for(name, "query"), target=name, kind="query", description=desc,

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:uuid/uuid.dart';
 
+import '../ai/ai_gain_units.dart';
 import 'ai_agent_command_adapter.dart';
 import 'ai_agent_contract.g.dart';
 
@@ -44,17 +45,22 @@ Map<String, dynamic> aiAgentManifest({
   List<String> measuredQueries = aiAgentMeasuredQueries,
   bool isolatedPeakTrial = false,
   bool isolatedMidiTrial = false,
+  bool wholeSongPeakTrial = false,
 }) {
   return <String, dynamic>{
     'schema_version': 'ai_v4_capability_manifest_1',
     'app_version': appVersion,
     'platform': platform,
     if (deviceId != null) 'device_id': deviceId,
-    'commands': aiAgentCommands,
+    'commands': [
+      ...aiAgentCommands,
+      if (wholeSongPeakTrial && canMutate) ...aiAgentWholeSongPeakCommands,
+    ],
     'queries': [
       ...aiAgentQueries,
       if (isolatedPeakTrial) 'analysis.peak_trial',
       if (isolatedMidiTrial) 'analysis.midi_trial',
+      if (wholeSongPeakTrial && canMutate) 'analysis.whole_song_peak',
     ],
     'measured_queries': measuredQueries,
     'renderers': const <String>[],
@@ -579,7 +585,12 @@ List<Map<String, dynamic>> aiAgentReceipts({
 }) {
   final clips = <String, String>{};
   final rows = <String, int>{};
+  double? masterGainDb;
   for (final item in observed) {
+    final value = item['value'];
+    if (item['kind'] == 'master_gain' && value is num && value.isFinite) {
+      masterGainDb = rowGainUiToDb(value.toDouble());
+    }
     final commandId = item['producer_command_id']?.toString() ?? '';
     if (commandId.isEmpty) continue;
     final clipId = item['runtime_clip_id']?.toString() ?? '';
@@ -601,7 +612,13 @@ List<Map<String, dynamic>> aiAgentReceipts({
             if (rows[command['command_id']] != null)
               'row': rows[command['command_id']]!,
           },
-        if (ok) 'readback': const <String, Object>{},
+        if (ok)
+          'readback': <String, Object>{
+            // The verified master edit is always its own transaction.
+            if (command['name'] == 'project.set_master_gain_db' &&
+                masterGainDb != null)
+              'gain_db': masterGainDb,
+          },
         if (!ok)
           'error': <String, Object>{
             'code': errorCode ?? 'apply_failed',
@@ -671,9 +688,7 @@ Map<String, dynamic> _analysis(Map<String, dynamic> row) {
   final lufs = base + gain;
   return <String, dynamic>{
     'integrated_lufs_est': double.parse(lufs.toStringAsFixed(2)),
-    'peak_dbfs_est': double.parse(
-      math.min(-0.1, lufs + 12).toStringAsFixed(2),
-    ),
+    'peak_dbfs_est': double.parse(math.min(-0.1, lufs + 12).toStringAsFixed(2)),
     'source': 'estimate',
   };
 }
