@@ -33,7 +33,8 @@ void main() {
   const wholeSongFixture = String.fromEnvironment('AI_AGENT_WHOLE_SONG_FIXTURE');
   final wholeSongFault = scenario == 'whole_song_fault';
   final wholeSong = scenario == 'whole_song_peak' || wholeSongFault;
-  final wholeSongProduction = scenario == 'whole_song_production';
+  final wholeSongProductionTrim = scenario == 'whole_song_production_trim';
+  final wholeSongProduction = scenario == 'whole_song_production' || wholeSongProductionTrim;
   final shortProduction = switch (scenario) {
     'cinematic_native' => 'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
     'house_native' => 'Create a 30-second house loop with an audible bassline and drums.',
@@ -74,9 +75,9 @@ void main() {
     }
     final projectFile = File('${directory.path}/project.json');
     if (wholeSongProduction || shortProduction != null) {
-      // Exercise the production path's no-change outcome with ample headroom.
+      // The calibrated faders exercise safe headroom and a small overshoot.
       final fixture = await ProjectManager.readProjectJson(directory);
-      (fixture['master'] as Map)['gain'] = 1.8;
+      (fixture['master'] as Map)['gain'] = wholeSongProductionTrim ? 2 + 4 / 6 : 1.8;
       await ProjectManager.writeProjectJson(directory, fixture);
     }
     final cancelBeforeVerification = Completer<void>();
@@ -542,6 +543,8 @@ void main() {
         return;
       }
       if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range' || wholeSongProduction || shortProduction != null) {
+        String? reviewedMasterRevision;
+        int? reviewedUndoDepth;
         await tester.runAsync(() async {
           final production = editor.submit(
             shortProduction ?? (scenario == 'vlog_pitch_range'
@@ -550,6 +553,15 @@ void main() {
           );
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
+          if (wholeSongProductionTrim) {
+            await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true &&
+                _chatMessages(projectFile).any((message) => (message['text'] as String?)
+                    ?.startsWith('I rendered the whole song twice.') == true),
+                timeout: const Duration(minutes: 3));
+            reviewedMasterRevision = editor.stateDigest;
+            reviewedUndoDepth = editor.snapshot()['undo_depth'] as int;
+            await editor.submit('Apply');
+          }
           await production.timeout(const Duration(minutes: 3));
         });
         final finished = editor.snapshot();
@@ -576,6 +588,12 @@ void main() {
         expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(clips.length));
         expect(finished['undo_depth'], greaterThan(undoDepth));
         await tester.runAsync(() async {
+          if (wholeSongProductionTrim) {
+            expect(finished['undo_depth'], reviewedUndoDepth! + 1);
+            expect(editor.stateDigest, isNot(reviewedMasterRevision));
+            await editor.undo();
+            expect(editor.stateDigest, reviewedMasterRevision);
+          }
           while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {
             await editor.undo();
           }
