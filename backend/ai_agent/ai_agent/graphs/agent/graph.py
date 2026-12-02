@@ -1032,7 +1032,7 @@ async def produce(state: AgentState) -> dict[str, Any]:
 
 
 def route_after_goal(state: AgentState) -> str:
-    if (state.get("pending") or {}).get("whole_song_trial"):
+    if (state.get("pending") or {}).get("kind") == "confirm":
         return "confirm"
     return "done" if state.get("stop") else "agent"
 
