@@ -35,7 +35,8 @@ void main() {
   final wholeSongProductionTrim = scenario == 'whole_song_production_trim';
   final wholeSongProduction = scenario == 'whole_song_production' || wholeSongProductionTrim;
   final shortProduction = switch (scenario) {
-    'cinematic_native' => 'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
+    'cinematic_native' || 'whole_song_production_trim' =>
+        'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
     'house_native' => 'Create a 30-second house loop with an audible bassline and drums.',
     _ => null,
   };
@@ -76,7 +77,7 @@ void main() {
     if (wholeSongProduction || shortProduction != null) {
       // The calibrated faders exercise safe headroom and a small overshoot.
       final fixture = await ProjectManager.readProjectJson(directory);
-      (fixture['master'] as Map)['gain'] = wholeSongProductionTrim ? 2 + 4 / 6 : 1.8;
+      (fixture['master'] as Map)['gain'] = wholeSongProductionTrim ? 2 + 5.6 / 6 : 1.8;
       await ProjectManager.writeProjectJson(directory, fixture);
     }
     final cancelBeforeVerification = Completer<void>();
@@ -558,7 +559,7 @@ void main() {
             bool reviewingMaster() => editor.snapshot()['waiting_for_ai_choice'] == true &&
                 _chatMessages(projectFile).any((message) => (message['text'] as String?)
                     ?.startsWith('I rendered the whole song twice.') == true);
-            await _waitFor(() => productionEnded || reviewingMaster(), timeout: const Duration(minutes: 5));
+            await _waitFor(() => productionEnded || reviewingMaster(), timeout: const Duration(minutes: 3));
             expect(reviewingMaster(), isTrue,
                 reason: _chatMessages(projectFile).map((message) => message['text']).join(' | '));
             reviewedMasterRevision = editor.stateDigest;
