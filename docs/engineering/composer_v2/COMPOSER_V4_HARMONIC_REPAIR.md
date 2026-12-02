@@ -14,3 +14,7 @@ AI_AGENT_NATIVE_E2E=1 AI_AGENT_WS_STORAGE_TESTS=1 uv run --locked --extra dev py
 ```
 
 The production command uses the same disposable macOS, waveform, PostgreSQL and Redis prerequisites as [the native refinement fixture](COMPOSER_V4_NATIVE_REFINEMENT.md).
+
+## Hosted musical comparison
+
+The [hosted pilot](COMPOSER_V4_RUNTIME_AND_PILOT.md) can evaluate the optional pitch path on this branch. With authorized spend, keep both arms on this exact commit and set `COMPOSER_HARMONIC_REFINEMENT_ENABLED=true` only for the `v4_whole_song` arm. Retain the same prompt, model registry, palette and token budget. The report includes any verified pitch refinement. Classify headroom-only runs separately before asking listeners to compare melodic or harmonic content. No hosted score is inferred from the composition fixture.

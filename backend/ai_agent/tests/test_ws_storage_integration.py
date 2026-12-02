@@ -1389,6 +1389,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             report = hosted_details
             if hosted_arm:
                 report["production_provenance"] = production.get("music_evaluation")
+                if harmonic := production.get("musical_refinement"):
+                    report["harmonic_refinement"] = harmonic
                 report.save()
                 draft_keys = ("composition_specs",) if hosted_case == "accompany" else ("plans", "composition_specs")
                 assert all(report.get("structured_drafts", {}).get(key) for key in draft_keys)

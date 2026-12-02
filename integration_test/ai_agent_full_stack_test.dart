@@ -412,7 +412,8 @@ void main() {
                 if (hostedArm != 'v4_whole_song') return;
               } else if (waiting && hostedArm == 'v4_whole_song' &&
                   _chatMessages(projectFile).any((message) => (message['text'] as String?)
-                      ?.startsWith('I rendered the whole song twice.') == true)) {
+                      ?.startsWith('I rendered the whole song twice.') == true ||
+                      (message['text'] as String?)?.startsWith('Apply the compared MIDI variation?') == true)) {
                 await editor.submit('Apply');
                 return;
               }
