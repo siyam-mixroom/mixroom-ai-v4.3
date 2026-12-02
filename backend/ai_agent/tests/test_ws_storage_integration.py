@@ -60,7 +60,9 @@ _WHOLE_SONG_FAULT = "Check the master with the candidate deadline shortened."
 _TWO_MINUTES = "make a 2minit long bg music for my youtube video"
 _VLOG = "make a nice 2m bg music for my youtube vlog video"
 _TUBULAR_BELLS = "sfz.vsco_2_ce_1_1_0_tubularbells"
+_HARMONIC_CUE = "Create a 30-second cinematic piano cue with a gentle ending and check its harmony."
 _SHORT_NATIVE_REQUESTS = {
+    "harmonic_production": _HARMONIC_CUE,
     "cinematic_native": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
     "whole_song_production_trim": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
     "house_native": "Create a 30-second house loop with an audible bassline and drums.",
@@ -131,8 +133,12 @@ def _two_minute_plan(request):
         sections = []
         for i, (name, function) in enumerate((("Intro", "intro"), ("Main", "verse"), ("Lift", "other"), ("Ending", "outro"))):
             section_roles = roles if i in {1, 2} or house else roles[:2]
+            if request.user_text == _HARMONIC_CUE:
+                section_roles = ("chords", "pad", "melody") if i in {0, 1, 2} else ("chords", "pad")
             parts = [{"role": role, "row_name": role.title(), "density": "medium",
-                      **({"reuse_from_section": "Main"} if i > 1 else {})} for role in section_roles]
+                      **({"reuse_from_section": "Main"} if i > 1 else {}),
+                      **({"instrument_hint": "Soft Pad" if role == "pad" else "Upright Piano"}
+                         if request.user_text == _HARMONIC_CUE else {})} for role in section_roles]
             sections.append({"name": name, "function": function, "start_bar": 1 + 4 * i, "length_bars": lengths[i],
                              "energy": (.66 if house else .4) - .08 * (i == 3), "density": "medium",
                              "parts": parts, "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}})
@@ -141,7 +147,7 @@ def _two_minute_plan(request):
                             "meter": {"numerator": 4, "denominator": 4}}, "sections": sections,
                 "style_tags": ["house" if house else "cinematic"],
                 # House normally uses compression, outside this narrow profile.
-                **({"mix": {"profile": "warm_spacious"}} if house else {})}
+                **({"mix": {"profile": "warm_spacious"}} if house or request.user_text == _HARMONIC_CUE else {})}
     vlog = request.user_text == _VLOG
     shared = ("drums", "bass", "chords", "pad")
     harmony = {"harmonic_rhythm_beats": 4, "progression": [
@@ -1073,6 +1079,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     if native_master_enabled or hosted_arm:
         monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", native_master_enabled)
     whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario in {"whole_song_peak", "whole_song_fault"} else ""
+    if scenario == "harmonic_production":
+        monkeypatch.setattr(settings, "composer_harmonic_refinement_enabled", True)
     failed_peak_query = False
     if scenario == "whole_song_fault":
         assert whole_song_fixture, "Use a disposable full-mix project that needs a small trim."
@@ -1156,13 +1164,20 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 refinement_outcomes[ctx.run_id] = refinement
             return outcome
         writer = _dense_spec if scenario in {"segmented", "waveform", "mix_scopes"} else _unexpected_composition
+        def harmonic_spec(brief, errors):
+            spec = _two_minute_spec(brief, errors)
+            if brief["role"] == "melody":
+                spec["notation"] = {"kind": "line", "line": {"tokens": "C#4/4 F#4/4 C#4/4 F#4/4"}}
+            return spec
+
         if scenario == "vlog_pitch_range":
             bells = next(item for item in ctx.manifest["instruments"] if item["instrument_id"] == _TUBULAR_BELLS)
             assert bells.get("playable_pitch_ranges") == [[60, 79]], bells
         ctx.meta.update(chat_model=ScriptedNative(ctx.manifest, before_midi), doc_store=MemoryDocStore([]),
                         disable_tracing=True, preferences={}, persist_usage=False, summarizer=None,
                         planner=_two_minute_plan if scenario in _NATIVE_PRODUCTIONS else _native_plan,
-                        spec_writer=_two_minute_spec if scenario in _NATIVE_PRODUCTIONS else writer)
+                        spec_writer=harmonic_spec if scenario == "harmonic_production" else
+                        _two_minute_spec if scenario in _NATIVE_PRODUCTIONS else writer)
         started = time.monotonic()
         outcome = await handler(ctx)
         active_turn_ms[ctx.run_id] = active_turn_ms.get(ctx.run_id, 0) + round((time.monotonic() - started) * 1000)
@@ -1561,6 +1576,18 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             assert final["project_revision"] == safe["project_revision"]
             assert baseline["sha256"] != candidate["sha256"] == final["sha256"] == safe["sha256"]
             print("Peak fixture (baseline, candidate, final):", [report["loudness"] for report in (baseline, candidate, final)])
+            return
+        if scenario == "harmonic_production":
+            edit = command_receipts[-1]
+            run_id = edit["run_id"]
+            assert len(approval) == 2
+            assert edit["ok"] and await delivery.receipt(run_id, edit["batch_id"]) is not None
+            assert await delivery.receipt(run_id, approval[-1]["question_id"]) == approval[-1]
+            result = refinement_outcomes[run_id]
+            assert result["objective"] == "harmonic_repair" and result["decision"] == "verified_applied"
+            assert result["musical_evidence"]["improvement"] > 0
+            assert result["candidate"]["pcm_sha256"] == result["final"]["pcm_sha256"] != result["baseline"]["pcm_sha256"]
+            print("Native harmonic production:", json.dumps(result))
             return
         if scenario in _NATIVE_PRODUCTIONS:
             with_trim = scenario == "whole_song_production_trim"
