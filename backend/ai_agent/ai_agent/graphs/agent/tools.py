@@ -291,9 +291,10 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
             name=REFINE_MIDI,
             description=("Compare requested improvements to one existing MIDI clip using isolated local audio. "
                          "Choose exactly one requested objective and the allowed dimensions. Phrase and anchor beats are project beats. "
-                         "Local macOS comparison supports default Upright Piano, default Acoustic Drum Kit references, native Gain and EQ 3-Band, "
+                         "Local macOS comparison supports default Upright Piano, default Acoustic Drum Kit or Soft Pad references, native Gain and EQ 3-Band, "
                          "and scopes with their release tail inside the first 25.9 seconds. Voicing requires simultaneous, non-overlapping triads. "
-                         "Use a complete read-only kick clip for bass alignment. For a style question or deliberately repeated groove, "
+                         "Use a complete read-only kick clip for bass alignment. For requested piano and pad register separation, use chord voicing "
+                         "with reference_register and a complete pitched clip from the other track. For a style question or deliberately repeated groove, "
                          "leave it unchanged. The original remains available at approval."),
             args_schema=RefinementRequest.model_json_schema(),
             coroutine=_not_called, func=None,

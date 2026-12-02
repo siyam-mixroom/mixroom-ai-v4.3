@@ -33,8 +33,13 @@ void main() {
   const wholeSongFixture = String.fromEnvironment('AI_AGENT_WHOLE_SONG_FIXTURE');
   final wholeSong = scenario == 'whole_song_peak';
   final wholeSongProduction = scenario == 'whole_song_production';
+  final shortProduction = switch (scenario) {
+    'cinematic_native' => 'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
+    'house_native' => 'Create a 30-second house loop with an audible bassline and drums.',
+    _ => null,
+  };
 
-  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21'}.contains(scenario);
+  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21', 'midi_register_v4'}.contains(scenario);
   final regressionFixture = scenario == 'midi_stale_v21';
   const pilot = bool.fromEnvironment('AI_AGENT_NATIVE_MIDI_PILOT');
   for (var number = 0; number < (objectiveFixture && pilot ? 4 : 1); number++) {
@@ -67,7 +72,7 @@ void main() {
       await location.writeAsString(directory.path);
     }
     final projectFile = File('${directory.path}/project.json');
-    if (wholeSongProduction) {
+    if (wholeSongProduction || shortProduction != null) {
       // Exercise the production path's no-change outcome with ample headroom.
       final fixture = await ProjectManager.readProjectJson(directory);
       (fixture['master'] as Map)['gain'] = 1.8;
@@ -210,6 +215,7 @@ void main() {
             final request = switch (scenario) {
               'midi_phrase_v21' => 'Develop the repeated melody with accents, keeping all pitches and attacks.',
               'midi_bass_v21' => 'Bring the selected bass attacks closer to the kick without changing the pitches or the kick.',
+              'midi_register_v4' => 'Separate the piano chord register from the sustained pad. Keep the pad and bass voice fixed.',
               _ => 'Open up the crowded low chords with octave voicing while locking the bass voice.',
             };
             var terminal = false;
@@ -534,12 +540,12 @@ void main() {
         expect(editor.snapshot()['rows'], start['rows']);
         return;
       }
-      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range' || wholeSongProduction) {
+      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range' || wholeSongProduction || shortProduction != null) {
         await tester.runAsync(() async {
           final production = editor.submit(
-            scenario == 'vlog_pitch_range'
+            shortProduction ?? (scenario == 'vlog_pitch_range'
                 ? 'make a nice 2m bg music for my youtube vlog video'
-                : 'make a 2minit long bg music for my youtube video',
+                : 'make a 2minit long bg music for my youtube video'),
           );
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
@@ -547,7 +553,11 @@ void main() {
         });
         final finished = editor.snapshot();
         final clips = (finished['clips'] as List).cast<Map>();
-        expect(clips, hasLength(24));
+        if (shortProduction == null) {
+          expect(clips, hasLength(24));
+        } else {
+          expect(clips.length, greaterThanOrEqualTo(10));
+        }
         expect(clips.every((clip) => clip['kind'] == 'midi' && (clip['midi_notes'] as List).isNotEmpty), isTrue);
         if (scenario == 'vlog_pitch_range') {
           final arp = clips.singleWhere(
@@ -561,8 +571,8 @@ void main() {
           expect(pitches.every((pitch) => pitch >= 60 && pitch <= 79), isTrue);
         }
         final end = clips.map((clip) => (clip['start_ms'] as num) + (clip['length_ms'] as num)).reduce((a, b) => a > b ? a : b);
-        expect(end, closeTo(120000, 3));
-        expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(24));
+        expect(end, closeTo(shortProduction == null ? 120000 : 30000, 3));
+        expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(clips.length));
         expect(finished['undo_depth'], greaterThan(undoDepth));
         await tester.runAsync(() async {
           while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {

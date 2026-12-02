@@ -87058,7 +87058,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         clip.midiNotes.isEmpty || clip.midiNotes.length > 128 ||
         _audioTracks.any((item) => item.engineClipId < 0 ||
             (item.isMidi && !_supportsDeterministicMidiInstrument(item)))) {
-      throw const AiAgentQueryException('Isolated MIDI comparison supports default Upright Piano, with default Mixroom Acoustic Drum Kit references and native Gain or EQ 3-Band. The target must have untransformed timing and pitch. Chord voicing requires simultaneous, non-overlapping triads.', code: 'unsupported_midi_profile');
+      throw const AiAgentQueryException('Isolated MIDI comparison supports default Upright Piano, with default Mixroom Acoustic Drum Kit or Soft Pad references and native Gain or EQ 3-Band. The target must have untransformed timing and pitch. Chord voicing requires simultaneous, non-overlapping triads.', code: 'unsupported_midi_profile');
     }
 
     List<MidiNote>? notes;
@@ -87132,7 +87132,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _supportsDeterministicMidiInstrument(AudioTrack clip) {
-    if (!const {'sfz.vsco.upright_piano', 'sfz.virtuosity.mixroom_drum_kit'}
+    if (!const {
+      'sfz.vsco.upright_piano',
+      'sfz.virtuosity.mixroom_drum_kit',
+      'mixroom.soft_pad',
+    }
         .contains(clip.instrumentId) || clip.hostedInstrumentStateBase64.isNotEmpty) {
       return false;
     }

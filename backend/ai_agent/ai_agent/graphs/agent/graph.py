@@ -688,6 +688,9 @@ def _midi_refinement_prompt(result: dict[str, Any]) -> tuple[str, str]:
         "bass_kick": ("Refine bass against the kick", "Bass pitches, note count and the kick reference stay the same."),
         "chord_voicing": ("Refine the chord voicing", "Chord pitch classes, attacks, durations and velocities stay the same."),
     }[objective]
+    if result["musical_evidence"].get("criterion") == "simultaneous_register_overlap_semitone_beats":
+        title = "Separate the registers"
+        preservation += " The pitched reference stays unchanged."
     changed = len(result["musical_evidence"]["changed_note_indices"])
     return title, (f"Apply the compared MIDI variation? {title} with changes to {changed} note(s). {preservation} "
                    "The audio passed the render checks. The musical comparison is heuristic.")
