@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
+import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/models/models.dart';
@@ -73,15 +74,25 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
-  for (final fixtureName in ['empty_one_row', 'mixed_small_selected_row']) {
+  const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
+  for (final fixtureName in [
+    'empty_one_row',
+    'mixed_small_selected_row',
+    if (testReference) 'reference_import',
+  ]) {
+    final reference = fixtureName == 'reference_import';
     testWidgets(
-      'local MIDI import, undo, reopen, and export with $fixtureName',
+      reference
+          ? 'import as AI reference stages the selected MIDI and sends nothing'
+          : 'local MIDI import, undo, reopen, and export with $fixtureName',
       (tester) async {
         final directory = await Directory.systemTemp.createTemp(
           'mixroom-midi-qa',
         );
         addTearDown(() => directory.delete(recursive: true));
-        final fixture = await createDevelopmentEvalFixture(fixtureName);
+        final fixture = await createDevelopmentEvalFixture(
+          reference ? 'empty_one_row' : fixtureName,
+        );
         addTearDown(() => fixture.directory.delete(recursive: true));
         final previousPicker = FilePicker.platform;
         final picker = _MidiTestPicker();
@@ -180,6 +191,43 @@ void main() {
           tester,
           () => find.text('quartet.mid').evaluate().isNotEmpty,
         );
+        if (reference) {
+          expect(LlmConfig.aiAgentEnabled, isTrue);
+          for (final name in ['Bass', 'Drums', 'Strings']) {
+            final option = find.widgetWithText(CheckboxListTile, name);
+            await tester.ensureVisible(option);
+            await tester.tap(option);
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+          await tester.tap(find.text('Import as AI reference'));
+          await _waitFor(
+            tester,
+            () => tester
+                .widgetList<EditableText>(find.byType(EditableText))
+                .any(
+                  (field) => field.controller.text.startsWith(
+                    'Use the selected imported MIDI clip',
+                  ),
+                ),
+          );
+          final selected = controller.snapshot();
+          final imported = (selected['clips'] as List).cast<Map>().last;
+          expect(selected['clips'], hasLength(existing.length + 1));
+          expect(selected['selected_clip_ids'], [imported['clip_id']]);
+          expect(imported['label'], 'Piano');
+          expect((imported['midi_notes'] as List).single['pitch'], 60);
+          expect(selected['undo_depth'], (baseline['undo_depth'] as int) + 1);
+          expect(selected['waiting_for_ai_choice'], false);
+          await controller.undo();
+          expect(controller.snapshot()['clips'], existing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => controller.waitForEditorShutdown().timeout(
+              const Duration(seconds: 30),
+            ),
+          );
+          return;
+        }
         await tester.ensureVisible(find.byType(TextFormField).last);
         await tester.enterText(find.byType(TextFormField).last, '4');
         await tester.tap(find.text('Import').last);
