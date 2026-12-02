@@ -21,6 +21,16 @@ void main() {
     final cases = (jsonDecode(await manifest.readAsString()) as List)
         .cast<Map>();
     expect(cases.length, inInclusiveRange(1, 16));
+    for (final trial in cases) {
+      final id = trial['id'] as String;
+      expect(id, matches(r'^[a-z0-9-]+$'));
+      expect(
+        await File('$artifacts/$id.wav').exists(),
+        isFalse,
+        reason: 'Use a fresh artifact directory for native renders.',
+      );
+      expect(await File('$artifacts/$id.native.json').exists(), isFalse);
+    }
     final root = await Directory.systemTemp.createTemp(
       'composer-song-listening-',
     );
@@ -29,7 +39,6 @@ void main() {
       for (final trial in cases) {
         final id = trial['id'] as String;
         final folder = trial['project'] as String;
-        expect(id, matches(r'^[a-z0-9-]+$'));
         expect(folder, matches(r'^[a-z0-9-]+$'));
         final project = Directory('${root.path}/$id');
         await project.create();

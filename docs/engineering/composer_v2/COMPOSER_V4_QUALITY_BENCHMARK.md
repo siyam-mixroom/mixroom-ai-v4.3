@@ -54,3 +54,19 @@ uv run --locked python -m ai_agent.evals.composer.flutter_regression \
 ```
 
 The comparison retains test paths and names and normalizes the timestamp-derived invitation labels. Additions fail the comparison. The benchmark can be rolled back by reverting its PR. It changes no on-disk song formats or editor commands. The Goal report adds bounded candidate provenance and preserves the existing selection, approval and apply behavior.
+
+## December 2, 2026 verification
+
+| Gate | Clean `main` at `eb82cf9eefb93036e19fd7f53bef34975f85a9be` | Benchmark branch |
+| --- | --- | --- |
+| Local benchmark | 50 passed using the same v1 harness and corpus | 50 passed, six-case smoke passed |
+| Backend with disposable PostgreSQL and Redis | 479 passed, 19 skipped, nine subtests | 486 passed, 19 skipped, nine subtests |
+| V3 proxy | 506 passed, 547 subtests | 506 passed, 547 subtests |
+| Repository-wide Flutter | 4,611 passed, 28 skipped, 26 failed | Same counts and the same 26 named failures |
+| Python static checks and generated V4 contracts | Existing baseline | Ruff, Pyright and contract verification passed |
+
+The macOS Flutter/JUCE/FastAPI/worker/PostgreSQL/Redis production fixture passed for the two-minute vlog request with deterministic provider responses. It verified all 20 planned placements, four audible 30-second production windows, approval, and Undo. The production windows reached −14.9 LUFS and −1.2 dBTP. Hosted model usage and spend were zero. The deterministic generation latency samples ran on a shared local machine and do not establish a savings claim.
+
+The reopened reconstructed Soft Focus export measured −18.7 LUFS and −10.1 dBTP. The controlled arrangement measured −23.2 LUFS and −14.7 dBTP. Both cover 120 seconds. The reconstructed original reproduced sustained out-of-harmony bass and melody notes, possible part doubling, and a keyboard-to-guitar preset mapping. The controlled arrangement passed those checks. The native fixture rendered both takes, but its final macOS teardown did not return. The controlled output contained three complete concatenated RIFF streams after a fixture rerun reused an existing destination. The final two streams had identical SHA-256 hashes and the last stream was used for the measurement. The fixture now requires fresh destinations. An independent listening packet was prepared with gain-matched copies. It has zero completed ratings. No preference or creative-quality improvement is established by this comparison.
+
+The review gates still requiring separate evidence are hosted production behavior under an authorized budget, the complete native corpus and producer listening. These gates are required before the benchmark supports a quality release decision. They do not prevent review of the benchmark infrastructure.
