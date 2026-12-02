@@ -26,10 +26,12 @@ Candidate and committed PCM hashes matched. The protected fingerprint matched th
 | --- | --- |
 | Fresh native stem capture | Two complete 120-second runs exited cleanly after waiting for JUCE shutdown. A further macOS run cancelled after native PCM writes began, removed staged files, and then captured the same project successfully. See [the stem fixture](../../../integration_test/composer_song_listening_test.dart) and [whole-song audio](COMPOSER_V4_WHOLE_SONG_AUDIO.md). |
 | Two-minute YouTube background production | The scripted production agent placed all 20 planned parts, rendered 5,760,000 frames at 48 kHz, and verified a safe fader at −10.5 dBTP and −23.8 LUFS. It performed no master edit. The fixture uses a conservative starting fader to cover this branch. |
+| Production trim approval | A complete 30-second cinematic cue used separate approvals for the arrangement and the isolated master correction. The 0.60 dB trim moved the master from −0.5 to −1.1 dBTP and from −12.7 to −13.3 LUFS. Committed PCM matched the approved candidate. The stored receipt verified +5.0 dB and the first Undo restored the pre-trim arrangement. Receipt `40ee0631-b07f-539b-b19d-83691af8b7a3`. A separate dense 120-second production attempt hit its default native render deadline and preserved the arrangement without applying a fader trim. |
 | Existing melody and bass against kick | The native MIDI fixtures verified a localized accent edit without changing pitches or attacks and a bounded bass timing change that preserved the kick. Both verified Undo and original MIDI outside the target clip. |
 | Piano and pad separation | The isolated Soft Pad reference stayed unchanged. The piano candidate shifted one note from MIDI 47 to 59. Simultaneous register overlap fell from six to zero semitone-beats for the affected chord. The user approved it, committed PCM matched the isolated candidate, and Undo restored the original. The octave move preserves pitch class, attack, duration and velocity. Receipt `ded4ffd6-d113-53a4-89e5-7ca1da9c2a0a`. |
 | Cinematic production | The scripted 30-second cue placed 10 of 10 required parts across four sections. The full JUCE master measured −12.1 dBTP and −24.3 LUFS. Undo restored the original empty arrangement. |
 | House production | The scripted 30-second loop placed 12 of 12 required parts. The full JUCE master measured −5.5 dBTP and −20.8 LUFS with the supported native EQ/Gain profile. All four bass scopes and all four drum scopes were audible. |
+| Failed candidate cleanup | The 120-second fixture gave the candidate a two-second native budget. It returned a scoped refusal, preserved the original revision and Undo depth, emitted no approval or command receipt, and removed every temporary artifact owned by that run. |
 | Meter subprocess shutdown | A controlled FFmpeg stand-in started inside the real meter process. Cancelling the meter returned exit 143 and reaped the in-flight child. |
 | Cloud-save test reliability | All 72 tests in the cloud-save suite passed on the separate [draft #9](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/9). |
 | Deterministic quality corpus | All 50 scripted cases passed. This uses frozen planner responses and no hosted tokens. |
@@ -50,10 +52,12 @@ export AI_AGENT_WHOLE_SONG_FIXTURE="$DISPOSABLE_FULL_MIX_PROJECT"
 export AI_AGENT_WHOLE_SONG_REPLAY=1
 uv run --locked --extra dev pytest -s -q \
   'tests/test_ws_storage_integration.py::test_real_native_editor_gateway_worker_and_storage[whole_song_peak]' \
-  'tests/test_ws_storage_integration.py::test_real_native_editor_gateway_worker_and_storage[whole_song_production]'
+  'tests/test_ws_storage_integration.py::test_real_native_editor_gateway_worker_and_storage[whole_song_production]' \
+  'tests/test_ws_storage_integration.py::test_real_native_editor_gateway_worker_and_storage[whole_song_production_trim]' \
+  'tests/test_ws_storage_integration.py::test_real_native_editor_gateway_worker_and_storage[whole_song_fault]'
 ```
 
-Use a full-mix project with a measured excess between −1.0 and −0.2 dBTP and a restorable editor state for the first fixture. The test creates its own copy. The second fixture creates a 120-second arrangement with a conservative initial master fader to exercise the production path's no-change decision.
+Use a full-mix project with a measured excess between −1.0 and −0.2 dBTP and a restorable editor state for the first fixture. The test creates its own copy. The second fixture creates a 120-second arrangement with a conservative initial master fader to exercise the no-change decision. The production trim fixture calibrates a 30-second cue for an approved small correction. The last fixture forces the candidate deadline and checks its temporary directory.
 
 ## Hosted comparison harness
 
@@ -69,6 +73,6 @@ The packet verifies the captured master fingerprints, matches playback levels an
 
 ## Remaining acceptance
 
-Release enablement requires the remaining native production scenarios and a controlled hosted V3/V4 comparison. Independent listeners must judge the level-matched mixes before any musical-quality claim. The current MIDI workflow supports bounded accent, bass timing and voicing edits. Density reduction, harmonic repair, transitions, per-track gain balancing and EQ need their own isolated candidate criteria and protected-content regressions. Audio, MIDI and hosted model artifacts stay local. The first MIDI import and reference-composition workflow is tracked in [draft #11](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/11).
+Production enablement remains gated on a controlled hosted V3/V4 comparison and independent listening of the level-matched mixes. The native results cover the restricted macOS profile. The current MIDI workflow supports bounded accent, bass timing and voicing edits. Density reduction, harmonic repair, transitions, per-track gain balancing and EQ need their own isolated candidate criteria and protected-content regressions. Audio, MIDI and hosted model artifacts stay local. The first MIDI import and reference-composition workflow is tracked in [draft #11](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/11).
 
 Disable either flag to remove the experimental path. The branch adds no database migration and leaves the default V3 and V4 behavior in place. Use the normal editor Undo command to reverse a committed trim, or revert this stacked branch to remove the native experimental profile.
