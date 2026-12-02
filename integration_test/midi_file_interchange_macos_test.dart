@@ -73,14 +73,17 @@ Future<void> _waitFor(WidgetTester tester, bool Function() predicate) async {
 }
 
 void main() {
+  const submitReference = bool.fromEnvironment(
+    'AI_AGENT_MIDI_REFERENCE_FULL_STACK',
+  );
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = testReference
       ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
       : LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   for (final fixtureName in [
-    'empty_one_row',
-    'mixed_small_selected_row',
+    if (!submitReference) 'empty_one_row',
+    if (!submitReference) 'mixed_small_selected_row',
     if (testReference) 'reference_import',
   ]) {
     final reference = fixtureName == 'reference_import';
@@ -226,7 +229,7 @@ void main() {
                 .widgetList<EditableText>(find.byType(EditableText))
                 .any(
                   (field) => field.controller.text.startsWith(
-                    'Use the selected imported MIDI clip',
+                    'Use the attached imported MIDI',
                   ),
                 ),
           );
@@ -238,6 +241,40 @@ void main() {
           expect((imported['midi_notes'] as List).single['pitch'], 60);
           expect(selected['undo_depth'], (baseline['undo_depth'] as int) + 1);
           expect(selected['waiting_for_ai_choice'], false);
+          if (submitReference) {
+            final prompt = tester
+                .widgetList<EditableText>(find.byType(EditableText))
+                .singleWhere(
+                  (field) => field.controller.text.startsWith(
+                    'Use the attached imported MIDI',
+                  ),
+                )
+                .controller
+                .text;
+            await tester.runAsync(
+              () => controller
+                  .sendChatInput(prompt)
+                  .timeout(const Duration(seconds: 75)),
+            );
+            final completed = controller.snapshot();
+            final after = (completed['clips'] as List).cast<Map>();
+            expect(
+              after
+                  .where((clip) => clip['clip_id'] == imported['clip_id'])
+                  .single,
+              imported,
+            );
+            final generated = after.singleWhere(
+              (clip) => clip['row_id'] != imported['row_id'],
+            );
+            expect(generated['midi_notes'], isNotEmpty);
+            expect(
+              completed['undo_depth'],
+              (selected['undo_depth'] as int) + 1,
+            );
+            await controller.undo();
+            expect(controller.snapshot()['clips'], selected['clips']);
+          }
           await controller.undo();
           expect(controller.snapshot()['clips'], existing);
           await tester.pumpWidget(const SizedBox.shrink());

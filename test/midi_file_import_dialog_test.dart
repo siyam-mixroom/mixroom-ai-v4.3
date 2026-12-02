@@ -13,6 +13,7 @@ void main() {
     void Function(MidiImportOptions?) receive, {
     bool hasMapChanges = false,
     bool canPrepareAiReference = false,
+    Map<String, dynamic>? previewJson,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -20,15 +21,20 @@ void main() {
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () async {
+                final preview = MidiFilePreview.fromJson(
+                  previewJson ??
+                      midiPreviewFixture(hasMapChanges: hasMapChanges),
+                );
                 receive(
                   await showMidiImportOptions(
                     context,
                     name: 'Quartet.mid',
-                    preview: MidiFilePreview.fromJson(
-                      midiPreviewFixture(hasMapChanges: hasMapChanges),
-                    ),
+                    preview: preview,
                     startBeat: 4,
-                    instruments: const ['Grand Piano', 'Drum Kit'],
+                    instruments: [
+                      for (final part in preview.parts)
+                        part.name == 'Drums' ? 'Drum Kit' : 'Grand Piano',
+                    ],
                     destinations: const {7: 'Existing keys'},
                     preferredRowId: null,
                     canAdoptTempo: !hasMapChanges,
@@ -75,7 +81,7 @@ void main() {
   );
 
   testWidgets(
-    'reference import requires a single part and explicit selection',
+    'reference import stages one selected part on explicit approval',
     (tester) async {
       MidiImportOptions? result;
       await open(
@@ -87,8 +93,12 @@ void main() {
         TextButton,
         'Import as AI reference',
       );
-      expect(tester.widget<TextButton>(reference).onPressed, isNull);
+      expect(result, isNull);
       await tester.tap(find.widgetWithText(CheckboxListTile, 'Drums'));
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Piano'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextButton>(reference).onPressed, isNull);
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Piano'));
       await tester.pumpAndSettle();
       expect(tester.widget<TextButton>(reference).onPressed, isNotNull);
       await tester.tap(reference);
@@ -97,6 +107,40 @@ void main() {
       expect(result?.prepareAiReference, true);
     },
   );
+
+  testWidgets('reference import stages multiple explicitly selected parts', (
+    tester,
+  ) async {
+    MidiImportOptions? result;
+    await open(tester, (value) => result = value, canPrepareAiReference: true);
+    expect(result, isNull);
+    await tester.tap(find.text('Import as AI reference'));
+    await tester.pumpAndSettle();
+    expect(result?.partIndices, [0, 1]);
+    expect(result?.prepareAiReference, true);
+  });
+
+  testWidgets('reference import requires at most four parts', (tester) async {
+    final preview = midiPreviewFixture();
+    final data = (preview['parts'] as List).first as Map<String, dynamic>;
+    preview['parts'] = [
+      for (var index = 0; index < 5; index++)
+        {...data, 'name': 'Part ${index + 1}', 'track': index + 1},
+    ];
+    await open(
+      tester,
+      (_) => fail('No import was approved'),
+      canPrepareAiReference: true,
+      previewJson: preview,
+    );
+    final reference = find.widgetWithText(TextButton, 'Import as AI reference');
+    expect(tester.widget<TextButton>(reference).onPressed, isNull);
+    final part = find.widgetWithText(CheckboxListTile, 'Part 1');
+    await tester.ensureVisible(part);
+    await tester.tap(part);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextButton>(reference).onPressed, isNotNull);
+  });
 
   testWidgets('discloses map limitations and cancellation returns no plan', (
     tester,
