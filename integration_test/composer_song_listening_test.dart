@@ -12,14 +12,17 @@ import 'test_harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
-      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+      LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
   const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
+  const selectedTake = String.fromEnvironment('COMPOSER_SONG_TAKE');
   testWidgets('renders complete disposable song projects in JUCE', (
     tester,
   ) async {
     final manifest = File('$artifacts/native-render-projects.json');
     final cases = (jsonDecode(await manifest.readAsString()) as List)
-        .cast<Map>();
+        .cast<Map>()
+        .where((trial) => selectedTake.isEmpty || trial['id'] == selectedTake)
+        .toList();
     expect(cases.length, inInclusiveRange(1, 16));
     for (final trial in cases) {
       final id = trial['id'] as String;
