@@ -6,9 +6,9 @@ The reference action appears when the assistant is idle and the chat draft is em
 
 ## Verification
 
-- `test/midi_file_import_dialog_test.dart` verifies explicit selection, single-part validation and the ordinary import options.
+- The focused MIDI and import-dialog suites passed 11 tests, including explicit selection, single-part validation and the ordinary import options.
 - `test_compose_selected_groove_and_unknown_reference` exercises V4 selected-reference composition and checks the source notes.
-- The opt-in macOS interchange fixture verifies the editor selection, draft and Undo on the local import. It uses a loopback V4 endpoint on an unused port and leaves the draft unsent.
+- The native macOS interchange fixture passed with a real JUCE piano clip. It verified the imported note, exact selected clip, editable unsent draft, one Undo entry and restoration of the original arrangement. It uses an unused loopback V4 endpoint.
 
 ```sh
 flutter test --no-pub -d macos \
