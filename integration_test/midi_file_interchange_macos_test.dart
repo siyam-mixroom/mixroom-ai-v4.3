@@ -6,11 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
+import 'package:mixroom/config/llm_config.dart';
+import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/screens/audio_editor.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -70,25 +73,45 @@ Future<void> _waitFor(WidgetTester tester, bool Function() predicate) async {
 }
 
 void main() {
+  const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
-
-  for (final fixtureName in ['empty_one_row', 'mixed_small_selected_row']) {
+  binding.framePolicy = testReference
+      ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
+      : LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  for (final fixtureName in [
+    'empty_one_row',
+    'mixed_small_selected_row',
+    if (testReference) 'reference_import',
+  ]) {
+    final reference = fixtureName == 'reference_import';
     testWidgets(
-      'local MIDI import, undo, reopen, and export with $fixtureName',
+      reference
+          ? 'import as AI reference stages the selected MIDI and sends nothing'
+          : 'local MIDI import, undo, reopen, and export with $fixtureName',
       (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        await DawOnboardingPrefs.markSeen('integration-user');
+        await DawOnboardingPrefs.markSeen(null);
+        if (reference) {
+          tester.view.physicalSize = const Size(1280, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+        }
         final directory = await Directory.systemTemp.createTemp(
           'mixroom-midi-qa',
         );
         addTearDown(() => directory.delete(recursive: true));
-        final fixture = await createDevelopmentEvalFixture(fixtureName);
+        final fixture = await createDevelopmentEvalFixture(
+          reference ? 'empty_one_row' : fixtureName,
+        );
         addTearDown(() => fixture.directory.delete(recursive: true));
         final previousPicker = FilePicker.platform;
         final picker = _MidiTestPicker();
         FilePicker.platform = picker;
         addTearDown(() => FilePicker.platform = previousPicker);
-        final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
 
         const parts = [
           ('Piano', 1, 0, 60),
@@ -160,13 +183,21 @@ void main() {
           const ValueKey<String>('editor_add_action_import_midi'),
         );
         Future<void> chooseImport() async {
-          await _waitFor(tester, () => add.hitTestable().evaluate().isNotEmpty);
-          await tester.tap(add.hitTestable().first);
-          await _waitFor(
-            tester,
-            () => import.hitTestable().evaluate().isNotEmpty,
-          );
-          await tester.tap(import);
+          final semantics = tester.ensureSemantics();
+          try {
+            await _waitFor(
+              tester,
+              () => add.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(add.hitTestable().first);
+            await _waitFor(
+              tester,
+              () => import.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(import);
+          } finally {
+            semantics.dispose();
+          }
         }
 
         await chooseImport();
@@ -180,6 +211,43 @@ void main() {
           tester,
           () => find.text('quartet.mid').evaluate().isNotEmpty,
         );
+        if (reference) {
+          expect(LlmConfig.aiAgentEnabled, isTrue);
+          for (final name in ['Bass', 'Drums', 'Strings']) {
+            final option = find.widgetWithText(CheckboxListTile, name);
+            await tester.ensureVisible(option);
+            await tester.tap(option);
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+          await tester.tap(find.text('Import as AI reference'));
+          await _waitFor(
+            tester,
+            () => tester
+                .widgetList<EditableText>(find.byType(EditableText))
+                .any(
+                  (field) => field.controller.text.startsWith(
+                    'Use the selected imported MIDI clip',
+                  ),
+                ),
+          );
+          final selected = controller.snapshot();
+          final imported = (selected['clips'] as List).cast<Map>().last;
+          expect(selected['clips'], hasLength(existing.length + 1));
+          expect(selected['selected_clip_ids'], [imported['clip_id']]);
+          expect(imported['label'], 'Piano');
+          expect((imported['midi_notes'] as List).single['pitch'], 60);
+          expect(selected['undo_depth'], (baseline['undo_depth'] as int) + 1);
+          expect(selected['waiting_for_ai_choice'], false);
+          await controller.undo();
+          expect(controller.snapshot()['clips'], existing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => controller.waitForEditorShutdown().timeout(
+              const Duration(seconds: 30),
+            ),
+          );
+          return;
+        }
         await tester.ensureVisible(find.byType(TextFormField).last);
         await tester.enterText(find.byType(TextFormField).last, '4');
         await tester.tap(find.text('Import').last);
