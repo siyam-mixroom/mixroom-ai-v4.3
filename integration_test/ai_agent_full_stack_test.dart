@@ -546,18 +546,21 @@ void main() {
         String? reviewedMasterRevision;
         int? reviewedUndoDepth;
         await tester.runAsync(() async {
+          var productionEnded = false;
           final production = editor.submit(
             shortProduction ?? (scenario == 'vlog_pitch_range'
                 ? 'make a nice 2m bg music for my youtube vlog video'
                 : 'make a 2minit long bg music for my youtube video'),
-          );
+          ).whenComplete(() => productionEnded = true);
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
           if (wholeSongProductionTrim) {
-            await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true &&
+            bool reviewingMaster() => editor.snapshot()['waiting_for_ai_choice'] == true &&
                 _chatMessages(projectFile).any((message) => (message['text'] as String?)
-                    ?.startsWith('I rendered the whole song twice.') == true),
-                timeout: const Duration(minutes: 3));
+                    ?.startsWith('I rendered the whole song twice.') == true);
+            await _waitFor(() => productionEnded || reviewingMaster(), timeout: const Duration(minutes: 5));
+            expect(reviewingMaster(), isTrue,
+                reason: _chatMessages(projectFile).map((message) => message['text']).join(' | '));
             reviewedMasterRevision = editor.stateDigest;
             reviewedUndoDepth = editor.snapshot()['undo_depth'] as int;
             await editor.submit('Apply');

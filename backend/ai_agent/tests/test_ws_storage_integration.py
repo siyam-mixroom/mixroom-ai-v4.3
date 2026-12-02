@@ -1068,6 +1068,10 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     native_master_enabled = scenario in {"whole_song_peak", "whole_song_fault", *_WHOLE_SONG_PRODUCTIONS, *_SHORT_NATIVE_REQUESTS} or hosted_arm == "v4_whole_song"
     if native_master_enabled or hosted_arm:
         monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", native_master_enabled)
+    if scenario == "whole_song_production_trim":
+        # The 120-second dense render competes with slow debug-runner builds.
+        monkeypatch.setattr(settings, "composer_whole_song_render_seconds", 75.)
+        monkeypatch.setattr(settings, "composer_whole_song_refinement_seconds", 260.)
     whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario in {"whole_song_peak", "whole_song_fault"} else ""
     failed_peak_query = False
     if scenario == "whole_song_fault":
@@ -1308,7 +1312,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         with await asyncio.to_thread(capture.open, "wb") as output:
             app = await asyncio.create_subprocess_exec(
                 "flutter", "test", "--no-pub", "-d", device, "--timeout",
-                "8m" if hosted or pilot else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21", "whole_song_peak", "whole_song_fault"} else "2m",
+                "8m" if hosted or pilot or scenario == "whole_song_production_trim" else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21", "whole_song_peak", "whole_song_fault"} else "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
                 f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
                 *([f"--dart-define=AI_AGENT_HOSTED_CASE={hosted_case}",
