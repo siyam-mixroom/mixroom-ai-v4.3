@@ -293,6 +293,7 @@ import 'package:mixroom/widgets/export_success_preview_player.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
 part 'audio_editor_midi_files.dart';
+part 'audio_editor_composer_evidence.dart';
 
 @visibleForTesting
 bool shouldMidiClipLabelFollowInstrument({
@@ -4301,6 +4302,26 @@ class AudioEditorEvaluationController {
     callback(path);
   }
 
+  Future<void> Function(Directory, bool Function())? _captureComposerEvidence;
+  bool _capturingComposerEvidence = false;
+
+  Future<void> captureComposerEvidence(
+    Directory output, {
+    required bool Function() cancelled,
+  }) async {
+    final callback = _captureComposerEvidence;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    if (_capturingComposerEvidence) {
+      throw StateError('composer_render_in_progress');
+    }
+    _capturingComposerEvidence = true;
+    try {
+      await callback(output, cancelled);
+    } finally {
+      _capturingComposerEvidence = false;
+    }
+  }
+
   Future<Map<String, Object?>?> Function(String)? _midiFixture;
   Future<Map<String, Object?>?> midiFixture(String action) async {
     final callback = _midiFixture;
@@ -4418,6 +4439,8 @@ class AudioEditorEvaluationController {
   }
 
   void _attach({
+    required Future<void> Function(Directory, bool Function())
+    captureComposerEvidence,
     required Future<Map<String, dynamic>> Function() libraryContext,
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
@@ -4442,6 +4465,7 @@ class AudioEditorEvaluationController {
     required Future<void> Function(String, int, String?, DawPerformanceSpan)
     performanceAction,
   }) {
+    _captureComposerEvidence = captureComposerEvidence;
     _libraryContext = libraryContext;
     _addSampleFolder = addSampleFolder;
     _removeSampleFolder = removeSampleFolder;
@@ -4466,6 +4490,7 @@ class AudioEditorEvaluationController {
   }
 
   void _detach() {
+    _captureComposerEvidence = null;
     _libraryContext = null;
     _addSampleFolder = null;
     _removeSampleFolder = null;
@@ -12628,6 +12653,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       },
     );
     widget.evaluationController?._attach(
+      captureComposerEvidence: _captureComposerSongEvidence,
       libraryContext: () async {
         final snapshot = await _buildAiLibrarySnapshot();
         final metadata = await resolveAiFileMetadata(

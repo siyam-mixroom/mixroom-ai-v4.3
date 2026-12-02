@@ -14,6 +14,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
       LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
+  const captureStems = bool.fromEnvironment('COMPOSER_SONG_STEMS');
   testWidgets('renders complete disposable song projects in JUCE', (
     tester,
   ) async {
@@ -91,6 +92,55 @@ void main() {
               )
               .reduce((a, b) => a > b ? a : b);
           expect(end, closeTo((trial['seconds'] as num) * 1000, 4), reason: id);
+          if (captureStems) {
+            final output = Directory('$artifacts/$id-evidence');
+            final revision = editor.stateDigest;
+            await expectLater(
+              editor.captureComposerEvidence(output, cancelled: () => true),
+              throwsA(
+                isA<StateError>().having(
+                  (e) => e.message,
+                  'code',
+                  'composer_render_cancelled',
+                ),
+              ),
+            );
+            expect(await output.exists(), isFalse);
+            await editor.captureComposerEvidence(
+              output,
+              cancelled: () => false,
+            );
+            expect(editor.stateDigest, revision);
+            final report = jsonDecode(
+              await File('${output.path}/manifest.json').readAsString(),
+            ) as Map;
+            expect(report['project_revision'], revision);
+            expect(report['timeline_seconds'], closeTo(end / 1000, .004));
+            final takes = (report['takes'] as List).cast<Map>();
+            expect(
+              takes.where((take) => take['kind'] == 'master'),
+              hasLength(1),
+            );
+            expect(
+              takes.where((take) => take['kind'] == 'track'),
+              hasLength(clips.map((clip) => clip['row_id']).toSet().length),
+            );
+            expect(
+              takes.where((take) => take['kind'] == 'group'),
+              hasLength(trial['groups'] as int? ?? 0),
+            );
+            await expectLater(
+              editor.captureComposerEvidence(output, cancelled: () => false),
+              throwsA(
+                isA<StateError>().having(
+                  (e) => e.message,
+                  'code',
+                  'composer_render_output_already_exists',
+                ),
+              ),
+            );
+            return;
+          }
           final output = await JuceAudioEngine.exportMix(
             '$artifacts/$id.wav',
             sampleRate: 48000,
