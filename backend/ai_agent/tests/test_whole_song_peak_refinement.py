@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from time import monotonic
+from typing import cast
 
 import pytest
 
+from ai_agent.bridge.daw_bridge import DawBridge
 from ai_agent.composer.audio_evidence import MASTER_GAIN_COMMAND, WHOLE_SONG_PEAK_QUERY, scope_waveforms
 from ai_agent.composer.peak_refinement import choose_whole_song_peak, supports_whole_song_peak, verify_whole_song_peak
 from ai_agent.config import get_settings
@@ -61,7 +63,7 @@ async def test_verified_commit_requires_exact_native_candidate_readback(changed)
         async def steering(self, _seen):
             return []
 
-    bridge = Bridge()
+    bridge = cast(DawBridge, Bridge())
     result = await choose_whole_song_peak(bridge, "a" * 64, [], deadline=monotonic() + 10)
     assert result["decision"] == "approval_required"
     assert result["proposal"] == {"gain_db": -.6, "candidate_fingerprint": "f" * 64}

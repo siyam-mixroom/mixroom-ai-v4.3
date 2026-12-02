@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_v4_command_catalog_1",
   "v3_plan_schema_version": "plan_v3_prototype_2",
-  "command_count": 61,
+  "command_count": 62,
   "commands": [
     {
       "name": "automation.clear",
