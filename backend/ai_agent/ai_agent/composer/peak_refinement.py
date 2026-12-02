@@ -64,23 +64,53 @@ def supports_whole_song_peak(manifest: dict[str, Any]) -> bool:
             and {WHOLE_SONG_PEAK_QUERY, "project.snapshot"} <= set(manifest.get("queries") or []))
 
 
+# Reserve time for the fenced edit and its durable receipt separately from rendering.
+WHOLE_SONG_COMMIT_SECONDS = 8.
+_MIN_RENDER_SECONDS = 3.
+
+
+def whole_song_phase_deadline(turn_deadline: float) -> float:
+    return min(turn_deadline, monotonic() + get_settings().composer_whole_song_refinement_seconds)
+
+
+def _render_slot(*elapsed_ms: float) -> float:
+    """Estimate a render slot from this project's actual round trips, with headroom."""
+    return min(get_settings().composer_whole_song_render_seconds + 1.,
+               max(_MIN_RENDER_SECONDS, max(elapsed_ms, default=0.) * .0015 + 2.))
+
+
+def whole_song_commit_window(trial: dict[str, Any]) -> float:
+    # Previously checkpointed approvals lack timing. Keep their conservative cap.
+    return WHOLE_SONG_COMMIT_SECONDS + float(trial.get(
+        "verification_seconds", get_settings().composer_whole_song_render_seconds + 1.))
+
+
 async def render_whole_song_peak(bridge: DawBridge, revision: str, gain: float | None, *, deadline: float) -> dict[str, Any]:
     remaining = min(get_settings().composer_whole_song_render_seconds, deadline - monotonic() - 1.)
     if remaining < .1:
         raise TimeoutError
+    started = monotonic()
     response = await bridge.query(WHOLE_SONG_PEAK_QUERY, {
         "expected_state_digest": revision, "gain_db": gain, "budget_ms": int(remaining * 1000),
     }, timeout_s=remaining + 1.)
     waveform = (response.get("analysis") or {}).get("waveform") if isinstance(response, dict) else None
     if not isinstance(waveform, dict) or not waveform.get("scope") or waveform.get("project_revision") != revision:
         return {}
-    return {key: waveform[key] for key in (
+    evidence = {key: waveform[key] for key in (
         "version", "project_revision", "range_beats", "sample_rate", "frames", "channels", "scope", "query_id", "run_id",
         "render_config", "sha256", "pcm_sha256", "protected_fingerprint", "render_fingerprint", "observed_gain_db", "trial_gain_db", "loudness",
     ) if key in waveform}
+    timings = (response.get("analysis") or {}).get("timings_ms")
+    if isinstance(timings, dict):
+        evidence["timings_ms"] = {field: value for field in ("native_export", "meter", "input_capture")
+                                  if type(value := timings.get(field)) is int and 0 <= value <= 90000}
+    evidence["round_trip_ms"] = round((monotonic() - started) * 1000)
+    return evidence
 
 
 async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering: list[str], *, deadline: float) -> dict[str, Any]:
+    if deadline - monotonic() < _MIN_RENDER_SECONDS:
+        return {"decision": "budget_exhausted", "reason": "baseline_budget"}
     original = await render_whole_song_peak(bridge, revision, None, deadline=deadline)
     levels = original.get("loudness") or {}
     peak, loudness, gain = levels.get("true_peak_dbtp"), levels.get("integrated_lufs"), original.get("observed_gain_db")
@@ -95,13 +125,22 @@ async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering
             break
         if await bridge.steering(seen_steering):
             return {"decision": "steered"}
+        slot = _render_slot(original["round_trip_ms"])
+        candidate_deadline = deadline - WHOLE_SONG_COMMIT_SECONDS - slot
+        if candidate_deadline - monotonic() < slot:
+            return {"decision": "budget_exhausted", "reason": "verification_reserve", "baseline": original}
         chosen = round(gain - trim, 4)
-        trial = await render_whole_song_peak(bridge, revision, chosen, deadline=deadline)
+        trial = await render_whole_song_peak(bridge, revision, chosen,
+                                            deadline=min(candidate_deadline, monotonic() + slot))
         if not trial or trial.get("protected_fingerprint") != original.get("protected_fingerprint"):
             return {"decision": "render_unavailable", "baseline": original}
         verdict = compare_peak_safety(original, trial, expected_revisions=(revision, revision))
         if verdict["choose"] == "trial" and trial["pcm_sha256"] != original["pcm_sha256"]:
+            verification = _render_slot(original["round_trip_ms"], trial["round_trip_ms"])
+            if deadline - monotonic() < WHOLE_SONG_COMMIT_SECONDS + verification:
+                return {"decision": "budget_exhausted", "reason": "verification_reserve", "baseline": original}
             return {"decision": "approval_required", "baseline": original, "candidate": trial,
+                    "verification_seconds": verification,
                     "proposal": {"gain_db": chosen, "candidate_fingerprint": trial["render_fingerprint"]},
                     "revision_before": revision}
     return {"decision": "no_verified_improvement", "baseline": original}
