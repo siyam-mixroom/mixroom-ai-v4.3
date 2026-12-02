@@ -486,7 +486,12 @@ async def _prepare_whole_song_peak(ctx: dispatch.JobContext, call: dict[str, Any
 
 
 async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, Any], *, deadline: float) -> dict[str, Any]:
-    from ...composer.peak_refinement import WHOLE_SONG_COMMIT_SECONDS, supports_whole_song_peak, verify_whole_song_peak, whole_song_commit_window
+    from ...composer.peak_refinement import (
+        WHOLE_SONG_COMMIT_SECONDS,
+        supports_whole_song_peak,
+        verify_whole_song_peak,
+        whole_song_commit_window,
+    )
 
     calls = pending["calls"]
     trial = pending["whole_song_trial"]
