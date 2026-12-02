@@ -61,6 +61,7 @@ _VLOG = "make a nice 2m bg music for my youtube vlog video"
 _TUBULAR_BELLS = "sfz.vsco_2_ce_1_1_0_tubularbells"
 _SHORT_NATIVE_REQUESTS = {
     "cinematic_native": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
+    "whole_song_production_trim": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
     "house_native": "Create a 30-second house loop with an audible bassline and drums.",
 }
 _WHOLE_SONG_PRODUCTIONS = {"whole_song_production", "whole_song_production_trim"}
@@ -1560,7 +1561,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             result = production_outcomes[run_id]
             assert result["status"] == "completed", result
             placement = result["arrangement_verification"]
-            if scenario in _SHORT_NATIVE_REQUESTS:
+            if scenario in _SHORT_NATIVE_REQUESTS and not with_trim:
                 assert placement["complete"] and placement["required_parts"] == placement["verified_parts"]
                 assert placement["duration_seconds"] == 30.
                 roles = {part["role"] for part in placement["parts"]}
@@ -1576,13 +1577,15 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 print("Short native production evidence:", json.dumps({"scenario": scenario, "placement": placement, "audio": audio,
                                                                        "scoped_audibility": scoped_house.get(run_id)}))
                 return
-            assert placement["complete"] and placement["required_parts"] == placement["verified_parts"] == 20, placement
-            assert placement["duration_seconds"] == 120 and placement["end_beat"] == 240, placement
-            assert sum(part["role"] == "chords" and len(part["clip_ids"]) == 2 for part in placement["parts"]) == 4
-            arp_provider = "llm" if scenario == "vlog_pitch_range" else "rules"
-            assert any(part["role"] == "arp" and part["provider"] == arp_provider
-                       for part in result["music_evaluation"]["parts"]), result["music_evaluation"]
-            if os.getenv("AI_AGENT_NATIVE_SONG_BLUEPRINT") == "1":
+            assert placement["complete"] and placement["required_parts"] == placement["verified_parts"] == (10 if with_trim else 20), placement
+            assert placement["duration_seconds"] == (30 if with_trim else 120), placement
+            assert placement["end_beat"] == (60 if with_trim else 240), placement
+            if not with_trim:
+                assert sum(part["role"] == "chords" and len(part["clip_ids"]) == 2 for part in placement["parts"]) == 4
+                arp_provider = "llm" if scenario == "vlog_pitch_range" else "rules"
+                assert any(part["role"] == "arp" and part["provider"] == arp_provider
+                           for part in result["music_evaluation"]["parts"]), result["music_evaluation"]
+            if not with_trim and os.getenv("AI_AGENT_NATIVE_SONG_BLUEPRINT") == "1":
                 music = result["music_evaluation"]
                 assert music["sections"]["basis"] == "symbolic_midi"
                 assert len(music["sections"]["sections"]) == 4
@@ -1598,7 +1601,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             if scenario in _WHOLE_SONG_PRODUCTIONS:
                 assert audio["scope"] == "whole_song", audio
                 baseline = audio["baseline"]
-                assert baseline["range_beats"] == [0., 240.] and baseline["frames"] == 5_760_000
+                assert baseline["range_beats"] == [0., placement["end_beat"]]
+                assert baseline["frames"] == placement["duration_seconds"] * 48_000
                 assert baseline["render_config"] == "juce_whole_song_master_pcm16_v1"
                 if with_trim:
                     assert audio["decision"] == "verified_applied" and audio["verified"]
@@ -1616,7 +1620,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 async with db.session() as session:
                     finished = await session.get(Run, run_id)
                     assert finished and finished.terminal_frame and expected in finished.terminal_frame["text"]
-                print("Two-minute production native master:", json.dumps({"placement": placement, "audio": audio}))
+                print("Verified production native master:", json.dumps({"placement": placement, "audio": audio}))
                 return
             assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 120 and audio["audible_windows"] == 4, audio
             assert all(window["loudness"]["true_peak_dbtp"] <= -1.0 for window in audio["windows"]), audio

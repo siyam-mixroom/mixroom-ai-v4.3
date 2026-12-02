@@ -103,7 +103,8 @@ extension on _AudioEditorScreenState2 {
       );
       check();
       directory = await AiAgentWaveformEvaluator.createRenderDirectory(
-        await getTemporaryDirectory(),
+        widget.evaluationController?.waveformTemporaryDirectory ??
+            await getTemporaryDirectory(),
       );
       check();
       final output = File(p.join(directory.path, 'whole-song.wav'));

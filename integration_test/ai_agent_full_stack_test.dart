@@ -9,7 +9,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -36,7 +35,8 @@ void main() {
   final wholeSongProductionTrim = scenario == 'whole_song_production_trim';
   final wholeSongProduction = scenario == 'whole_song_production' || wholeSongProductionTrim;
   final shortProduction = switch (scenario) {
-    'cinematic_native' => 'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
+    'cinematic_native' || 'whole_song_production_trim' =>
+        'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
     'house_native' => 'Create a 30-second house loop with an audible bassline and drums.',
     _ => null,
   };
@@ -77,7 +77,7 @@ void main() {
     if (wholeSongProduction || shortProduction != null) {
       // The calibrated faders exercise safe headroom and a small overshoot.
       final fixture = await ProjectManager.readProjectJson(directory);
-      (fixture['master'] as Map)['gain'] = wholeSongProductionTrim ? 2 + 4 / 6 : 1.8;
+      (fixture['master'] as Map)['gain'] = wholeSongProductionTrim ? 2 + 5.6 / 6 : 1.8;
       await ProjectManager.writeProjectJson(directory, fixture);
     }
     final cancelBeforeVerification = Completer<void>();
@@ -95,6 +95,7 @@ void main() {
     var capturedRenders = 0;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
+      waveformTemporaryDirectory: root,
       duringMidiApprovalValidation: !regressionFixture ? null : () async {
         if (!pauseApproval) return;
         approvalValidated.complete();
@@ -546,18 +547,21 @@ void main() {
         String? reviewedMasterRevision;
         int? reviewedUndoDepth;
         await tester.runAsync(() async {
+          var productionEnded = false;
           final production = editor.submit(
             shortProduction ?? (scenario == 'vlog_pitch_range'
                 ? 'make a nice 2m bg music for my youtube vlog video'
                 : 'make a 2minit long bg music for my youtube video'),
-          );
+          ).whenComplete(() => productionEnded = true);
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
           if (wholeSongProductionTrim) {
-            await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true &&
+            bool reviewingMaster() => editor.snapshot()['waiting_for_ai_choice'] == true &&
                 _chatMessages(projectFile).any((message) => (message['text'] as String?)
-                    ?.startsWith('I rendered the whole song twice.') == true),
-                timeout: const Duration(minutes: 3));
+                    ?.startsWith('I rendered the whole song twice.') == true);
+            await _waitFor(() => productionEnded || reviewingMaster(), timeout: const Duration(minutes: 3));
+            expect(reviewingMaster(), isTrue,
+                reason: _chatMessages(projectFile).map((message) => message['text']).join(' | '));
             reviewedMasterRevision = editor.stateDigest;
             reviewedUndoDepth = editor.snapshot()['undo_depth'] as int;
             await editor.submit('Apply');
@@ -615,7 +619,7 @@ void main() {
             expect(editor.stateDigest, original);
             expect(editor.snapshot()['undo_depth'], depth);
             expect(editor.snapshot()['waiting_for_ai_choice'], false);
-            final artifacts = Directory('${(await getTemporaryDirectory()).path}/ai-agent-waveforms-v1');
+            final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
             expect(await artifacts.list().toList(), isEmpty);
             return;
           }
@@ -635,7 +639,7 @@ void main() {
           await editor.undo();
           expect(editor.stateDigest, original);
           expect(editor.snapshot()['undo_depth'], depth);
-          final artifacts = Directory('${(await getTemporaryDirectory()).path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
 
           final stale = editor.submit('Refine the same whole-song true peak after Undo.');
@@ -677,8 +681,7 @@ void main() {
           await _waitFor(() => _chatMessages(projectFile).any(
             (message) => message['text'] == 'Kept the original mix because the silent fader made no audible change.',
           ));
-          final cache = await getTemporaryDirectory();
-          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
         });
         expect(editor.stateDigest, calibratedDigest);
@@ -697,8 +700,7 @@ void main() {
           await _waitFor(() => _chatMessages(projectFile).any(
             (message) => message['text'] == 'The measured headroom already meets the ceiling.',
           ));
-          final cache = await getTemporaryDirectory();
-          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
         });
         expect(editor.stateDigest, acceptedDigest);
