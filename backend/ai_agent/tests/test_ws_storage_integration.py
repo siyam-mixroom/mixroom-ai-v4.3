@@ -63,7 +63,8 @@ _SHORT_NATIVE_REQUESTS = {
     "cinematic_native": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
     "house_native": "Create a 30-second house loop with an audible bassline and drums.",
 }
-_NATIVE_PRODUCTIONS = {"two_minutes", "vlog_pitch_range", "whole_song_production", *_SHORT_NATIVE_REQUESTS}
+_WHOLE_SONG_PRODUCTIONS = {"whole_song_production", "whole_song_production_trim"}
+_NATIVE_PRODUCTIONS = {"two_minutes", "vlog_pitch_range", *_WHOLE_SONG_PRODUCTIONS, *_SHORT_NATIVE_REQUESTS}
 _MIX_SCOPE_REQUESTS = {
     "Build the mixed fixture group.": "setup",
     "Adjust the MIDI instrument balance.": "row",
@@ -136,7 +137,9 @@ def _two_minute_plan(request):
         return {"title": "House Cue" if house else "Evening Cue",
                 "project": {"key": "C", "scale": "major", "tempo_bpm": 128 if house else 120,
                             "meter": {"numerator": 4, "denominator": 4}}, "sections": sections,
-                "style_tags": ["house" if house else "cinematic"]}
+                "style_tags": ["house" if house else "cinematic"],
+                # Use native Gain/EQ processing in the comparison profile.
+                "mix": {"profile": "warm_spacious"}}
     vlog = request.user_text == _VLOG
     shared = ("drums", "bass", "chords", "pad")
     harmony = {"harmonic_rhythm_beats": 4, "progression": [
@@ -978,7 +981,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
 @pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak",
-                                     "two_minutes", "vlog_pitch_range", "whole_song_production", *_SHORT_NATIVE_REQUESTS, "mix_scopes", "phrase_refinement", "whole_song_peak", "whole_song_fault", "hosted_acceptance",
+                                     *sorted(_NATIVE_PRODUCTIONS), "mix_scopes", "phrase_refinement", "whole_song_peak", "whole_song_fault", "hosted_acceptance",
                                      *_V21_REQUESTS, "midi_stale_v21"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     if scenario == "hosted_acceptance":
@@ -1062,7 +1065,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "whole_song_peak", "whole_song_fault", "midi_stale_v21", *_V21_REQUESTS}
     if needs_waveform and (device != "macos" or not all(waveform_tools.values())):
         pytest.skip("requires macOS and explicit paths to the local waveform tools")
-    native_master_enabled = scenario in {"whole_song_peak", "whole_song_fault", "whole_song_production", *_SHORT_NATIVE_REQUESTS} or hosted_arm == "v4_whole_song"
+    native_master_enabled = scenario in {"whole_song_peak", "whole_song_fault", *_WHOLE_SONG_PRODUCTIONS, *_SHORT_NATIVE_REQUESTS} or hosted_arm == "v4_whole_song"
     if native_master_enabled or hosted_arm:
         monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", native_master_enabled)
     whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario in {"whole_song_peak", "whole_song_fault"} else ""
@@ -1547,7 +1550,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             print("Peak fixture (baseline, candidate, final):", [report["loudness"] for report in (baseline, candidate, final)])
             return
         if scenario in _NATIVE_PRODUCTIONS:
-            assert len(approval) == 1
+            with_trim = scenario == "whole_song_production_trim"
+            assert len(approval) == (2 if with_trim else 1)
             assert len(command_receipts) >= 4 and all(batch["ok"] for batch in command_receipts)
             assert len({batch["batch_id"] for batch in command_receipts}) == len(command_receipts)
             for batch in command_receipts:
@@ -1591,15 +1595,27 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 print("Song blueprint selection:", [(part["section"], part["role"], part["provider"], part["attempts"])
                                                      for part in music["parts"]])
             audio = result["audio_verification"]
-            if scenario == "whole_song_production":
-                assert audio["scope"] == "whole_song" and audio["decision"] == "already_meets_ceiling", audio
+            if scenario in _WHOLE_SONG_PRODUCTIONS:
+                assert audio["scope"] == "whole_song", audio
                 baseline = audio["baseline"]
                 assert baseline["range_beats"] == [0., 240.] and baseline["frames"] == 5_760_000
                 assert baseline["render_config"] == "juce_whole_song_master_pcm16_v1"
-                assert baseline["loudness"]["true_peak_dbtp"] <= -1.
+                if with_trim:
+                    assert audio["decision"] == "verified_applied" and audio["verified"]
+                    candidate, final = audio["candidate"], audio["final"]
+                    assert baseline["pcm_sha256"] != candidate["pcm_sha256"] == final["pcm_sha256"]
+                    assert baseline["loudness"]["true_peak_dbtp"] > -1. >= final["loudness"]["true_peak_dbtp"]
+                    for choice in approval:
+                        assert await delivery.receipt(run_id, choice["question_id"]) == choice
+                    trim, = command_receipts[-1]["receipts"]
+                    assert trim["readback"]["gain_db"] == pytest.approx(candidate["trial_gain_db"], abs=.001)
+                    expected = "I built the arrangement and verified the master gain"
+                else:
+                    assert audio["decision"] == "already_meets_ceiling" and baseline["loudness"]["true_peak_dbtp"] <= -1.
+                    expected = "The whole master measured"
                 async with db.session() as session:
                     finished = await session.get(Run, run_id)
-                    assert finished and finished.terminal_frame and "The whole master measured" in finished.terminal_frame["text"]
+                    assert finished and finished.terminal_frame and expected in finished.terminal_frame["text"]
                 print("Two-minute production native master:", json.dumps({"placement": placement, "audio": audio}))
                 return
             assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 120 and audio["audible_windows"] == 4, audio

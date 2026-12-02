@@ -890,9 +890,10 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
             result = {"decision": exc.code}
         original = result.get("baseline") or {}
         bounds = original.get("range_beats") or []
+        report = {"scope": "whole_song", "baseline": original or None, "decision": result.get("decision", "render_unavailable")}
         if len(bounds) != 2 or abs(bounds[-1] - end) > .008:
-            return {"error": "The arrangement is saved. I couldn't verify the complete native master.", "hold_cleanup": True}
-        report = {"scope": "whole_song", "baseline": original, "decision": result["decision"]}
+            return {"error": "The arrangement is saved. I couldn't verify the complete native master.",
+                    "audio_verification": report, "hold_cleanup": True}
         if result.get("proposal"):
             return {"error": "The arrangement is saved. A measured master trim is ready for approval.",
                     "hold_cleanup": True, "audio_verification": {**report, "pending_native_peak": result}}
