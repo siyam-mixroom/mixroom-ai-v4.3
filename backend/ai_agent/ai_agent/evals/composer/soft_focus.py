@@ -43,6 +43,14 @@ def soft_focus_findings(review: dict[str, Any], *, used_presets: dict[str, str],
     return findings
 
 
+def saved_solo_state(project: dict[str, Any]) -> dict[str, list[int] | list[str]]:
+    """Identify solo routing persisted in a disposable native project."""
+    return {
+        "row_ids": sorted(row["rowId"] for row in project.get("rowStates", []) if row.get("soloed") is True),
+        "group_ids": sorted(group["id"] for group in project.get("trackGroups", []) if group.get("soloed") is True),
+    }
+
+
 def analyze(project_file: Path, plan_file: Path, *, export: Path | None = None,
             binding: Path | None = None, original: bool = True) -> dict[str, Any]:
     """Read a disposable project copy. Emit facts without copying source MIDI or project identity."""
@@ -87,9 +95,11 @@ def analyze(project_file: Path, plan_file: Path, *, export: Path | None = None,
         if abs(measured["duration_seconds"] - native["timeline_seconds"]) > .04 or artifact_hash(export) != digest:
             raise ValueError("The export duration or fingerprint differs from its verified render.")
         version = subprocess.check_output([runner, "-version"], text=True, timeout=4).splitlines()[0]
-        result["acoustic"] = {"status": "measured", "scope": "independent_continuous_native_export",
-                              "sha256": digest, "project_revision": native["revision"], "analyzer": version,
-                              "measurement": measured}
+        solo = saved_solo_state(project)
+        result["acoustic"] = {"status": "measured",
+                              "scope": "native_saved_solo_routing" if any(solo.values()) else "independent_continuous_native_export",
+                              "solo": solo, "sha256": digest, "project_revision": native["revision"],
+                              "analyzer": version, "measurement": measured}
     if original:
         result["historical_preview"] = {"scope": "four_production_windows", "true_peak_dbtp": -.5, "loudest_window_lufs": -15.9,
                                         "relation_to_current_export": "different_render_path_and_state; no equivalence inferred"}

@@ -14,6 +14,7 @@ from typing import Any
 
 from ...composer.technical_audio import artifact_hash
 from .listening import SCALE
+from .soft_focus import saved_solo_state
 
 WEIGHTS = {"musicality": 25, "intent_alignment": 20, "arrangement": 15, "harmony": 15,
            "groove": 10, "instrument_selection": 10, "mixing": 5}
@@ -33,6 +34,17 @@ def prepare(source: Path, directory: Path, *, seed: int) -> Path:
     if not 1 <= len(takes) <= 50:
         raise ValueError("Supply between one and 50 listening pairs.")
     measurements = json.loads((source / "render-measurements.json").read_text())
+    projects = json.loads((source / "native-render-projects.json").read_text())
+    by_take = {entry["id"]: entry["project"] for entry in projects}
+    for take in takes:
+        for letter in "ab":
+            take_id = f"{take['id']}-{letter}"
+            folder = by_take.get(take_id, "")
+            if re.fullmatch(r"[a-z0-9-]+", folder) is None:
+                raise ValueError("Use a native project fixture for every listening take.")
+            project = json.loads((source / folder / "project.json").read_text())
+            if any(saved_solo_state(project).values()):
+                raise ValueError(f"{take_id} has saved solo routing. Render a disposable full-mix copy.")
     directory.mkdir(parents=True, exist_ok=True)
     audience = directory / "audience"
     audience.mkdir(exist_ok=True)

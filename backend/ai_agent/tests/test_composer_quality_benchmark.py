@@ -1,6 +1,7 @@
 """The quality runner uses existing arrangement/bridge behavior and explicit evidence boundaries."""
 from __future__ import annotations
 
+import json
 from collections import Counter
 
 import pytest
@@ -10,7 +11,7 @@ from ai_agent.composer.section_evaluation import section_review
 from ai_agent.evals.composer.flutter_regression import failures
 from ai_agent.evals.composer.quality_benchmark import compare, run_case
 from ai_agent.evals.composer.quality_corpus import load_corpus
-from ai_agent.evals.composer.quality_listening import WEIGHTS, summarize
+from ai_agent.evals.composer.quality_listening import WEIGHTS, prepare, summarize
 from ai_agent.evals.composer.soft_focus import soft_focus_findings
 
 
@@ -89,3 +90,19 @@ def test_baseline_identity_and_complete_flutter_logs_are_enforced(tmp_path):
         failures(log)
     log.write_text(log.read_text() + "00:01 +3 -1: Some tests failed.\n")
     assert failures(log)[0] == {("test/share_test.dart", "Invite Invitation Destination (fixture)")}
+
+
+def test_listening_rejects_a_native_song_pair_with_saved_solo_routing(tmp_path):
+    source, output = tmp_path / "source", tmp_path / "packet"
+    source.mkdir()
+    (source / "answer-key.json").write_text(json.dumps([{"id": "pair-01"}]))
+    (source / "render-measurements.json").write_text("{}")
+    (source / "native-render-projects.json").write_text(json.dumps([
+        {"id": "pair-01-a", "project": "first"}, {"id": "pair-01-b", "project": "second"},
+    ]))
+    first = source / "first"
+    first.mkdir()
+    (first / "project.json").write_text(json.dumps({"rowStates": [{"rowId": 3, "soloed": True}]}))
+    with pytest.raises(ValueError, match="saved solo routing"):
+        prepare(source, output, seed=1)
+    assert not output.exists()
