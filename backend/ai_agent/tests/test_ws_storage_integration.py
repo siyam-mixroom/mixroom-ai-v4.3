@@ -205,11 +205,11 @@ def _two_minute_spec(brief, _errors):
             "notation": notation, "performance": {"velocity": "soft"}, "summary": f"Fixture {role}"}
 
 
-    def _harmonic_spec(brief, errors):
-        spec = _two_minute_spec(brief, errors)
-        if brief["role"] == "melody":
-            spec["notation"] = {"kind": "line", "line": {"tokens": "C#4/4 F#4/4 C#4/4 F#4/4"}}
-        return spec
+def _harmonic_spec(brief, errors):
+    spec = _two_minute_spec(brief, errors)
+    if brief["role"] == "melody":
+        spec["notation"] = {"kind": "line", "line": {"tokens": "C#4/4 F#4/4 C#4/4 F#4/4"}}
+    return spec
 
 def _native_two_minutes(tools, request):
     short = request in _SHORT_NATIVE_REQUESTS.values()
