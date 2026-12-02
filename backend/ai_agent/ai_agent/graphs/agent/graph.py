@@ -1308,7 +1308,9 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
         failed = {"ok": False, "applied": False, "error": exc.code, "message": exc.message}
         return {"messages": _answer_calls(calls, failed), "receipts": []}
     if result.ok:
-        after = await _compact_now(ctx)
+        # A bounded commit verifies the receipt with the native readback next.
+        # A separate chat-context snapshot would consume its render reserve.
+        after = await _compact_now(ctx) if mutation_deadline is None else None
         payload: dict[str, Any] = {
             "ok": True,
             "applied": command_receipts([{"name": c.name, "command_id": c.command_id} for c in commands], list(result.receipts)),
