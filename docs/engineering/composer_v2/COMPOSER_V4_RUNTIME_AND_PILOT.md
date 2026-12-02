@@ -15,7 +15,7 @@ Use the existing hosted scenario with the same local provider registry, token li
 After separate spending authorization, from `backend/ai_agent` with the local PostgreSQL, Redis, macOS Flutter and waveform prerequisites in [the native refinement record](COMPOSER_V4_NATIVE_REFINEMENT.md), load the authorized OpenAI key into the test process and run:
 
 ```sh
-export AI_AGENT_NATIVE_E2E=1 AI_AGENT_WS_STORAGE_TESTS=1
+export AI_AGENT_NATIVE_E2E=1 AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_HOSTED_OPENAI=1
 export AGENT_TOKEN_BUDGET=300000
 export AI_AGENT_NATIVE_HOSTED_MAX_USD=0.15
 umask 077
