@@ -4304,6 +4304,15 @@ class AudioEditorEvaluationController {
 
   Future<void> Function(Directory, bool Function())? _captureComposerEvidence;
   bool _capturingComposerEvidence = false;
+  Future<void>? _editorShutdown;
+
+  /// Waits for native disposal after the test unmounts this editor.
+  Future<void> waitForEditorShutdown() async {
+    final shutdown = _editorShutdown;
+    if (shutdown == null) throw StateError('audio_editor_eval_still_attached');
+    await shutdown;
+  }
+
 
   Future<void> captureComposerEvidence(
     Directory output, {
@@ -4465,6 +4474,7 @@ class AudioEditorEvaluationController {
     required Future<void> Function(String, int, String?, DawPerformanceSpan)
     performanceAction,
   }) {
+    _editorShutdown = null;
     _captureComposerEvidence = captureComposerEvidence;
     _libraryContext = libraryContext;
     _addSampleFolder = addSampleFolder;
@@ -17489,6 +17499,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final shutdown = (_engineHandedOffToCopy || _backgroundExitEngineClosed)
         ? Future<void>.value()
         : _shutdownAudioEngineV2Aware();
+    widget.evaluationController?._editorShutdown = shutdown;
     unawaited(
       shutdown.whenComplete(() async {
         final workingDirectory = _viewerWorkingDirectory;

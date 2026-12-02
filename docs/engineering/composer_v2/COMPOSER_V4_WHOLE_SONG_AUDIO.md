@@ -31,3 +31,7 @@ The optional section file is an ordered JSON array of objects with `name`, `star
 ## Release verification still open
 
 The iPhone 17e simulator booted on iOS 27.2. The native fixture could not start the app. Installing the CocoaPods workspace reached the `onnxruntime-c` 1.22.0 dependency and failed TLS hostname validation at `download.onnxruntime.ai`. Certificate verification remains enabled. A successful iOS rerun needs a trusted distribution of the pinned XCFramework and a generated `ios/Runner.xcworkspace`. An Android rerun needs an ADB-connected emulator or device on API 29 or above, Android SDK 36, NDK `28.2.13676358` and Java 17. No ADB installation or Android target was available on this host. The loopback fixture needs `adb reverse` on the fixed `AI_AGENT_NATIVE_PORT` when running on Android. Either platform needs a migrated disposable PostgreSQL database and local Redis. Run `test_real_native_editor_gateway_worker_and_storage[standard]` with `AI_AGENT_WS_STORAGE_TESTS=1`, `AI_AGENT_NATIVE_E2E=1`, and the Flutter target ID in `AI_AGENT_NATIVE_DEVICE`. Desktop results do not establish either mobile result.
+
+## macOS fixture shutdown verification
+
+The fixture now waits for the editor's actual native shutdown future after unmounting. The previous extra frame pump could stall after export on a background macOS runner. Two fresh processes each rendered an entire 120-second project with all stems and exited successfully. The shutdown wait also runs after failures before disposable project files are removed.
