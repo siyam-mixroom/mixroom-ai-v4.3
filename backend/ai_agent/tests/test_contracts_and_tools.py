@@ -50,6 +50,15 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(self.c.validate_frame({"type": "ping", "v": 1}), [])
         self.assertTrue(self.c.validate_frame({"type": "user.message", "v": 1, "mode": "goal"}))
 
+    def test_native_query_failure_stays_scoped_to_the_query(self):
+        frame = {"type": "query.result", "v": 1, "query_id": "render", "ok": False,
+                 "project_id": "project", "run_id": "run"}
+        for code in ("unsupported_midi_profile", "unsupported_whole_song_profile", "render_stopped", "render_unavailable"):
+            with self.subTest(code=code):
+                self.assertEqual(self.c.validate_frame({**frame, "error": {
+                    "code": code, "message": "Native comparison unavailable.",
+                }}), [])
+
     def test_fresh_instance_matches_cached(self):
         self.assertEqual(set(Contracts().commands), set(self.c.commands))
 

@@ -28,11 +28,14 @@ Candidate and committed PCM hashes matched. The protected fingerprint matched th
 | Two-minute YouTube background production | The scripted production agent placed all 20 planned parts, rendered 5,760,000 frames at 48 kHz, and verified a safe fader at −10.5 dBTP and −23.8 LUFS. It performed no master edit. The fixture uses a conservative starting fader to cover this branch. |
 | Existing melody and bass against kick | The native MIDI fixtures verified a localized accent edit without changing pitches or attacks and a bounded bass timing change that preserved the kick. Both verified Undo and original MIDI outside the target clip. |
 | Piano and pad separation | The isolated Soft Pad reference stayed unchanged. The piano candidate shifted one note from MIDI 47 to 59. Simultaneous register overlap fell from six to zero semitone-beats for the affected chord. The user approved it, committed PCM matched the isolated candidate, and Undo restored the original. The octave move preserves pitch class, attack, duration and velocity. Receipt `ded4ffd6-d113-53a4-89e5-7ca1da9c2a0a`. |
+| Cinematic production | The scripted 30-second cue placed 10 of 10 required parts across four sections and measured the full JUCE master. All placements were undone to the original empty arrangement. |
+| Meter subprocess shutdown | A controlled FFmpeg stand-in started inside the real meter process. Cancelling the meter returned exit 143 and reaped the in-flight child. |
 | Cloud-save test reliability | All 72 tests in the cloud-save suite passed on the separate [draft #9](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/9). |
 | Deterministic quality corpus | All 50 scripted cases passed. This uses frozen planner responses and no hosted tokens. |
+| Backend and Flutter | Backend 503 passed, 25 skipped and nine subtests. Focused Flutter 390 passed and four skipped. Repository-wide Flutter 4,611 passed and 28 skipped, with the same 26 named failures on the exact merge base `4fc8e4cf`. The tested shipping source is `3f8deb7a`. Later changes add fixtures and documentation. |
 | Local tooling | The applicable Python type check reported zero errors and warnings. Ruff, V4 generated contracts, the Flutter AI IP boundary check and disposable PostgreSQL migration head `0009` passed. V3 proxy passed 506 tests and 547 subtests. |
 
-The [native full-stack fixture](../../../backend/ai_agent/tests/test_ws_storage_integration.py) contains the production, master approval and MIDI scenarios. Each starts a real loopback FastAPI gateway, PostgreSQL and Redis worker with scripted providers. The named Flutter failure comparison remains the repository regression check.
+The production, master approval and MIDI scenarios start a real loopback FastAPI gateway, PostgreSQL and Redis worker with scripted providers. The named Flutter failure comparison remains the repository regression check. [Native full-stack fixture](../../../backend/ai_agent/tests/test_ws_storage_integration.py).
 
 ## Reproduce
 
