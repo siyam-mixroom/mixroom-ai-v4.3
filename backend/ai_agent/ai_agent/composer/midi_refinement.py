@@ -6,6 +6,7 @@ from typing import Any
 
 from ..bridge.daw_bridge import DawBridge
 from .audio_evidence import MIDI_TRIAL_QUERY
+from .harmonic_repair import HarmonicRepair
 from .models import MidiNote
 from .refine import vary_repeated_ending
 from .refinement_operators import Alternative, ReferenceNote, RefinementRequest, alternatives, canonical_notes
@@ -20,6 +21,8 @@ async def choose_phrase_ending(bridge: DawBridge, manifest: dict[str, Any], clip
                                seen_steering: list[str]) -> dict[str, Any]:
     snapshot = await bridge.snapshot("essential")
     revision = snapshot.get("state_digest")
+    if isinstance(request, HarmonicRepair) and request.revision != revision:
+        return refused("stale", "project_or_request_changed", render_attempts=0)
     project = snapshot.get("project") or {}
     tempo, meter = project.get("tempo_bpm"), project.get("meter")
     clip = next((item for item in snapshot.get("clips") or [] if item.get("clip_id") == clip_id), {})
@@ -163,7 +166,8 @@ def compare_midi_audio(baseline: dict[str, Any], trial: dict[str, Any]) -> str |
     return None
 
 
-async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request: RefinementRequest,
+async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
+                            request: RefinementRequest | HarmonicRepair,
                             seen_steering: list[str], *, deadline: float) -> dict[str, Any]:
     """Compare original and up to three independently generated alternatives."""
     from time import monotonic
@@ -176,6 +180,8 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
 
     snapshot = await bridge.snapshot("essential")
     revision = snapshot.get("state_digest")
+    if isinstance(request, HarmonicRepair) and request.revision != revision:
+        return refused("stale", "project_or_request_changed", render_attempts=0)
     project = snapshot.get("project") or {}
     tempo, meter = project.get("tempo_bpm"), project.get("meter")
     clips = {item["clip_id"]: item for item in snapshot.get("clips") or []}
@@ -239,8 +245,13 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     bar = beats_per_bar(meter)
     if request.objective == "bass_kick" and not kick_beats:
         return refused("unsupported", "no_observed_kick_attacks", references=references)
-    proposals, reason = alternatives(request, original, clip_start=start, length=length, bar=bar,
-                                     pitches=pitches, kicks=tuple(sorted(kick_beats)), references=tuple(reference_notes))
+    diagnosis = None
+    if isinstance(request, HarmonicRepair):
+        proposals, diagnosis = request.diagnose(original, pitches, start)
+        reason = "no_supported_harmonic_repair"
+    else:
+        proposals, reason = alternatives(request, original, clip_start=start, length=length, bar=bar,
+                                         pitches=pitches, kicks=tuple(sorted(kick_beats)), references=tuple(reference_notes))
     if not proposals:
         limits = {
             "unsupported_phrase_meter_phase": "Choose a phrase whose clip starts on a project bar boundary.",
@@ -249,6 +260,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
         }
         return refused("unsupported" if reason.startswith(("unsupported", "invalid", "uncertain")) else "safe_no_change",
                        reason, references=references, render_attempts=0,
+                       **({"diagnosis": diagnosis} if diagnosis is not None else {}),
                        **({"message": limits[reason]} if reason in limits else {}))
     requested = request.phrase_range
     edit = (requested.start_beat, requested.end_beat) if requested else (float(start), float(start + length))
@@ -334,7 +346,8 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     evidence = proposal.evidence()
     evidence["changed_notes"] = [{"before": original[index].model_dump(), "candidate": proposal.notes[index].model_dump()}
                                  for index in proposal.changed]
-    return {"ok": True, "decision": "candidate_selected", "objective": request.objective, "musical_evidence": evidence,
+    return {"ok": True, "decision": "candidate_selected",
+            **({"diagnosis": diagnosis} if diagnosis is not None else {}), "objective": request.objective, "musical_evidence": evidence,
             "observed": {"editable_range": list(edit), "render_range": list(window), "context_start_beat": 0,
                          "reference_coverage": references, "source_notes": len(original)},
             "constraints": request.model_dump()["preservation"], "editable": request.editable,
