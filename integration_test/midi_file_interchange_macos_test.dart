@@ -7,11 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/config/llm_config.dart';
+import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/screens/audio_editor.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -71,10 +73,11 @@ Future<void> _waitFor(WidgetTester tester, bool Function() predicate) async {
 }
 
 void main() {
-  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
-
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = testReference
+      ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
+      : LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   for (final fixtureName in [
     'empty_one_row',
     'mixed_small_selected_row',
@@ -86,6 +89,17 @@ void main() {
           ? 'import as AI reference stages the selected MIDI and sends nothing'
           : 'local MIDI import, undo, reopen, and export with $fixtureName',
       (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        await DawOnboardingPrefs.markSeen('integration-user');
+        await DawOnboardingPrefs.markSeen(null);
+        if (reference) {
+          tester.view.physicalSize = const Size(1280, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+        }
         final directory = await Directory.systemTemp.createTemp(
           'mixroom-midi-qa',
         );
