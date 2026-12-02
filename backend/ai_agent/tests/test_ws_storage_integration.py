@@ -205,6 +205,12 @@ def _two_minute_spec(brief, _errors):
             "notation": notation, "performance": {"velocity": "soft"}, "summary": f"Fixture {role}"}
 
 
+    def _harmonic_spec(brief, errors):
+        spec = _two_minute_spec(brief, errors)
+        if brief["role"] == "melody":
+            spec["notation"] = {"kind": "line", "line": {"tokens": "C#4/4 F#4/4 C#4/4 F#4/4"}}
+        return spec
+
 def _native_two_minutes(tools, request):
     short = request in _SHORT_NATIVE_REQUESTS.values()
     assert "produce_decide" not in tools, "Approved production should return an evidence-backed final without another model call"
@@ -1164,19 +1170,13 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 refinement_outcomes[ctx.run_id] = refinement
             return outcome
         writer = _dense_spec if scenario in {"segmented", "waveform", "mix_scopes"} else _unexpected_composition
-        def harmonic_spec(brief, errors):
-            spec = _two_minute_spec(brief, errors)
-            if brief["role"] == "melody":
-                spec["notation"] = {"kind": "line", "line": {"tokens": "C#4/4 F#4/4 C#4/4 F#4/4"}}
-            return spec
-
         if scenario == "vlog_pitch_range":
             bells = next(item for item in ctx.manifest["instruments"] if item["instrument_id"] == _TUBULAR_BELLS)
             assert bells.get("playable_pitch_ranges") == [[60, 79]], bells
         ctx.meta.update(chat_model=ScriptedNative(ctx.manifest, before_midi), doc_store=MemoryDocStore([]),
                         disable_tracing=True, preferences={}, persist_usage=False, summarizer=None,
                         planner=_two_minute_plan if scenario in _NATIVE_PRODUCTIONS else _native_plan,
-                        spec_writer=harmonic_spec if scenario == "harmonic_production" else
+                        spec_writer=_harmonic_spec if scenario == "harmonic_production" else
                         _two_minute_spec if scenario in _NATIVE_PRODUCTIONS else writer)
         started = time.monotonic()
         outcome = await handler(ctx)
