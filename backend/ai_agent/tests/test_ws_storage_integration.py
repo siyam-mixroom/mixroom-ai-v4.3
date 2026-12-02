@@ -7,6 +7,7 @@ import json
 import math
 import os
 import socket
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -229,6 +230,8 @@ _HOSTED_REQUESTS = {
     "vlog": "Make a nice 2m background music for my YouTube vlog video.",
     "cinematic": "Create a 30-second emotional cinematic piano and strings piece.",
     "house": "Generate an energetic house loop with a bassline and drums.",
+    "lofi": "Create a 30-second lo-fi piano instrumental with a soft drum groove for voiceover.",
+    "accompany": "Compose one chord accompaniment clip on a new track under the existing melody. Use the melody as a read-only reference and leave all existing clips, tracks, and project settings unchanged.",
     "preserve": "Improve the repeated melody using accents. Keep the melody's pitches and attacks and leave the unrelated audio intact.",
     "bass_kick": "Move two bass attacks closer to the kick in the Kick only clip. Preserve the bass pitches, durations and velocities, and leave the kick and other tracks intact.",
     "chord_voicing": "Open up the low chords with octave voicing. Keep the lowest voice fixed and preserve note attacks, duration, velocity and all other tracks.",
@@ -1098,6 +1101,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     original_recovery = runner.recover_agent
     native_requests = {}
     production_outcomes = {}
+    active_turn_ms = {}
     refinement_outcomes = {}
     repeat_controls = {}
     scoped_house = {}
@@ -1159,7 +1163,9 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                         disable_tracing=True, preferences={}, persist_usage=False, summarizer=None,
                         planner=_two_minute_plan if scenario in _NATIVE_PRODUCTIONS else _native_plan,
                         spec_writer=_two_minute_spec if scenario in _NATIVE_PRODUCTIONS else writer)
+        started = time.monotonic()
         outcome = await handler(ctx)
+        active_turn_ms[ctx.run_id] = active_turn_ms.get(ctx.run_id, 0) + round((time.monotonic() - started) * 1000)
         if production := (outcome.details or {}).get("production"):
             production_outcomes[ctx.run_id] = production
             if scenario == "house_native" and production.get("status") == "completed":
@@ -1369,9 +1375,10 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             if hosted_arm:
                 report["production_provenance"] = production.get("music_evaluation")
                 report.save()
-                assert all(report.get("structured_drafts", {}).get(key) for key in ("plans", "composition_specs"))
+                draft_keys = ("composition_specs",) if hosted_case == "accompany" else ("plans", "composition_specs")
+                assert all(report.get("structured_drafts", {}).get(key) for key in draft_keys)
                 assert hosted_assets and (hosted_assets / "listening-evidence" / "master.wav").is_file()
-            if hosted_case in {"vlog", "cinematic"}:
+            if hosted_case in {"vlog", "cinematic", "lofi"}:
                 target = 120 if hosted_case == "vlog" else 30
                 assert production.get("status") == "completed" and placement.get("complete"), report
                 tolerance = max(2.0, target * .04)
@@ -1395,6 +1402,11 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 hosted_details["scoped_audibility"] = outcome
                 hosted_details["task_outcome"] = outcome["status"]
                 assert outcome["status"] == "verified", "Required scoped bass or drum audibility is unverified."
+            elif hosted_case == "accompany":
+                edits = [frame for frame in command_receipts if frame["run_id"] == run_id and frame["ok"]]
+                assert edits
+                for frame in edits:
+                    assert await delivery.receipt(run_id, frame["batch_id"]) is not None
             else:
                 decision = refinement.get("decision")
                 assert decision == "verified_applied", "The requested refinement did not verify."
@@ -1604,6 +1616,11 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert baseline["range_beats"] == [0., placement["end_beat"]]
                 assert baseline["frames"] == placement["duration_seconds"] * 48_000
                 assert baseline["render_config"] == "juce_whole_song_master_pcm16_v1"
+                reports = [baseline, audio["candidate"], audio["final"]] if with_trim else [baseline]
+                assert all(0 < item["timings_ms"]["native_export"] <= item["round_trip_ms"] for item in reports)
+                print("Whole-song timing:", json.dumps({"case": scenario, "frames": baseline["frames"],
+                      "renders": [{"round_trip_ms": item["round_trip_ms"], **item["timings_ms"]} for item in reports],
+                      "active_turn_ms": active_turn_ms[run_id]}))
                 if with_trim:
                     assert audio["decision"] == "verified_applied" and audio["verified"]
                     candidate, final = audio["candidate"], audio["final"]

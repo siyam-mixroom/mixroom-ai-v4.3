@@ -64,10 +64,36 @@ async def test_verified_commit_requires_exact_native_candidate_readback(changed)
             return []
 
     bridge = cast(DawBridge, Bridge())
-    result = await choose_whole_song_peak(bridge, "a" * 64, [], deadline=monotonic() + 10)
+    result = await choose_whole_song_peak(bridge, "a" * 64, [], deadline=monotonic() + 20)
     assert result["decision"] == "approval_required"
     assert result["proposal"] == {"gain_db": -.6, "candidate_fingerprint": "f" * 64}
     before = deepcopy(result)
     proof = await verify_whole_song_peak(bridge, result, "b" * 64, deadline=monotonic() + 10)
     assert proof["decision"] == ("verified_applied" if changed is None else "applied_verification_mismatch")
     assert result == before
+
+
+async def test_baseline_cost_fences_candidates_and_verification(monkeypatch):
+    from ai_agent.composer import peak_refinement
+
+    now = 100.
+    sent = []
+
+    class Bridge:
+        async def query(self, _, args, *, timeout_s):
+            nonlocal now
+            sent.append(args["gain_db"])
+            now += 6.
+            return _scope(_waveform(args["expected_state_digest"], args["gain_db"]))
+
+        async def steering(self, _seen):
+            return []
+
+    monkeypatch.setattr(peak_refinement, "monotonic", lambda: now)
+    bridge = cast(DawBridge, Bridge())
+    assert peak_refinement.whole_song_phase_deadline(130.) == 130.
+    result = await choose_whole_song_peak(bridge, "a" * 64, [], deadline=130.)
+    assert result["decision"] == "budget_exhausted"
+    assert result["reason"] == "verification_reserve"
+    assert result["baseline"]["round_trip_ms"] == 6000
+    assert sent == [None]
