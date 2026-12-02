@@ -8,6 +8,7 @@ typedef MidiImportOptions = ({
   int? destinationRowId,
   double startBeat,
   bool adoptTempo,
+  bool prepareAiReference,
 });
 
 Future<MidiImportOptions?> showMidiImportOptions(
@@ -19,6 +20,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
   required Map<int, String> destinations,
   required int? preferredRowId,
   required bool canAdoptTempo,
+  bool canPrepareAiReference = false,
 }) {
   final parts = preview.parts;
   final selected = {for (var index = 0; index < parts.length; index++) index};
@@ -38,6 +40,14 @@ Future<MidiImportOptions?> showMidiImportOptions(
             position >= 0 &&
             selected.isNotEmpty &&
             (destination == null || selected.length == 1);
+        void accept({required bool prepareAiReference}) =>
+            Navigator.pop(dialogContext, (
+              partIndices: selected.toList()..sort(),
+              destinationRowId: destination,
+              startBeat: position,
+              adoptTempo: useSourceTempo,
+              prepareAiReference: prepareAiReference,
+            ));
         return buildMidiFileDialog(
           title: local('Import MIDI file'),
           content: Column(
@@ -163,16 +173,16 @@ Future<MidiImportOptions?> showMidiImportOptions(
               onPressed: () => Navigator.pop(dialogContext),
               child: Text(local('Cancel')),
             ),
+            if (canPrepareAiReference)
+              TextButton(
+                onPressed: valid && selected.length == 1
+                    ? () => accept(prepareAiReference: true)
+                    : null,
+                child: Text(local('Import as AI reference')),
+              ),
             EditorPopupButton(
               primary: true,
-              onPressed: valid
-                  ? () => Navigator.pop(dialogContext, (
-                      partIndices: selected.toList()..sort(),
-                      destinationRowId: destination,
-                      startBeat: position,
-                      adoptTempo: useSourceTempo,
-                    ))
-                  : null,
+              onPressed: valid ? () => accept(prepareAiReference: false) : null,
               child: Text(local('Import')),
             ),
           ],

@@ -12,24 +12,50 @@ import 'test_harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
-      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+      LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
   const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
+  const captureStems = bool.fromEnvironment('COMPOSER_SONG_STEMS');
+  const cancelDuringRender = bool.fromEnvironment('COMPOSER_SONG_ABORT');
+  const selectedTake = String.fromEnvironment('COMPOSER_SONG_TAKE');
   testWidgets('renders complete disposable song projects in JUCE', (
     tester,
   ) async {
     final manifest = File('$artifacts/native-render-projects.json');
     final cases = (jsonDecode(await manifest.readAsString()) as List)
-        .cast<Map>();
+        .cast<Map>()
+        .where((trial) => selectedTake.isEmpty || trial['id'] == selectedTake)
+        .toList();
     expect(cases.length, inInclusiveRange(1, 16));
+    for (final trial in cases) {
+      final id = trial['id'] as String;
+      expect(id, matches(r'^[a-z0-9-]+$'));
+      expect(
+        await File('$artifacts/$id.wav').exists(),
+        isFalse,
+        reason: 'Use a fresh artifact directory for native renders.',
+      );
+      expect(await File('$artifacts/$id.native.json').exists(), isFalse);
+    }
     final root = await Directory.systemTemp.createTemp(
       'composer-song-listening-',
     );
     ProjectManager.setRootDirectoryForTesting(root);
+    AudioEditorEvaluationController? activeEditor;
+    Future<void> closeEditor() async {
+      final editor = activeEditor;
+      if (editor == null) return;
+      if (editor.isAttached) await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () =>
+            editor.waitForEditorShutdown().timeout(const Duration(seconds: 30)),
+      );
+      activeEditor = null;
+    }
+
     try {
       for (final trial in cases) {
         final id = trial['id'] as String;
         final folder = trial['project'] as String;
-        expect(id, matches(r'^[a-z0-9-]+$'));
         expect(folder, matches(r'^[a-z0-9-]+$'));
         final project = Directory('${root.path}/$id');
         await project.create();
@@ -45,7 +71,7 @@ void main() {
             await source.copy(target);
           }
         }
-        final editor = AudioEditorEvaluationController();
+        final editor = activeEditor = AudioEditorEvaluationController();
         await tester.pumpWidget(
           buildIntegrationTestApp(
             home: AudioEditorScreen(
@@ -82,6 +108,103 @@ void main() {
               )
               .reduce((a, b) => a > b ? a : b);
           expect(end, closeTo((trial['seconds'] as num) * 1000, 4), reason: id);
+          if (captureStems) {
+            final output = Directory('$artifacts/$id-evidence');
+            final revision = editor.stateDigest;
+            await expectLater(
+              editor.captureComposerEvidence(output, cancelled: () => true),
+              throwsA(
+                isA<StateError>().having(
+                  (e) => e.message,
+                  'code',
+                  'composer_render_cancelled',
+                ),
+              ),
+            );
+            expect(await output.exists(), isFalse);
+            if (cancelDuringRender) {
+              // Wait for JUCE to write PCM in its private staging directory.
+              // A cancellation before the native renderer starts is covered above.
+              var sawPcm = false;
+              bool cancelAfterNativeStart() {
+                if (sawPcm) return true;
+                for (final entity in Directory(artifacts).listSync()) {
+                  if (entity is! Directory ||
+                      !entity.path
+                          .split('/')
+                          .last
+                          .startsWith('.composer-pending-'))
+                    continue;
+                  final wave = File('${entity.path}/master.wav');
+                  if (wave.existsSync() && wave.lengthSync() > 4096) {
+                    sawPcm = true;
+                    return true;
+                  }
+                }
+                return false;
+              }
+
+              await expectLater(
+                editor.captureComposerEvidence(
+                  output,
+                  cancelled: cancelAfterNativeStart,
+                ),
+                throwsA(
+                  isA<StateError>().having(
+                    (error) => error.message,
+                    'code',
+                    'composer_render_cancelled',
+                  ),
+                ),
+              );
+              expect(sawPcm, isTrue);
+              expect(await output.exists(), isFalse);
+              expect(
+                Directory(artifacts).listSync().where(
+                  (entity) => entity.path
+                      .split('/')
+                      .last
+                      .startsWith('.composer-pending-'),
+                ),
+                isEmpty,
+              );
+              expect(editor.stateDigest, revision);
+            }
+            await editor.captureComposerEvidence(
+              output,
+              cancelled: () => false,
+            );
+            expect(editor.stateDigest, revision);
+            final report = jsonDecode(
+              await File('${output.path}/manifest.json').readAsString(),
+            ) as Map;
+            expect(report['project_revision'], revision);
+            expect(report['timeline_seconds'], closeTo(end / 1000, .004));
+            final takes = (report['takes'] as List).cast<Map>();
+            expect(
+              takes.where((take) => take['kind'] == 'master'),
+              hasLength(1),
+            );
+            expect(
+              takes.where((take) => take['kind'] == 'track'),
+              hasLength(clips.map((clip) => clip['row_id']).toSet().length),
+            );
+            expect(
+              takes.where((take) => take['kind'] == 'group'),
+              hasLength(trial['groups'] as int? ?? 0),
+            );
+            await expectLater(
+              editor.captureComposerEvidence(output, cancelled: () => false),
+              throwsA(
+                isA<StateError>().having(
+                  (e) => e.message,
+                  'code',
+                  'composer_render_output_already_exists',
+                ),
+              ),
+            );
+            return;
+          }
           final output = await JuceAudioEngine.exportMix(
             '$artifacts/$id.wav',
             sampleRate: 48000,
@@ -102,13 +225,15 @@ void main() {
             }),
           );
         });
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(milliseconds: 300));
+        await closeEditor();
       }
     } finally {
-      await tester.pumpWidget(const SizedBox.shrink());
-      ProjectManager.setRootDirectoryForTesting(null);
-      await root.delete(recursive: true);
+      try {
+        await closeEditor();
+      } finally {
+        ProjectManager.setRootDirectoryForTesting(null);
+        await root.delete(recursive: true);
+      }
     }
   }, skip: artifacts.isEmpty || !Platform.isMacOS);
 }

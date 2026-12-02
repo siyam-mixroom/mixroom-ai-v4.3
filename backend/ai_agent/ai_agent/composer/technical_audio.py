@@ -7,6 +7,7 @@ import json
 import math
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import wave
@@ -20,15 +21,19 @@ _BANDS = (("sub", 20, 60), ("bass", 60, 250), ("low_mid", 250, 500),
 _MAX_ARTIFACT_BYTES = 45 * 192000 * 4 + 65536
 
 
-def measure_wav(path: Path, *, revision: str, range_beats: tuple[float, float], ffmpeg_path: str | None = None) -> dict[str, Any]:
+def measure_wav(path: Path, *, revision: str, range_beats: tuple[float, float], ffmpeg_path: str | None = None,
+                max_seconds: int = 45, include_rms_profile: bool = False) -> dict[str, Any]:
     start, end = range_beats
     if not revision or not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
         raise ValueError("A verified project revision and increasing beat range are required.")
+    if not 1 <= max_seconds <= 141:
+        raise ValueError("The local render duration limit is out of range.")
+    max_rate = 192000 if max_seconds <= 45 else 48000
     fingerprint = artifact_hash(path)
     with wave.open(str(path), "rb") as wav:
         rate, channels, frames = wav.getframerate(), wav.getnchannels(), wav.getnframes()
-        if not 8000 <= rate <= 192000 or channels not in {1, 2} or not 0 < frames <= 45 * rate or wav.getsampwidth() != 2:
-            raise ValueError("Use a local mono or stereo 16-bit PCM export up to 45 seconds.")
+        if not 8000 <= rate <= max_rate or channels not in {1, 2} or not 0 < frames <= max_seconds * rate or wav.getsampwidth() != 2:
+            raise ValueError(f"Use a local mono or stereo 16-bit PCM export up to {max_seconds} seconds.")
         pcm = wav.readframes(frames)
     if len(pcm) != frames * channels * 2 or path.stat().st_size > len(pcm) + 65536:
         raise ValueError("The WAV length disagrees with its PCM header.")
@@ -74,8 +79,13 @@ def measure_wav(path: Path, *, revision: str, range_beats: tuple[float, float], 
     report["dynamics"] = {
         "rms_10th_percentile_dbfs": _db(np.quantile(rms, .1)), "rms_90th_percentile_dbfs": _db(np.quantile(rms, .9)),
         "internal_silence_candidate_seconds": [round(index * rms_frames / rate, 4) for index in inside if rms[index] < .001],
+        "full_scale_samples": int(np.count_nonzero((signal >= 32767 / 32768) | (signal <= -1))),
+        "active_window_count": int(len(active)),
         "positive_rms_change_p95": float(np.quantile(np.maximum(0, np.diff(rms)), .95)) if len(rms) > 1 else None,
     }
+    if include_rms_profile:
+        report["rms_profile"] = {"window_seconds": rms_frames / rate,
+                                 "rms_dbfs": [_db(amplitude) for amplitude in rms]}
     size = min(4096, frames)
     if size >= 512:
         taper = np.hanning(size)[:, None]
@@ -95,7 +105,9 @@ def measure_wav(path: Path, *, revision: str, range_beats: tuple[float, float], 
         denominator = float(np.linalg.norm(centered_left) * np.linalg.norm(centered_right))
         energy = float(np.sum(left ** 2 + right ** 2))
         report["stereo"] = {"correlation": float(np.dot(centered_left, centered_right) / denominator) if denominator else None,
-                            "side_energy_ratio": float(np.sum((left - right) ** 2) / (2 * energy)) if energy else None}
+                            "side_energy_ratio": float(np.sum((left - right) ** 2) / (2 * energy)) if energy else None,
+                            "left_rms_dbfs": _db(np.sqrt(np.mean(left ** 2))),
+                            "right_rms_dbfs": _db(np.sqrt(np.mean(right ** 2)))}
     return report
 
 
@@ -135,14 +147,21 @@ def artifact_hash(path: Path) -> str:
         raise ValueError("The audio artifact exceeds the local evaluation limit.")
     return hashlib.sha256(content).hexdigest()
 
+def _stop_meter(signum: int, _frame: Any) -> None:
+    # Raising unwinds subprocess.run, which terminates and reaps its FFmpeg child.
+    raise SystemExit(128 + signum)
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _stop_meter)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wav", type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--beats", type=float, nargs=2, required=True)
     parser.add_argument("--ffmpeg")
+    parser.add_argument("--max-seconds", type=int, default=45)
     args = parser.parse_args()
-    print(json.dumps(measure_wav(args.wav, revision=args.revision, range_beats=tuple(args.beats), ffmpeg_path=args.ffmpeg), allow_nan=False))
+    print(json.dumps(measure_wav(args.wav, revision=args.revision, range_beats=tuple(args.beats), ffmpeg_path=args.ffmpeg, max_seconds=args.max_seconds), allow_nan=False))
 
 
 if __name__ == "__main__":

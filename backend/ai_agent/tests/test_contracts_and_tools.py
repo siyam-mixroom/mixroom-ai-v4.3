@@ -16,12 +16,14 @@ class ContractTests(unittest.TestCase):
         cls.manifest = FakeDaw.demo_project().manifest()
 
     def test_catalog_loaded(self):
-        self.assertEqual(len(self.c.commands), 61)
+        self.assertEqual(len(self.c.commands), 62)
         self.assertEqual(self.c.commands["project.duplicate"].execution, "transactional")
-        self.assertEqual(len(self.c.queries), 14)
+        self.assertEqual(len(self.c.queries), 15)
         self.assertIn("analysis.overlap", self.c.queries)
         self.assertIn("analysis.peak_trial", self.c.queries)
         self.assertIn("analysis.midi_trial", self.c.queries)
+        self.assertIn("analysis.whole_song_peak", self.c.queries)
+        self.assertEqual(self.c.commands["project.set_master_gain_db"].execution, "transactional")
         self.assertTrue(self.c.commands["row.delete"].destructive)
         self.assertEqual(self.c.commands["clip.separate_stems"].execution, "staged_job")
         self.assertEqual(self.c.commands["row.create"].output, "row")
@@ -47,6 +49,15 @@ class ContractTests(unittest.TestCase):
     def test_frame_validation(self):
         self.assertEqual(self.c.validate_frame({"type": "ping", "v": 1}), [])
         self.assertTrue(self.c.validate_frame({"type": "user.message", "v": 1, "mode": "goal"}))
+
+    def test_native_query_failure_stays_scoped_to_the_query(self):
+        frame = {"type": "query.result", "v": 1, "query_id": "render", "ok": False,
+                 "project_id": "project", "run_id": "run"}
+        for code in ("unsupported_midi_profile", "unsupported_whole_song_profile", "render_stopped", "render_unavailable"):
+            with self.subTest(code=code):
+                self.assertEqual(self.c.validate_frame({**frame, "error": {
+                    "code": code, "message": "Native comparison unavailable.",
+                }}), [])
 
     def test_fresh_instance_matches_cached(self):
         self.assertEqual(set(Contracts().commands), set(self.c.commands))

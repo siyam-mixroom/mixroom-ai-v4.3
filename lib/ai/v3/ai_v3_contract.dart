@@ -372,6 +372,7 @@ class AiV3Plan {
   factory AiV3Plan.fromJson(
     Map<String, dynamic> raw, {
     bool allowResourceRefs = false,
+    bool allowVerifiedMasterGain = false,
     Set<String>? resourceRefCommandTypes,
     int maxSerializedBytes = aiV3MaxSerializedPlanBytes,
   }) {
@@ -444,7 +445,8 @@ class AiV3Plan {
       if (id.isEmpty || id.length > 80 || !commandIds.add(id)) {
         throw const AiV3ContractException('v3_command_id_invalid');
       }
-      if (!aiV3CommandTypes.contains(type) || arguments is! Map) {
+      final verifiedMasterGain = allowVerifiedMasterGain && type == 'project.set_master_gain_db';
+      if ((!aiV3CommandTypes.contains(type) && !verifiedMasterGain) || arguments is! Map) {
         throw const AiV3ContractException('v3_command_type_invalid');
       }
       final args = Map<String, dynamic>.from(arguments);
@@ -561,6 +563,10 @@ void _validateCommand(
         allowResourceRefs: allowResourceRefs,
       );
       number('delta_db', min: -60, max: 24);
+      return;
+    case 'project.set_master_gain_db':
+      requireKeys(<String>['gain_db']);
+      number('gain_db', min: -60, max: 6);
       return;
     case 'row.set_gain_db':
       _validateRowIdOrResourceRef(

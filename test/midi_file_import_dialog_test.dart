@@ -12,6 +12,7 @@ void main() {
     WidgetTester tester,
     void Function(MidiImportOptions?) receive, {
     bool hasMapChanges = false,
+    bool canPrepareAiReference = false,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -31,6 +32,7 @@ void main() {
                     destinations: const {7: 'Existing keys'},
                     preferredRowId: null,
                     canAdoptTempo: !hasMapChanges,
+                    canPrepareAiReference: canPrepareAiReference,
                   ),
                 );
               },
@@ -67,6 +69,32 @@ void main() {
       expect(selected?.destinationRowId, 7);
       expect(selected?.startBeat, 6.125);
       expect(selected?.adoptTempo, false);
+      expect(selected?.prepareAiReference, false);
+      expect(find.text('Import as AI reference'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'reference import requires a single part and explicit selection',
+    (tester) async {
+      MidiImportOptions? result;
+      await open(
+        tester,
+        (value) => result = value,
+        canPrepareAiReference: true,
+      );
+      final reference = find.widgetWithText(
+        TextButton,
+        'Import as AI reference',
+      );
+      expect(tester.widget<TextButton>(reference).onPressed, isNull);
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Drums'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextButton>(reference).onPressed, isNotNull);
+      await tester.tap(reference);
+      await tester.pumpAndSettle();
+      expect(result?.partIndices, [0]);
+      expect(result?.prepareAiReference, true);
     },
   );
 

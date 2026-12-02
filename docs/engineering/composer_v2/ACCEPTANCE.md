@@ -1,6 +1,6 @@
 # Composer V2 completion acceptance
 
-Music Intelligence V1 starts from the independently reviewed `b987565c7d70c123f8b0dfe91a4b8e69e8887f35` on `siyam/composer-v2`. The earlier Composer completion increment started at `0497b637`. See the [test report](TEST_REPORT.md) for exact test invocations, counts and native scenarios.
+Music Intelligence V1 starts from the independently reviewed `b987565c7d70c123f8b0dfe91a4b8e69e8887f35` on `siyam/composer-v2`. The earlier Composer completion increment started at `0497b637`. See the [test report](TEST_REPORT.md) for exact test invocations, counts and native scenarios. The [Composer V4 native refinement record](COMPOSER_V4_NATIVE_REFINEMENT.md) tracks the current opt-in whole-song transaction and its release gates.
 
 | Requirement | Status | Implementation and verified evidence | Remaining acceptance work |
 |---|---|---|---|

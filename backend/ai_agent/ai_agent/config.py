@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     pattern_embedding_model: str = "lexical-v1"
     composer_provider: Literal["llm", "rules", "midi_llm", "hybrid"] = "llm"
     composer_midi_llm_enabled: bool = False
+    composer_whole_song_peak_enabled: bool = False
+    composer_whole_song_peak_candidates: int = Field(default=2, ge=1, le=2)
+    composer_whole_song_render_seconds: float = Field(default=45, ge=5, le=90)
+    composer_whole_song_refinement_seconds: float = Field(default=155, ge=20, le=300)
     composer_midi_llm_endpoint: str = "http://127.0.0.1:8788"
     composer_midi_llm_token: SecretStr = SecretStr("")
     composer_midi_llm_timeout: float = Field(default=45, ge=1, le=120)

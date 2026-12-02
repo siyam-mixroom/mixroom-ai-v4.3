@@ -17,6 +17,7 @@ from .refine import repeated_phrase_pairs
 Dimension = Literal["onset", "velocity", "octave"]
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Beat = Annotated[float, Field(ge=0, le=100_000)]
+ReferenceNote = tuple[int, float, float]
 
 
 class BeatRange(BaseModel):
@@ -52,7 +53,7 @@ class RefinementRequest(BaseModel):
     phrase_range: BeatRange | None = None
     preservation: Preservation = Field(default_factory=Preservation)
     reference_clip_ids: list[Identifier] = Field(default_factory=list, max_length=4)
-    voicing_goal: Literal["low_spacing", "voice_leading"] = "low_spacing"
+    voicing_goal: Literal["low_spacing", "voice_leading", "reference_register"] = "low_spacing"
 
     @model_validator(mode="after")
     def valid_dimensions(self) -> RefinementRequest:
@@ -63,6 +64,8 @@ class RefinementRequest(BaseModel):
             raise ValueError("Use distinct read-only reference clips.")
         if self.objective == "bass_kick" and not self.reference_clip_ids:
             raise ValueError("Select a read-only kick reference.")
+        if self.voicing_goal == "reference_register" and (self.objective != "chord_voicing" or not self.reference_clip_ids):
+            raise ValueError("Register separation requires chord voicing and at least one read-only pitched reference.")
         return self
 
 
@@ -85,7 +88,8 @@ def canonical_notes(notes: list[MidiNote] | tuple[MidiNote, ...]) -> list[MidiNo
 
 
 def alternatives(request: RefinementRequest, source: list[MidiNote], *, clip_start: float, length: float, bar: float,
-                 pitches: set[int], kicks: tuple[float, ...] = ()) -> tuple[list[Alternative], str]:
+                 pitches: set[int], kicks: tuple[float, ...] = (),
+                 references: tuple[ReferenceNote, ...] = ()) -> tuple[list[Alternative], str]:
     original = canonical_notes(source)
     left, right = ((request.phrase_range.start_beat - clip_start, request.phrase_range.end_beat - clip_start)
                    if request.phrase_range else (0., length))
@@ -105,7 +109,7 @@ def alternatives(request: RefinementRequest, source: list[MidiNote], *, clip_sta
     # accent contrast requires two notes even in a four-note phrase.
     max_changes = min(4, max(1, len(original) // 4), max(1, len(selected) // 2))
     if request.objective == "chord_voicing":
-        choices, reason = _voicing(request, original, movable, pitches)
+        choices, reason = _voicing(request, original, movable, pitches, references)
     elif any(a.end_beat > b.start_beat + 1e-6 for a, b in pairwise(original)):
         return [], "unsupported_polyphonic_line"
     elif request.objective == "phrase_development":
@@ -219,7 +223,10 @@ def _bass(request, notes, movable, attacks, kicks, clip_start):
     return choices, "already_aligned_or_locked"
 
 
-def _voicing(request, notes, movable, pitches):
+def _voicing(request, notes, movable, pitches, references: tuple[ReferenceNote, ...]):
+    goal = request.voicing_goal
+    if goal == "reference_register" and not references:
+        return [], "unsupported_register_reference"
     groups: dict[float, list[int]] = {}
     for i, note in enumerate(notes):
         groups.setdefault(note.start_beat, []).append(i)
@@ -230,18 +237,26 @@ def _voicing(request, notes, movable, pitches):
     if any(notes[left[0]].end_beat > notes[right[0]].start_beat + 1e-6 for left, right in pairwise(chords)):
         return [], "uncertain_overlapping_chords"
 
-    def cost(pitch_set, previous, following):
-        if request.voicing_goal == "low_spacing":
+    def cost(pitch_set, previous, following, start, end):
+        if goal == "reference_register":
+            # Simultaneous pitch pairs contribute only inside three semitones.
+            # Score the entire chord so a shifted voice cannot hide new clashes.
+            return sum(max(0, 3 - abs(pitch - other)) * max(0., min(end, right) - max(start, left))
+                       for pitch in pitch_set for other, left, right in references)
+        if goal == "low_spacing":
             return sum(max(0, 5 - (b - a)) for a, b in pairwise(pitch_set) if a < 48 and b < 55)
         return sum(abs(a - b) for neighbor in (previous, following) if neighbor
                    for a, b in zip(pitch_set, neighbor, strict=True))
 
+    measurement = {"low_spacing": "low_register_spacing_penalty", "voice_leading": "adjacent_voice_motion_semitones",
+                   "reference_register": "simultaneous_register_overlap_semitone_beats"}[goal]
     choices = []
     for group_index, group in enumerate(chords):
         pitches_before = [notes[i].pitch for i in group]
         previous = [notes[i].pitch for i in chords[group_index - 1]] if group_index else []
         following = [notes[i].pitch for i in chords[group_index + 1]] if group_index + 1 < len(chords) else []
-        before = cost(pitches_before, previous, following)
+        start, end = notes[group[0]].start_beat, notes[group[0]].end_beat
+        before = cost(pitches_before, previous, following, start, end)
         for voice, i in enumerate(group):
             if i not in movable or (voice == 0 and request.preservation.lock_bass_voice) or (voice == 2 and request.preservation.lock_top_voice):
                 continue
@@ -252,9 +267,7 @@ def _voicing(request, notes, movable, pitches):
                         or (request.preservation.lock_bass_voice and revised[0] != pitches_before[0])
                         or (request.preservation.lock_top_voice and revised[-1] != pitches_before[-1])):
                     continue
-                after = cost(revised, previous, following)
+                after = cost(revised, previous, following, start, end)
                 if before - after >= 2:
-                    choices.append(({i: notes[i].model_copy(update={"pitch": pitch})},
-                                    "low_register_spacing_penalty" if request.voicing_goal == "low_spacing" else "adjacent_voice_motion_semitones",
-                                    float(before), float(after)))
+                    choices.append(({i: notes[i].model_copy(update={"pitch": pitch})}, measurement, float(before), float(after)))
     return choices, "no_supported_voicing_improvement"

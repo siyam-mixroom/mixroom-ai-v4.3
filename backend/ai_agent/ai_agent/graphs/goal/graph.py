@@ -611,6 +611,8 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             parts.append({"section": job["section"], "role": job["role"], "start_beat": job["start_beat"],
                           "candidate_id": result["candidate_id"], "provider": result["provider"], "seed": result["seed"],
                           "attempts": report["attempts"], "rejections": [item["code"] for item in result["rejected"]],
+                          "generation_seconds": result["generation_seconds"], "provider_revision": result["provider_revision"],
+                          "selection": report["selection"], "alternatives": report["alternatives"],
                           "metrics": report["metrics"], "context_coverage": report["coverage"], "harmony_coverage": report["harmony_coverage"],
                           "findings": report["findings"][:4]})
     from ...composer.evaluate import arrangement_evidence
@@ -867,6 +869,39 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
     plan = state.get("plan") or {}
     targets = plan.get("mix", {}).get("targets") or {}
     end = (state.get("arrangement_verification") or {}).get("end_beat")
+    from ...composer.peak_refinement import choose_whole_song_peak, supports_whole_song_peak
+
+    if end and targets.get("true_peak_dbtp") == -1. and ctx.payload.get("ask_via_agent") and supports_whole_song_peak(ctx.manifest):
+        deadline = ctx.meta.get("whole_song_selection_deadline", 0.)
+        if deadline - time.monotonic() <= 1.:
+            return {"error": "The arrangement is saved. The whole-song render budget was exhausted.", "hold_cleanup": True}
+        await ctx.bridge.status("running", mode="goal", phase="master", progress=0.95, message="Rendering the whole master")
+        result: dict[str, Any] = {}
+        try:
+            async with asyncio.timeout_at(deadline):
+                revision = (await ctx.bridge.snapshot("essential")).get("state_digest")
+                if revision:
+                    result = await choose_whole_song_peak(ctx.bridge, revision, ctx.meta.get("steering_seen") or [], deadline=deadline)
+        except TimeoutError:
+            result = {"decision": "budget_exhausted"}
+        except BridgeError as exc:
+            if await _cancelled(ctx):
+                raise
+            result = {"decision": exc.code}
+        original = result.get("baseline") or {}
+        bounds = original.get("range_beats") or []
+        report = {"scope": "whole_song", "baseline": original or None, "decision": result.get("decision", "render_unavailable")}
+        if len(bounds) != 2 or abs(bounds[-1] - end) > .008:
+            return {"error": "The arrangement is saved. I couldn't verify the complete native master.",
+                    "audio_verification": report, "hold_cleanup": True}
+        if result.get("proposal"):
+            return {"error": "The arrangement is saved. A measured master trim is ready for approval.",
+                    "hold_cleanup": True, "audio_verification": {**report, "pending_native_peak": result}}
+        if result["decision"] == "already_meets_ceiling":
+            peak = original["loudness"]["true_peak_dbtp"]
+            return {"review": f"{_done_lead(plan, state)} The whole master measured {peak:.1f} dBTP.", "audio_verification": report}
+        return {"error": "The arrangement is saved. No isolated master gain candidate passed verification.",
+                "hold_cleanup": True, "audio_verification": report}
     if "analysis.peak_trial" in set(ctx.manifest.get("queries") or []) and end:
         return await _master_measured(state, ctx, plan, targets, end)
     lead = _done_lead(plan, state)

@@ -4,7 +4,7 @@ Single source of truth shared by `backend/ai_agent` (Python) and `lib/ai_agent` 
 
 | File | What | Owner |
 |---|---|---|
-| `command_catalog.json` | Canonical descriptions, strict argument schemas, and permission and execution metadata for 61 commands. `client_adapter` records the Flutter handler family where implemented. The `source` field records provenance. | backend |
+| `command_catalog.json` | Canonical descriptions, strict argument schemas, and permission and execution metadata for 62 commands. `client_adapter` records the Flutter handler family where implemented, including the opt-in whole-song peak adapter. The `source` field records provenance. | backend |
 | `queries.json` | Read-only queries the client answers (`project.snapshot`, `analysis.*`, `library.search`, …) with strict param schemas and the client code that backs each. | DAW |
 | `capability_manifest.schema.json` | What the client sends in `hello`: implemented command/query names, instruments (with `playable_pitch_ranges`), effects, hosted plugins (desktop), limits, access. | DAW |
 | `ws_frames.schema.json` | Every frame on `/v1/ai/ws`, both directions, discriminated by `type`. Includes the atomic `command.exec_batch` / `command.result` pair, `ask.user` / `user.choice`, `run.status`, resume and staged-job progress. | backend |
