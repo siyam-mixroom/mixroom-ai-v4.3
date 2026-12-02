@@ -39,6 +39,18 @@ void main() {
       'composer-song-listening-',
     );
     ProjectManager.setRootDirectoryForTesting(root);
+    AudioEditorEvaluationController? activeEditor;
+    Future<void> closeEditor() async {
+      final editor = activeEditor;
+      if (editor == null) return;
+      if (editor.isAttached) await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () =>
+            editor.waitForEditorShutdown().timeout(const Duration(seconds: 30)),
+      );
+      activeEditor = null;
+    }
+
     try {
       for (final trial in cases) {
         final id = trial['id'] as String;
@@ -58,7 +70,7 @@ void main() {
             await source.copy(target);
           }
         }
-        final editor = AudioEditorEvaluationController();
+        final editor = activeEditor = AudioEditorEvaluationController();
         await tester.pumpWidget(
           buildIntegrationTestApp(
             home: AudioEditorScreen(
@@ -164,13 +176,15 @@ void main() {
             }),
           );
         });
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(milliseconds: 300));
+        await closeEditor();
       }
     } finally {
-      await tester.pumpWidget(const SizedBox.shrink());
-      ProjectManager.setRootDirectoryForTesting(null);
-      await root.delete(recursive: true);
+      try {
+        await closeEditor();
+      } finally {
+        ProjectManager.setRootDirectoryForTesting(null);
+        await root.delete(recursive: true);
+      }
     }
   }, skip: artifacts.isEmpty || !Platform.isMacOS);
 }
