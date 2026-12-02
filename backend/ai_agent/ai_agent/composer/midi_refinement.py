@@ -172,9 +172,12 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
 
     from ..bridge.daw_bridge import BridgeError
 
+    diagnosis: dict[str, Any] | None = None
+
     def refused(decision: str, reason: str, **evidence: Any) -> dict[str, Any]:
         return {"ok": decision == "safe_no_change", "applied": False, "decision": decision,
-                "reason": reason, "objective": request.objective, **evidence}
+                "reason": reason, "objective": request.objective,
+                **({"diagnosis": diagnosis} if diagnosis is not None else {}), **evidence}
 
     snapshot = await bridge.snapshot("essential")
     revision = snapshot.get("state_digest")
@@ -243,7 +246,6 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
     bar = beats_per_bar(meter)
     if request.objective == "bass_kick" and not kick_beats:
         return refused("unsupported", "no_observed_kick_attacks", references=references)
-    diagnosis = None
     if isinstance(request, HarmonicRepair):
         proposals, diagnosis = request.diagnose(original, pitches, start)
         reason = "no_supported_harmonic_repair"
@@ -258,7 +260,6 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
         }
         return refused("unsupported" if reason.startswith(("unsupported", "invalid", "uncertain")) else "safe_no_change",
                        reason, references=references, render_attempts=0,
-                       **({"diagnosis": diagnosis} if diagnosis is not None else {}),
                        **({"message": limits[reason]} if reason in limits else {}))
     requested = request.phrase_range
     edit = (requested.start_beat, requested.end_beat) if requested else (float(start), float(start + length))
@@ -266,7 +267,6 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any],
     # Native startup costs up to four seconds plus a partial internal block.
     if window[1] * 60. / tempo > 25.9 or (window[1] - window[0]) * 60. / tempo < .4:
         return refused("unsupported", "context_and_tail_exceed_native_budget", editable_range=list(edit),
-                       **({"diagnosis": diagnosis} if diagnosis is not None else {}),
                        message="MIDI comparisons need the editable range and its release tail within the project's first 25.9 seconds.")
     if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
         return refused("stale", "project_or_request_changed")
