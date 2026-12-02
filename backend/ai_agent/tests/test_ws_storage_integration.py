@@ -1167,7 +1167,16 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 parts = brief["musical_context"]["parts"]
                 assert any(part["clip_id"] == reference["clip_id"] and part["note_count"] == 1 for part in parts)
                 assert reference["read_only"] and reference["project_id"] == ctx.project_id
-                return _two_minute_spec(brief, errors)
+                assert not errors
+                return {
+                    "role": "chords",
+                    "instrument": {"instrument_id": brief["constraints"]["instrument_id"], "reason": "Native reference fixture"},
+                    "notation": {"kind": "chords", "chords": {
+                        "harmony": {"harmonic_rhythm_beats": 4., "progression": [{"chord": "Cmaj7"}]},
+                        "voicing": "close", "rhythm": "x---------------", "octave_center": 3,
+                    }},
+                    "performance": {"velocity": "soft"}, "summary": "C major accompaniment for the imported C melody",
+                }
         if scenario == "vlog_pitch_range":
             bells = next(item for item in ctx.manifest["instruments"] if item["instrument_id"] == _TUBULAR_BELLS)
             assert bells.get("playable_pitch_ranges") == [[60, 79]], bells
