@@ -9,7 +9,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -27,10 +26,22 @@ void main() {
   const scenario = String.fromEnvironment('AI_AGENT_NATIVE_SCENARIO');
   const hostedCase = String.fromEnvironment('AI_AGENT_HOSTED_CASE');
   const hostedRequest = String.fromEnvironment('AI_AGENT_HOSTED_REQUEST');
+  const hostedArm = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARM');
   const midiCapture = String.fromEnvironment('AI_AGENT_NATIVE_MIDI_CAPTURE');
   const hostedArtifacts = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARTIFACTS');
+  const wholeSongFixture = String.fromEnvironment('AI_AGENT_WHOLE_SONG_FIXTURE');
+  final wholeSongFault = scenario == 'whole_song_fault';
+  final wholeSong = scenario == 'whole_song_peak' || wholeSongFault;
+  final wholeSongProductionTrim = scenario == 'whole_song_production_trim';
+  final wholeSongProduction = scenario == 'whole_song_production' || wholeSongProductionTrim;
+  final shortProduction = switch (scenario) {
+    'cinematic_native' || 'whole_song_production_trim' =>
+        'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
+    'house_native' => 'Create a 30-second house loop with an audible bassline and drums.',
+    _ => null,
+  };
 
-  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21'}.contains(scenario);
+  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21', 'midi_register_v4'}.contains(scenario);
   final regressionFixture = scenario == 'midi_stale_v21';
   const pilot = bool.fromEnvironment('AI_AGENT_NATIVE_MIDI_PILOT');
   for (var number = 0; number < (objectiveFixture && pilot ? 4 : 1); number++) {
@@ -45,9 +56,11 @@ void main() {
     final location = File('${root.path}/fixture-path');
     final directory = restartStage == 'reopen'
         ? Directory(await location.readAsString())
+        : wholeSong && wholeSongFixture.isNotEmpty
+        ? await _copyWholeSongFixture(Directory(wholeSongFixture), Directory('${root.path}/whole-song'))
         : (await createDevelopmentEvalFixture(
             switch (scenario) {
-              'peak' || 'mix_scopes' => 'peak_refinement',
+              'peak' || 'mix_scopes' || 'whole_song_peak' => 'peak_refinement',
               'phrase_refinement' => 'phrase_refinement',
               'hosted_acceptance' when hostedCase == 'preserve' => 'midi_phrase_v21',
               'hosted_acceptance' when hostedCase == 'bass_kick' => 'midi_bass_v21',
@@ -61,6 +74,12 @@ void main() {
       await location.writeAsString(directory.path);
     }
     final projectFile = File('${directory.path}/project.json');
+    if (wholeSongProduction || shortProduction != null) {
+      // The calibrated faders exercise safe headroom and a small overshoot.
+      final fixture = await ProjectManager.readProjectJson(directory);
+      (fixture['master'] as Map)['gain'] = wholeSongProductionTrim ? 2 + 5.6 / 6 : 1.8;
+      await ProjectManager.writeProjectJson(directory, fixture);
+    }
     final cancelBeforeVerification = Completer<void>();
     final verificationPaused = Completer<void>();
     final approvalValidated = Completer<void>();
@@ -76,6 +95,7 @@ void main() {
     var capturedRenders = 0;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
+      waveformTemporaryDirectory: root,
       duringMidiApprovalValidation: !regressionFixture ? null : () async {
         if (!pauseApproval) return;
         approvalValidated.complete();
@@ -198,6 +218,7 @@ void main() {
             final request = switch (scenario) {
               'midi_phrase_v21' => 'Develop the repeated melody with accents, keeping all pitches and attacks.',
               'midi_bass_v21' => 'Bring the selected bass attacks closer to the kick without changing the pitches or the kick.',
+              'midi_register_v4' => 'Separate the piano chord register from the sustained pad. Keep the pad and bass voice fixed.',
               _ => 'Open up the crowded low chords with octave voicing while locking the bass voice.',
             };
             var terminal = false;
@@ -380,10 +401,17 @@ void main() {
           var finished = false;
           final submission = editor.submit(hostedRequest).whenComplete(() => finished = true);
           final approve = () async {
+            var buildApproved = false;
             while (!finished) {
               final waiting = editor.snapshot()['waiting_for_ai_choice'] == true;
-              if (waiting && !refinementCase) {
+              if (waiting && !refinementCase && !buildApproved) {
                 await editor.submit('Build it');
+                buildApproved = true;
+                if (hostedArm != 'v4_whole_song') return;
+              } else if (waiting && hostedArm == 'v4_whole_song' &&
+                  _chatMessages(projectFile).any((message) => (message['text'] as String?)
+                      ?.startsWith('I rendered the whole song twice.') == true)) {
+                await editor.submit('Apply');
                 return;
               }
               if (waiting && refinementCase &&
@@ -398,6 +426,12 @@ void main() {
           await Future.wait([submission, approve]).timeout(const Duration(minutes: 7));
         });
         await tester.runAsync(() => recordHosted('after', editor.snapshot()));
+        if (hostedArm.isNotEmpty) {
+          await tester.runAsync(() => editor.captureComposerEvidence(
+            Directory('$hostedArtifacts/listening-evidence'),
+            cancelled: () => false,
+          ));
+        }
         if (refinementCase) {
           final before = (start['clips'] as List).cast<Map>();
           final after = (editor.snapshot()['clips'] as List).cast<Map>();
@@ -509,20 +543,38 @@ void main() {
         expect(editor.snapshot()['rows'], start['rows']);
         return;
       }
-      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range') {
+      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range' || wholeSongProduction || shortProduction != null) {
+        String? reviewedMasterRevision;
+        int? reviewedUndoDepth;
         await tester.runAsync(() async {
+          var productionEnded = false;
           final production = editor.submit(
-            scenario == 'vlog_pitch_range'
+            shortProduction ?? (scenario == 'vlog_pitch_range'
                 ? 'make a nice 2m bg music for my youtube vlog video'
-                : 'make a 2minit long bg music for my youtube video',
-          );
+                : 'make a 2minit long bg music for my youtube video'),
+          ).whenComplete(() => productionEnded = true);
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
+          if (wholeSongProductionTrim) {
+            bool reviewingMaster() => editor.snapshot()['waiting_for_ai_choice'] == true &&
+                _chatMessages(projectFile).any((message) => (message['text'] as String?)
+                    ?.startsWith('I rendered the whole song twice.') == true);
+            await _waitFor(() => productionEnded || reviewingMaster(), timeout: const Duration(minutes: 3));
+            expect(reviewingMaster(), isTrue,
+                reason: _chatMessages(projectFile).map((message) => message['text']).join(' | '));
+            reviewedMasterRevision = editor.stateDigest;
+            reviewedUndoDepth = editor.snapshot()['undo_depth'] as int;
+            await editor.submit('Apply');
+          }
           await production.timeout(const Duration(minutes: 3));
         });
         final finished = editor.snapshot();
         final clips = (finished['clips'] as List).cast<Map>();
-        expect(clips, hasLength(24));
+        if (shortProduction == null) {
+          expect(clips, hasLength(24));
+        } else {
+          expect(clips.length, greaterThanOrEqualTo(10));
+        }
         expect(clips.every((clip) => clip['kind'] == 'midi' && (clip['midi_notes'] as List).isNotEmpty), isTrue);
         if (scenario == 'vlog_pitch_range') {
           final arp = clips.singleWhere(
@@ -536,15 +588,74 @@ void main() {
           expect(pitches.every((pitch) => pitch >= 60 && pitch <= 79), isTrue);
         }
         final end = clips.map((clip) => (clip['start_ms'] as num) + (clip['length_ms'] as num)).reduce((a, b) => a > b ? a : b);
-        expect(end, closeTo(120000, 3));
-        expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(24));
+        expect(end, closeTo(shortProduction == null ? 120000 : 30000, 3));
+        expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(clips.length));
         expect(finished['undo_depth'], greaterThan(undoDepth));
         await tester.runAsync(() async {
+          if (wholeSongProductionTrim) {
+            expect(finished['undo_depth'], reviewedUndoDepth! + 1);
+            expect(editor.stateDigest, isNot(reviewedMasterRevision));
+            await editor.undo();
+            expect(editor.stateDigest, reviewedMasterRevision);
+          }
           while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {
             await editor.undo();
           }
         });
         expect(editor.snapshot()['clips'], isEmpty);
+        return;
+      }
+      if (wholeSong) {
+        await tester.runAsync(() async {
+          if (wholeSongFixture.isEmpty) {
+            await editor.submit('Calibrate the reference tone.').timeout(const Duration(seconds: 60));
+          }
+          final original = editor.stateDigest;
+          final before = editor.snapshot();
+          final depth = before['undo_depth'] as int;
+          if (wholeSongFault) {
+            await editor.submit('Check the master with the candidate deadline shortened.')
+                .timeout(const Duration(seconds: 120));
+            expect(editor.stateDigest, original);
+            expect(editor.snapshot()['undo_depth'], depth);
+            expect(editor.snapshot()['waiting_for_ai_choice'], false);
+            final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
+            expect(await artifacts.list().toList(), isEmpty);
+            return;
+          }
+          final approval = editor.submit('Refine the whole-song true peak.');
+          await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true,
+              timeout: const Duration(seconds: 120));
+          expect(editor.stateDigest, original);
+          expect(editor.snapshot()['undo_depth'], depth);
+          await editor.submit('Apply');
+          await approval.timeout(const Duration(seconds: 100));
+          final committed = editor.snapshot();
+          expect(committed['undo_depth'], depth + 1);
+          expect(committed['clips'], before['clips']);
+          expect(committed['rows'], before['rows']);
+          expect(committed['groups'], before['groups']);
+          expect(editor.stateDigest, isNot(original));
+          await editor.undo();
+          expect(editor.stateDigest, original);
+          expect(editor.snapshot()['undo_depth'], depth);
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
+          expect(await artifacts.list().toList(), isEmpty);
+
+          final stale = editor.submit('Refine the same whole-song true peak after Undo.');
+          await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true,
+              timeout: const Duration(seconds: 120));
+          final clip = (editor.snapshot()['clips'] as List).first as Map;
+          await editor.deleteClip(clip['clip_id'] as String);
+          final userRevision = editor.stateDigest;
+          final userDepth = editor.snapshot()['undo_depth'];
+          expect(userRevision, isNot(original));
+          await editor.submit('Apply');
+          await stale.timeout(const Duration(seconds: 75));
+          expect(editor.stateDigest, userRevision);
+          expect(editor.snapshot()['undo_depth'], userDepth);
+          expect(await artifacts.list().toList(), isEmpty);
+        });
         return;
       }
       if (scenario == 'peak') {
@@ -570,8 +681,7 @@ void main() {
           await _waitFor(() => _chatMessages(projectFile).any(
             (message) => message['text'] == 'Kept the original mix because the silent fader made no audible change.',
           ));
-          final cache = await getTemporaryDirectory();
-          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
         });
         expect(editor.stateDigest, calibratedDigest);
@@ -590,8 +700,7 @@ void main() {
           await _waitFor(() => _chatMessages(projectFile).any(
             (message) => message['text'] == 'The measured headroom already meets the ceiling.',
           ));
-          final cache = await getTemporaryDirectory();
-          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          final artifacts = Directory('${root.path}/ai-agent-waveforms-v1');
           expect(await artifacts.list().toList(), isEmpty);
         });
         expect(editor.stateDigest, acceptedDigest);
@@ -822,8 +931,26 @@ List<Map> _chatMessages(File file) {
   return (chat?['messages'] as List? ?? []).whereType<Map>().toList();
 }
 
-Future<void> _waitFor(bool Function() check) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 20));
+Future<Directory> _copyWholeSongFixture(Directory source, Directory output) async {
+  await output.create(recursive: true);
+  await for (final entry in source.list(recursive: true, followLinks: false)) {
+    final target = '${output.path}/${entry.path.substring(source.path.length + 1)}';
+    if (entry is Directory) {
+      await Directory(target).create(recursive: true);
+    } else if (entry is File) {
+      await File(target).parent.create(recursive: true);
+      await entry.copy(target);
+    }
+  }
+  final project = File('${output.path}/project.json');
+  final state = (jsonDecode(await project.readAsString()) as Map).cast<String, dynamic>();
+  state['projectId'] = 'whole-song-fixture-${DateTime.now().microsecondsSinceEpoch}';
+  await project.writeAsString(jsonEncode(state));
+  return output;
+}
+
+Future<void> _waitFor(bool Function() check, {Duration timeout = const Duration(seconds: 30)}) async {
+  final deadline = DateTime.now().add(timeout);
   while (!check()) {
     if (DateTime.now().isAfter(deadline)) {
       fail('Expected editor state did not arrive.');

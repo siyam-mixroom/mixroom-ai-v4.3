@@ -25,6 +25,8 @@ from ai_agent.api.app import create_app
 from ai_agent.api.ws import WsSession
 from ai_agent.auth import mint_token
 from ai_agent.bridge import relay
+from ai_agent.bridge.daw_bridge import DawBridge
+from ai_agent.composer.audio_evidence import WHOLE_SONG_PEAK_QUERY
 from ai_agent.config import get_settings
 from ai_agent.docs.search import MemoryDocStore
 from ai_agent.graphs import dispatch
@@ -53,10 +55,17 @@ _RESTART = "Confirm the restart marker."
 _LOCAL_MIDI = "Compose a short original piano motif using local MIDI-LLM."
 _DENSE_MIDI = "Compose sixteen bars of dense piano."
 _WAVEFORM = "Measure the native piano mix."
+_WHOLE_SONG_FAULT = "Check the master with the candidate deadline shortened."
 _TWO_MINUTES = "make a 2minit long bg music for my youtube video"
 _VLOG = "make a nice 2m bg music for my youtube vlog video"
 _TUBULAR_BELLS = "sfz.vsco_2_ce_1_1_0_tubularbells"
-_NATIVE_PRODUCTIONS = {"two_minutes", "vlog_pitch_range"}
+_SHORT_NATIVE_REQUESTS = {
+    "cinematic_native": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
+    "whole_song_production_trim": "Create a 30-second cinematic piano and soft pad cue with a gentle ending.",
+    "house_native": "Create a 30-second house loop with an audible bassline and drums.",
+}
+_WHOLE_SONG_PRODUCTIONS = {"whole_song_production", "whole_song_production_trim"}
+_NATIVE_PRODUCTIONS = {"two_minutes", "vlog_pitch_range", *_WHOLE_SONG_PRODUCTIONS, *_SHORT_NATIVE_REQUESTS}
 _MIX_SCOPE_REQUESTS = {
     "Build the mixed fixture group.": "setup",
     "Adjust the MIDI instrument balance.": "row",
@@ -114,6 +123,24 @@ def _native_mix_scopes(tools, operation):
 
 
 def _two_minute_plan(request):
+    if request.user_text in _SHORT_NATIVE_REQUESTS.values():
+        house = request.user_text == _SHORT_NATIVE_REQUESTS["house_native"]
+        lengths = [4, 4, 4, 4 if house else 3]
+        roles = ("drums", "bass", "chords") if house else ("chords", "pad", "melody")
+        sections = []
+        for i, (name, function) in enumerate((("Intro", "intro"), ("Main", "verse"), ("Lift", "other"), ("Ending", "outro"))):
+            section_roles = roles if i in {1, 2} or house else roles[:2]
+            parts = [{"role": role, "row_name": role.title(), "density": "medium",
+                      **({"reuse_from_section": "Main"} if i > 1 else {})} for role in section_roles]
+            sections.append({"name": name, "function": function, "start_bar": 1 + 4 * i, "length_bars": lengths[i],
+                             "energy": (.66 if house else .4) - .08 * (i == 3), "density": "medium",
+                             "parts": parts, "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}})
+        return {"title": "House Cue" if house else "Evening Cue",
+                "project": {"key": "C", "scale": "major", "tempo_bpm": 128 if house else 120,
+                            "meter": {"numerator": 4, "denominator": 4}}, "sections": sections,
+                "style_tags": ["house" if house else "cinematic"],
+                # House normally uses compression, outside this narrow profile.
+                **({"mix": {"profile": "warm_spacious"}} if house else {})}
     vlog = request.user_text == _VLOG
     shared = ("drums", "bass", "chords", "pad")
     harmony = {"harmonic_rhythm_beats": 4, "progression": [
@@ -172,16 +199,21 @@ def _two_minute_spec(brief, _errors):
 
 
 def _native_two_minutes(tools, request):
+    short = request in _SHORT_NATIVE_REQUESTS.values()
     assert "produce_decide" not in tools, "Approved production should return an evidence-backed final without another model call"
     if "ask_user" in tools:
         assert json.loads(tools["ask_user"].content)["approved"] is True
         return _native_call("produce_decide", {"decision": "build"}, "two-minute-build")
     if "produce" in tools:
         plan = json.loads(tools["produce"].content)["plan"]
-        assert plan["length_bars"] == 60 and [section["bars"] for section in plan["sections"]] == [15] * 4
-        return _native_call("ask_user", {"question": "Build the two-minute Quiet Current arrangement?"}, "two-minute-approve")
+        if short:
+            assert len(plan["sections"]) == 4 and plan["length_bars"] in {15, 16}, plan
+        else:
+            assert plan["length_bars"] == 60 and [section["bars"] for section in plan["sections"]] == [15] * 4
+        question = "Build the four-section cue?" if short else "Build the two-minute Quiet Current arrangement?"
+        return _native_call("ask_user", {"question": question}, "two-minute-approve")
     return _native_call("produce", {"request": request, "kind": "new_song",
-                                    **({"length_seconds": 120} if request == _VLOG else {})}, "two-minute-plan")
+                                    **({"length_seconds": 30 if short else 120} if short or request == _VLOG else {})}, "two-minute-plan")
 _PEAK_EFFECT = "Configure the reference tone EQ."
 _CALIBRATE = "Calibrate the reference tone."
 _PEAK_REJECT = "Try to reduce excessive true peak using the silent row."
@@ -208,6 +240,7 @@ _V21_REQUESTS = {
     "midi_phrase_v21": "Develop the repeated melody with accents, keeping all pitches and attacks.",
     "midi_bass_v21": "Bring the selected bass attacks closer to the kick without changing the pitches or the kick.",
     "midi_chord_v21": "Open up the crowded low chords with octave voicing while locking the bass voice.",
+    "midi_register_v4": "Separate the piano chord register from the sustained pad. Keep the pad and bass voice fixed.",
 }
 _STALE_V21 = "Prepare a MIDI variation for the "
 
@@ -234,8 +267,11 @@ def _native_v21(tools, request):
         return _native_call("evaluate_midi", {"scope": "clip", "clip_id": "midi_target"}, "evaluate-source")
     material = json.loads(tools["evaluate_midi"].content)
     assert material["ok"] and material["evaluated_parts"] == 1, material
-    args = {"clip_id": "midi_target"}
-    if request.startswith(_V21_REQUESTS["midi_bass_v21"]):
+    args: dict = {"clip_id": "midi_target"}
+    if request.startswith(_V21_REQUESTS["midi_register_v4"]):
+        args.update(objective="chord_voicing", editable=["octave"], voicing_goal="reference_register",
+                    reference_clip_ids=["pad_reference"], preservation={"lock_bass_voice": True})
+    elif request.startswith(_V21_REQUESTS["midi_bass_v21"]):
         args.update(objective="bass_kick", editable=["onset"], reference_clip_ids=["kick_reference"])
     elif request.startswith(_V21_REQUESTS["midi_chord_v21"]):
         args.update(objective="chord_voicing", editable=["octave"], preservation={"lock_bass_voice": True})
@@ -450,12 +486,19 @@ class ScriptedNative(ScriptedTempo):
                 if message.content == "What does tempo mean?":
                     return AIMessage(content="Tempo is the speed of the beat.")
                 tools = {item.name: item for item in messages[index:] if item.type == "tool"}
-                if message.content in {_TWO_MINUTES, _VLOG}:
+                if isinstance(message.content, str) and (message.content in {_TWO_MINUTES, _VLOG}
+                        or message.content in _SHORT_NATIVE_REQUESTS.values()):
                     return _native_two_minutes(tools, message.content)
                 if message.content in _MIX_SCOPE_REQUESTS:
                     return _native_mix_scopes(tools, _MIX_SCOPE_REQUESTS[message.content])
                 if message.content == _WAVEFORM:
                     return _native_waveform(tools)
+                if message.content == _WHOLE_SONG_FAULT and "refine_whole_song_peak" in tools:
+                    result = json.loads(tools["refine_whole_song_peak"].content)
+                    assert result["applied"] is False and "proposal" not in result, result
+                    return AIMessage(content="Kept the original after the native candidate deadline.")
+                if message.content in {"Refine the whole-song true peak.", "Refine the same whole-song true peak after Undo.", _WHOLE_SONG_FAULT}:
+                    return _native_call("refine_whole_song_peak", {}, "native-whole-song-peak")
                 if message.content in {_PEAK_EFFECT, _CALIBRATE, _PEAK_REJECT, _PEAK, _PEAK_SAFE}:
                     return _native_peak(tools, request=message.content, effects=self.effects)
                 if message.content in {_PHRASE_EQ, _PHRASE}:
@@ -939,7 +982,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
 @pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak",
-                                     "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "hosted_acceptance",
+                                     *sorted(_NATIVE_PRODUCTIONS), "mix_scopes", "phrase_refinement", "whole_song_peak", "whole_song_fault", "hosted_acceptance",
                                      *_V21_REQUESTS, "midi_stale_v21"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     if scenario == "hosted_acceptance":
@@ -958,6 +1001,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     settings = get_settings()
     hosted = scenario == "hosted_acceptance"
     hosted_case = os.environ.get("AI_AGENT_NATIVE_HOSTED_CASE", "")
+    hosted_arm = os.environ.get("AI_AGENT_NATIVE_HOSTED_ARM", "") if hosted else ""
     hosted_cap = 0.0
     hosted_assets = None
     pilot = scenario in _V21_REQUESTS and os.environ.get("AI_AGENT_NATIVE_MIDI_PILOT") == "1"
@@ -971,9 +1015,32 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             midi_capture = str(path)
         assert await asyncio.to_thread(lambda: path.is_dir() and not any(path.iterdir()))
     if hosted:
+        from ai_agent.composer import graph as composer_graph
+        from ai_agent.graphs.goal import graph as goal_graph
         from ai_agent.llm.registry import get_registry
 
         assert hosted_case in _HOSTED_REQUESTS
+        assert hosted_arm in {"", "v3", "v4_whole_song"}
+        if hosted_arm:
+            assert hosted_case in {"vlog", "cinematic", "house"}
+            assert settings.composer_provider in {"llm", "hybrid"}
+            hosted_details["comparison_arm"] = hosted_arm
+            planner = goal_graph.model_planner
+            writer = composer_graph._model_writer
+
+            async def capture_plan(request):
+                draft = await planner(request)
+                hosted_details.record_draft("plans", draft.model_dump(mode="json"))
+                return draft
+
+            async def capture_spec(brief, errors, manifest, *, usage=None):
+                draft = await writer(brief, errors, manifest, usage=usage)
+                hosted_details.record_draft("composition_specs", draft.model_dump(mode="json"),
+                                            brief_id=brief["brief_id"], role=brief["role"], repair=bool(errors))
+                return draft
+
+            monkeypatch.setattr(goal_graph, "model_planner", capture_plan)
+            monkeypatch.setattr(composer_graph, "_model_writer", capture_spec)
         hosted_cap = float(os.environ["AI_AGENT_NATIVE_HOSTED_MAX_USD"])
         assert math.isfinite(hosted_cap) and 0 < hosted_cap <= 1.0
         requested_budget = int(os.environ["AGENT_TOKEN_BUDGET"])
@@ -996,9 +1063,26 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     if scenario == "midi_llm" and (os.environ.get("AI_AGENT_NATIVE_MIDI_LLM") != "1" or device != "macos"):
         pytest.skip("requires opt-in local MIDI-LLM and macOS")
     waveform_tools = {name: os.environ.get(name) for name in ("AI_AGENT_WAVEFORM_PYTHON", "AI_AGENT_WAVEFORM_FFMPEG")}
-    needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "midi_stale_v21", *_V21_REQUESTS}
+    needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "whole_song_peak", "whole_song_fault", "midi_stale_v21", *_V21_REQUESTS}
     if needs_waveform and (device != "macos" or not all(waveform_tools.values())):
         pytest.skip("requires macOS and explicit paths to the local waveform tools")
+    native_master_enabled = scenario in {"whole_song_peak", "whole_song_fault", *_WHOLE_SONG_PRODUCTIONS, *_SHORT_NATIVE_REQUESTS} or hosted_arm == "v4_whole_song"
+    if native_master_enabled or hosted_arm:
+        monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", native_master_enabled)
+    whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario in {"whole_song_peak", "whole_song_fault"} else ""
+    failed_peak_query = False
+    if scenario == "whole_song_fault":
+        assert whole_song_fixture, "Use a disposable full-mix project that needs a small trim."
+        query = DawBridge.query
+
+        async def short_candidate_budget(self, name, args=None, *, timeout_s=None):
+            nonlocal failed_peak_query
+            if name == WHOLE_SONG_PEAK_QUERY and args is not None and args.get("gain_db") is not None:
+                failed_peak_query = True
+                args = {**args, "budget_ms": 2000}
+            return await query(self, name, args, timeout_s=timeout_s)
+
+        monkeypatch.setattr(DawBridge, "query", short_candidate_budget)
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
     assert postgres.hostname in hosts and postgres.path.endswith("_test")
@@ -1078,6 +1162,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         outcome = await handler(ctx)
         if production := (outcome.details or {}).get("production"):
             production_outcomes[ctx.run_id] = production
+            if scenario == "house_native" and production.get("status") == "completed":
+                scoped_house[ctx.run_id] = await measure_house(ctx.bridge, production["arrangement_verification"])
         if refinement := (outcome.details or {}).get("midi_refinement"):
             refinement_outcomes[ctx.run_id] = refinement
         return outcome
@@ -1115,22 +1201,29 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     command_receipts = []
     peak_query_reports = []
     held = {}
+    peak_replay = scenario == "whole_song_peak" and whole_song_fixture and os.environ.get("AI_AGENT_WHOLE_SONG_REPLAY") == "1"
+    dropped_peak_receipt = False
     released = set()
     received_batch = set()
     approval = []
     original = WsSession._on_frame
 
     async def drop_first_receipt(session, raw):
+        nonlocal dropped_peak_receipt
         frame = json.loads(raw)
         if hosted and frame.get("type") == "user.message" and frame.get("text") == _HOSTED_REQUESTS[hosted_case]:
             hosted_projects.add(session.project_id)
-        if (hosted or scenario in {"peak", "phrase_refinement", "midi_stale_v21", *_V21_REQUESTS}) and frame.get("type") == "query.result":
+        if (hosted or scenario in {"peak", "phrase_refinement", "whole_song_peak", "whole_song_fault", "midi_stale_v21", *_V21_REQUESTS}) and frame.get("type") == "query.result":
             result = frame.get("result") or {}
             if isinstance(result, dict) and ("analysis" in result or "state_digest" in result):
                 peak_query_reports.append({"snapshot": result.get("state_digest"),
                                            "waveform": result.get("analysis", {}).get("waveform")})
         if frame.get("type") == "command.result":
             command_receipts.append(frame)
+            if peak_replay and frame.get("ok") and not dropped_peak_receipt:
+                dropped_peak_receipt = True
+                await session.ws.close(code=1012)
+                raise WebSocketDisconnect(code=1012)
             if len(command_receipts) == 1 and scenario in {"standard", "restart", "uncertain"}:
                 if scenario == "uncertain":
                     for task in list(worker._inflight):
@@ -1216,14 +1309,17 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         with await asyncio.to_thread(capture.open, "wb") as output:
             app = await asyncio.create_subprocess_exec(
                 "flutter", "test", "--no-pub", "-d", device, "--timeout",
-                "8m" if hosted or pilot else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21"} else "2m",
+                "8m" if hosted or pilot else "4m" if scenario in _NATIVE_PRODUCTIONS | {"mix_scopes", "midi_stale_v21", "whole_song_peak", "whole_song_fault"} else "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
                 f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
                 *([f"--dart-define=AI_AGENT_HOSTED_CASE={hosted_case}",
                    f"--dart-define=AI_AGENT_HOSTED_REQUEST={_HOSTED_REQUESTS[hosted_case]}",
-                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARTIFACTS={hosted_assets}"] if hosted else []),
+                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARTIFACTS={hosted_assets}",
+                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARM={hosted_arm}"] if hosted else []),
                 *([f"--dart-define={key}={value}" for key, value in waveform_tools.items()] if needs_waveform else []),
                 *([f"--dart-define=AI_AGENT_NATIVE_MIDI_CAPTURE={midi_capture}"] if midi_capture else []),
+                *(["--dart-define=AI_AGENT_WHOLE_SONG_PEAK=true", f"--dart-define=AI_AGENT_WHOLE_SONG_FIXTURE={whole_song_fixture}"]
+                  if native_master_enabled else []),
                 *(["--dart-define=AI_AGENT_NATIVE_MIDI_PILOT=true"] if pilot else []),
                 *([f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=terminate"]
                   if scenario == "restart" else []),
@@ -1270,6 +1366,11 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             assert calls and all(call["provider"] == "openai" for call in calls)
             assert hosted_details["run_status"] == "done"
             report = hosted_details
+            if hosted_arm:
+                report["production_provenance"] = production.get("music_evaluation")
+                report.save()
+                assert all(report.get("structured_drafts", {}).get(key) for key in ("plans", "composition_specs"))
+                assert hosted_assets and (hosted_assets / "listening-evidence" / "master.wav").is_file()
             if hosted_case in {"vlog", "cinematic"}:
                 target = 120 if hosted_case == "vlog" else 30
                 assert production.get("status") == "completed" and placement.get("complete"), report
@@ -1277,9 +1378,17 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert abs(placement["duration_seconds"] - target) <= tolerance, report
                 assert placement["verified_parts"] == placement["required_parts"] > 0, report
                 coverage = report["audio_coverage"] or {}
-                assert coverage.get("scope") == "contiguous_windows", report
-                assert len(coverage["windows"]) == coverage["audible_windows"] == coverage["expected_windows"] > 0, report
-                assert abs(coverage["rendered_seconds"] - target) <= tolerance, report
+                if hosted_arm == "v4_whole_song":
+                    assert coverage.get("scope") == "whole_song" and coverage.get("decision") in {
+                        "already_meets_ceiling", "verified_applied",
+                    }, report
+                    native = coverage.get("final") or coverage["baseline"]
+                    assert abs(native["frames"] / native["sample_rate"] - target) <= tolerance, report
+                    assert native["loudness"]["true_peak_dbtp"] <= -1., report
+                else:
+                    assert coverage.get("scope") == "contiguous_windows", report
+                    assert len(coverage["windows"]) == coverage["audible_windows"] == coverage["expected_windows"] > 0, report
+                    assert abs(coverage["rendered_seconds"] - target) <= tolerance, report
             elif hosted_case == "house":
                 assert production.get("status") == "completed" and placement.get("complete"), report
                 outcome = scoped_house.get(run_id, {"status": "unavailable", "reason": "scoped_capture_missing"})
@@ -1324,6 +1433,14 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert evidence["decision"] == "verified_applied" and evidence["observed"]["render_range"][0] > 0
                 assert native_requests[run_id] == f"{_V21_REQUESTS[scenario]} Fixture {variant}."
                 assert evidence["search"]["render_attempts"] <= 4
+                if scenario == "midi_register_v4":
+                    music = evidence["musical_evidence"]
+                    assert music["criterion"] == "simultaneous_register_overlap_semitone_beats"
+                    assert (music["baseline"], music["candidate"]) == (6., 0.)
+                    assert evidence["observed"]["reference_coverage"] == [
+                        {"clip_id": "pad_reference", "observed_notes": 2, "coverage": "complete_clip"},
+                    ]
+                    print("Native register separation:", json.dumps({"music": music, "receipt": edit["receipts"][0]}))
                 records.append({"variant": variant, "request": native_requests[run_id], "evidence": evidence,
                                 "repeat_controls": repeat_controls[run_id], "receipt": edit, "approval": choice})
             if midi_capture:
@@ -1370,6 +1487,50 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             print("MIDI phrase fixture (baseline, candidate, final):",
                   [{key: report[key] for key in ("sha256", "pcm_sha256", "loudness")} for report in (baseline, candidate, final)])
             return
+        if scenario == "whole_song_fault":
+            assert failed_peak_query and not approval and not command_receipts
+            native = [item["waveform"] for item in peak_query_reports
+                      if (item["waveform"] or {}).get("render_config") == "juce_whole_song_master_pcm16_v1"]
+            original, = native
+            assert original["frames"] == 5_760_000 and original["loudness"]["true_peak_dbtp"] > -1.
+            async with db.session() as session:
+                run_id, = native_requests
+                finished = await session.get(Run, run_id)
+                assert finished and finished.terminal_frame and not finished.terminal_frame["receipts"]
+                assert finished.terminal_frame["text"] == "Kept the original after the native candidate deadline."
+            return
+        if scenario == "whole_song_peak":
+            choice, stale_choice = approval
+            trim_wires = [item for item in command_receipts if item["run_id"] == choice["run_id"]]
+            assert len(trim_wires) == (2 if peak_replay else 1), trim_wires
+            trim = trim_wires[-1]
+            assert all(item["batch_id"] == trim["batch_id"] and item["state_digest"] == trim["state_digest"] for item in trim_wires)
+            assert trim["ok"] and len(trim["receipts"]) == 1 and trim["receipts"][0]["ok"]
+            durable = await delivery.receipt(trim["run_id"], trim["batch_id"])
+            assert durable and durable["state_digest"] == trim["state_digest"]
+            assert await delivery.receipt(trim["run_id"], choice["question_id"]) == choice
+            assert not any(item["ok"] and item["run_id"] == stale_choice["run_id"] for item in command_receipts)
+            assert await delivery.receipt(stale_choice["run_id"], stale_choice["question_id"]) == stale_choice
+            async with db.session() as session:
+                finished = await session.get(Run, trim["run_id"])
+                assert finished and finished.terminal_frame and finished.terminal_frame["text"].startswith("I applied and verified the master gain"), finished
+                stale = await session.get(Run, stale_choice["run_id"])
+                assert stale and stale.terminal_frame and "not applied" in stale.terminal_frame["text"], stale
+            reports = [item["waveform"] for item in peak_query_reports if (item["waveform"] or {}).get("render_config") == "juce_whole_song_master_pcm16_v1"]
+            reports = [item for item in reports if item["project_revision"] in {trim["state_digest"], reports[0]["project_revision"]}]
+            final_index = next(index for index, item in enumerate(reports) if item["project_revision"] == trim["state_digest"])
+            reports = reports[:final_index + 1]
+            baseline, candidate, final = reports[0], reports[-2], reports[-1]
+            assert durable["receipts"][0]["readback"]["gain_db"] == pytest.approx(candidate["trial_gain_db"], abs=.001)
+            assert baseline["project_revision"] == candidate["project_revision"] != final["project_revision"]
+            assert baseline["protected_fingerprint"] == candidate["protected_fingerprint"] == final["protected_fingerprint"]
+            assert baseline["pcm_sha256"] != candidate["pcm_sha256"] == final["pcm_sha256"]
+            assert baseline["loudness"]["true_peak_dbtp"] > -1 >= final["loudness"]["true_peak_dbtp"]
+            print("Verified whole-song master, approval and durable receipt:", json.dumps({
+                "reports": reports, "receipt": trim["receipts"][0], "undo_verified_in_editor": True,
+                "stale_approval_rejected": True, "receipt_replay_verified": bool(peak_replay),
+            }))
+            return
         if scenario == "peak":
             effect, calibration, trim = command_receipts
             assert effect["ok"] and calibration["ok"] and trim["ok"]
@@ -1390,7 +1551,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             print("Peak fixture (baseline, candidate, final):", [report["loudness"] for report in (baseline, candidate, final)])
             return
         if scenario in _NATIVE_PRODUCTIONS:
-            assert len(approval) == 1
+            with_trim = scenario == "whole_song_production_trim"
+            assert len(approval) == (2 if with_trim else 1)
             assert len(command_receipts) >= 4 and all(batch["ok"] for batch in command_receipts)
             assert len({batch["batch_id"] for batch in command_receipts}) == len(command_receipts)
             for batch in command_receipts:
@@ -1399,13 +1561,31 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             result = production_outcomes[run_id]
             assert result["status"] == "completed", result
             placement = result["arrangement_verification"]
-            assert placement["complete"] and placement["required_parts"] == placement["verified_parts"] == 20, placement
-            assert placement["duration_seconds"] == 120 and placement["end_beat"] == 240, placement
-            assert sum(part["role"] == "chords" and len(part["clip_ids"]) == 2 for part in placement["parts"]) == 4
-            arp_provider = "llm" if scenario == "vlog_pitch_range" else "rules"
-            assert any(part["role"] == "arp" and part["provider"] == arp_provider
-                       for part in result["music_evaluation"]["parts"]), result["music_evaluation"]
-            if os.getenv("AI_AGENT_NATIVE_SONG_BLUEPRINT") == "1":
+            if scenario in _SHORT_NATIVE_REQUESTS and not with_trim:
+                assert placement["complete"] and placement["required_parts"] == placement["verified_parts"]
+                assert placement["duration_seconds"] == 30.
+                roles = {part["role"] for part in placement["parts"]}
+                assert roles == ({"drums", "bass", "chords"} if scenario == "house_native" else {"chords", "pad", "melody"})
+                audio = result["audio_verification"]
+                if audio["scope"] == "whole_song":
+                    baseline = audio["baseline"]
+                    assert baseline["frames"] == 1_440_000 and baseline["loudness"]["true_peak_dbtp"] <= -1.
+                else:
+                    assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 30.
+                if scenario == "house_native":
+                    assert scoped_house[run_id]["status"] == "verified", scoped_house[run_id]
+                print("Short native production evidence:", json.dumps({"scenario": scenario, "placement": placement, "audio": audio,
+                                                                       "scoped_audibility": scoped_house.get(run_id)}))
+                return
+            assert placement["complete"] and placement["required_parts"] == placement["verified_parts"] == (10 if with_trim else 20), placement
+            assert placement["duration_seconds"] == (30 if with_trim else 120), placement
+            assert placement["end_beat"] == (60 if with_trim else 240), placement
+            if not with_trim:
+                assert sum(part["role"] == "chords" and len(part["clip_ids"]) == 2 for part in placement["parts"]) == 4
+                arp_provider = "llm" if scenario == "vlog_pitch_range" else "rules"
+                assert any(part["role"] == "arp" and part["provider"] == arp_provider
+                           for part in result["music_evaluation"]["parts"]), result["music_evaluation"]
+            if not with_trim and os.getenv("AI_AGENT_NATIVE_SONG_BLUEPRINT") == "1":
                 music = result["music_evaluation"]
                 assert music["sections"]["basis"] == "symbolic_midi"
                 assert len(music["sections"]["sections"]) == 4
@@ -1418,6 +1598,30 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 print("Song blueprint selection:", [(part["section"], part["role"], part["provider"], part["attempts"])
                                                      for part in music["parts"]])
             audio = result["audio_verification"]
+            if scenario in _WHOLE_SONG_PRODUCTIONS:
+                assert audio["scope"] == "whole_song", audio
+                baseline = audio["baseline"]
+                assert baseline["range_beats"] == [0., placement["end_beat"]]
+                assert baseline["frames"] == placement["duration_seconds"] * 48_000
+                assert baseline["render_config"] == "juce_whole_song_master_pcm16_v1"
+                if with_trim:
+                    assert audio["decision"] == "verified_applied" and audio["verified"]
+                    candidate, final = audio["candidate"], audio["final"]
+                    assert baseline["pcm_sha256"] != candidate["pcm_sha256"] == final["pcm_sha256"]
+                    assert baseline["loudness"]["true_peak_dbtp"] > -1. >= final["loudness"]["true_peak_dbtp"]
+                    for choice in approval:
+                        assert await delivery.receipt(run_id, choice["question_id"]) == choice
+                    trim, = command_receipts[-1]["receipts"]
+                    assert trim["readback"]["gain_db"] == pytest.approx(candidate["trial_gain_db"], abs=.001)
+                    expected = "I built the arrangement and verified the master gain"
+                else:
+                    assert audio["decision"] == "already_meets_ceiling" and baseline["loudness"]["true_peak_dbtp"] <= -1.
+                    expected = "The whole master measured"
+                async with db.session() as session:
+                    finished = await session.get(Run, run_id)
+                    assert finished and finished.terminal_frame and expected in finished.terminal_frame["text"]
+                print("Verified production native master:", json.dumps({"placement": placement, "audio": audio}))
+                return
             assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 120 and audio["audible_windows"] == 4, audio
             assert all(window["loudness"]["true_peak_dbtp"] <= -1.0 for window in audio["windows"]), audio
             assert audio["highest_true_peak_dbtp"] == max(window["loudness"]["true_peak_dbtp"] for window in audio["windows"])
@@ -1511,7 +1715,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 receipt_path = hosted_assets / "delivery-receipts.json"
                 receipt_path.write_text(json.dumps({"commands": command_receipts, "approvals": approval}, indent=2))
                 return {"native_log": artifact(capture),
-                        "captures": [artifact(path) for path in sorted(hosted_assets.iterdir()) if path.is_file()]}
+                        "captures": [artifact(path) for path in sorted(hosted_assets.rglob("*")) if path.is_file()]}
 
             async def retain_artifacts():
                 hosted_details["artifacts"] = await asyncio.to_thread(record_artifacts)

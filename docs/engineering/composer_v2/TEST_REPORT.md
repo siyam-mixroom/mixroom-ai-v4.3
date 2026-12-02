@@ -299,3 +299,8 @@ Implementation and test references
 - [Bounded section comparisons](../../../backend/ai_agent/ai_agent/composer/section_evaluation.py), [production staging](../../../backend/ai_agent/ai_agent/graphs/goal/graph.py), and [native production and durable receipts](../../../backend/ai_agent/tests/test_ws_storage_integration.py).
 - [Measured role balance](../../../backend/ai_agent/ai_agent/graphs/goal/mix.py) and [refinement no-change and unsupported regression](../../../backend/ai_agent/tests/test_agent_graph.py).
 - [Listening fixture generator](../../../backend/ai_agent/ai_agent/evals/composer/song_benchmark.py) and [native project export](../../../integration_test/composer_song_listening_test.dart).
+
+
+## Composer V4 native closed-loop refinement
+
+The [native refinement record](COMPOSER_V4_NATIVE_REFINEMENT.md) collects the two-minute JUCE comparison, committed PCM, durable fader readback, reconnect and stale-approval results, Undo, and remaining release gates. It also contains the fixture commands and keeps scripted production, local acoustic measurements, hosted evaluation and independent listening distinct.

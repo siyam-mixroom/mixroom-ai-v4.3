@@ -61,6 +61,10 @@ const Set<String> aiAgentPreparedCommands = <String>{
   'transport.set_playing',
 };
 
+const Set<String> aiAgentWholeSongPeakCommands = <String>{
+  'project.set_master_gain_db',
+};
+
 const List<String> aiAgentQueries = <String>[
   'analysis.clip',
   'analysis.key_tempo',

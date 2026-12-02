@@ -80,6 +80,22 @@
       "backed_by": "JUCE isolated offline snapshot"
     },
     {
+      "name": "analysis.whole_song_peak",
+      "description": "Internal revision-bound native master render with an optional isolated master gain override.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "expected_state_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "gain_db": {"anyOf": [{"type": "number", "minimum": -60, "maximum": 6}, {"type": "null"}]},
+          "budget_ms": {"type": "integer", "minimum": 100, "maximum": 90000}
+        },
+        "required": ["expected_state_digest", "gain_db", "budget_ms"],
+        "additionalProperties": false
+      },
+      "returns": "Scoped waveform report from isolated whole-song master export",
+      "backed_by": "JUCE isolated offline snapshot"
+    },
+    {
       "name": "analysis.midi_trial",
       "description": "Internal read-only comparison of a complete MIDI clip and a bounded replacement in the isolated offline renderer.",
       "params": {

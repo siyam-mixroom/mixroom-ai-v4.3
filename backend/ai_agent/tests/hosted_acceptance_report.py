@@ -63,6 +63,13 @@ class HostedReport(dict[str, Any]):
         temporary.write_text(json.dumps(self, indent=2, allow_nan=False))
         temporary.replace(self.path)
 
+    def record_draft(self, stage: str, draft: dict[str, Any], **identity: Any) -> None:
+        # Only the structured model output is retained. Prompts, provider
+        # responses, headers and reasoning text are excluded.
+        digest = hashlib.sha256(json.dumps(draft, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        self.setdefault("structured_drafts", {}).setdefault(stage, []).append({**identity, "sha256": digest, "draft": draft})
+        self.save()
+
     def record_failure(self, error: BaseException) -> None:
         reason = ("skipped" if isinstance(error, pytest.skip.Exception) else type(error).__name__)
         self["harness_error"] = reason

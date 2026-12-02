@@ -17,7 +17,7 @@ def melody():
 
 def apply(source, objective, editable, **args):
     context = {"clip_start": 4, "length": 8, "bar": 4, "pitches": set(range(128))}
-    context.update({key: args.pop(key) for key in (*context, "kicks") if key in args})
+    context.update({key: args.pop(key) for key in (*context, "kicks", "references") if key in args})
     request = RefinementRequest(clip_id="target", objective=objective, editable=editable, **args)
     return alternatives(request, source, **context)
 
@@ -138,3 +138,20 @@ def test_contract_rejects_malformed_range_dimensions_and_references():
         apply(melody(), "bass_kick", ["onset"])
     with pytest.raises(ValidationError, match="distinct read-only"):
         apply(melody(), "phrase_development", ["onset"], reference_clip_ids=["target"])
+
+
+def test_register_separation_requires_simultaneous_pitch_conflicts_and_keeps_chord_content():
+    notes = chord_data()
+    request = {"voicing_goal": "reference_register", "reference_clip_ids": ["pad"],
+               "preservation": {"lock_bass_voice": True}}
+    choices, _ = apply(notes, "chord_voicing", ["octave"], references=((47, 0., 2.),), **request)
+    chosen, = choices
+    assert chosen.changed == (2,)
+    assert chosen.measurement == "simultaneous_register_overlap_semitone_beats"
+    assert (chosen.before, chosen.after) == (6., 0.)
+    assert chosen.notes[2] == notes[2].model_copy(update={"pitch": 59})
+    assert all(edited == original for i, (edited, original) in enumerate(zip(chosen.notes, notes, strict=True)) if i != 2)
+    assert not apply(notes, "chord_voicing", ["octave"], references=((47, 2., 4.),), **request)[0]
+    assert not apply(notes, "chord_voicing", ["octave"], references=((47, 0., 2.), (59, 0., 2.)), **request)[0]
+    with pytest.raises(ValidationError, match="pitched reference"):
+        apply(notes, "chord_voicing", ["octave"], voicing_goal="reference_register")
