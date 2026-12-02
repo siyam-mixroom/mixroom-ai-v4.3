@@ -611,6 +611,8 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             parts.append({"section": job["section"], "role": job["role"], "start_beat": job["start_beat"],
                           "candidate_id": result["candidate_id"], "provider": result["provider"], "seed": result["seed"],
                           "attempts": report["attempts"], "rejections": [item["code"] for item in result["rejected"]],
+                          "generation_seconds": result["generation_seconds"], "provider_revision": result["provider_revision"],
+                          "selection": report["selection"], "alternatives": report["alternatives"],
                           "metrics": report["metrics"], "context_coverage": report["coverage"], "harmony_coverage": report["harmony_coverage"],
                           "findings": report["findings"][:4]})
     from ...composer.evaluate import arrangement_evidence

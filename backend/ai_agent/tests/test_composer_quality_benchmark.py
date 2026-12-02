@@ -1,0 +1,91 @@
+"""The quality runner uses existing arrangement/bridge behavior and explicit evidence boundaries."""
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+
+from ai_agent.composer.models import MidiNote
+from ai_agent.composer.section_evaluation import section_review
+from ai_agent.evals.composer.flutter_regression import failures
+from ai_agent.evals.composer.quality_benchmark import compare, run_case
+from ai_agent.evals.composer.quality_corpus import load_corpus
+from ai_agent.evals.composer.quality_listening import WEIGHTS, summarize
+from ai_agent.evals.composer.soft_focus import soft_focus_findings
+
+
+def test_corpus_has_a_version_exact_scope_budget_and_held_out_sampling():
+    version, config, cases = load_corpus()
+    assert version == "composer-quality-v1"
+    assert Counter(case.category for case in cases) == dict.fromkeys(
+        ("background", "cinematic", "electronic", "chill", "existing"), 10)
+    assert Counter(case.category for case in cases if case.split == "held_out") == dict.fromkeys(
+        ("background", "cinematic", "electronic", "chill", "existing"), 2)
+    assert config["max_model_calls"] == config["max_tokens"] == config["max_cost_usd"] == 0
+
+
+@pytest.mark.parametrize("identifier", ["background-01", "existing-01", "existing-05"])
+async def test_offline_workflow_has_receipts_undo_and_distinct_evidence(identifier):
+    _, config, cases = load_corpus()
+    result = await run_case(next(case for case in cases if case.id == identifier), config)
+    assert result["status"] == "passed", result["hard_failures"]
+    assert result["undo_restored"] and result["receipts"] and all(item["ok"] for item in result["receipts"])
+    assert result["usage"]["cost_usd"] == 0 and result["model_calls"] == 0
+    assert result["acoustic"]["status"] == "unavailable" and result["human"]["status"] == "pending"
+    if identifier.startswith("existing"):
+        assert result["symbolic"]["source"]["preserved_clips"] == ["reference"]
+    if identifier == "existing-05":
+        assert result["symbolic"]["source"]["target_changed"] is True
+
+
+def test_soft_focus_detects_bad_sustained_parts_and_redundant_role_register():
+    project = {"key": "D", "scale": "major", "meter": {"numerator": 4, "denominator": 4}, "tempo_bpm": 120}
+    harmonies = [(50, 54, 57), (47, 50, 54), (43, 47, 50), (45, 49, 52)]
+    chord_names = ["D", "Bm", "G", "A"]
+
+    def sustained(phrase):
+        return [MidiNote(pitch=pitch, start_beat=bar * 4, length_beats=4, velocity=.7)
+                for bar, pitches in enumerate(phrase) for pitch in pitches]
+
+    section = {"name": "Main", "length_bars": 4, "start_beat": 0, "expected_tracks": ["Keys", "Pad", "Bass", "Pluck"],
+               "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": chord} for chord in chord_names]},
+               "tracks": {"Keys": ("chords", sustained(harmonies)), "Pad": ("pad", sustained(harmonies)),
+                          "Bass": ("bass", sustained([(43,), (36,), (45,), (41,)])),
+                          "Pluck": ("melody", sustained([(60,), (69,), (65,), (67,)]))}}
+    outcome = section_review([section], project, 4)
+    findings = soft_focus_findings(outcome, used_presets={"Keys": "electric_guitar"}, intended_presets={"Keys": "piano"})
+    assert {item["role"] for item in findings if item["code"] == "incompatible_harmony"} == {"bass", "melody"}
+    assert any(item["code"] == "possible_redundant_doubling" for item in findings)
+    assert any(item["code"] == "instrument_mapping" for item in findings)
+
+    section["tracks"]["Bass"] = ("bass", sustained([(38,), (35,), (43,), (45,)]))
+    section["tracks"]["Pluck"] = ("melody", sustained([(66,), (66,), (67,), (69,)]))
+    section["tracks"]["Pad"] = ("pad", sustained([tuple(pitch + 24 for pitch in chord) for chord in harmonies]))
+    assert soft_focus_findings(section_review([section], project, 4), used_presets={"Keys": "piano"},
+                               intended_presets={"Keys": "piano"}) == []
+
+
+def test_listening_accepts_equal_preference_keeps_raters_and_requires_coverage():
+    manifest = {"corpus": "fixture", "pairs": [{"id": "one"}], "listeners_required_per_pair": 3}
+    assert summarize(manifest, [])["status"] == "pending"
+    scores = {side: dict.fromkeys(WEIGHTS, 4) for side in "AB"}
+    session = {"corpus": "fixture", "listener": "listener-1",
+               "ratings": [{"pair": "one", "preference": "tie", "scores": scores, "comments": "Equal"}]}
+    other = {**session, "listener": "listener-2", "ratings": [{**session["ratings"][0], "preference": "B"}]}
+    result = summarize(manifest, [session, other])
+    assert result["status"] == "pending" and result["pairs"]["one"]["disagreement"]
+    assert result["pairs"]["one"]["ratings"][0]["weighted_percent"] == {"A": 80, "B": 80}
+    with pytest.raises(ValueError, match="one valid"):
+        summarize(manifest, [session, session])
+
+
+def test_baseline_identity_and_complete_flutter_logs_are_enforced(tmp_path):
+    run = {"benchmark_version": "1", "corpus_sha256": "old", "execution_config": {}, "cases": []}
+    with pytest.raises(ValueError, match="corpus_sha256"):
+        compare(run, {**run, "corpus_sha256": "edited"})
+    log = tmp_path / "flutter.log"
+    log.write_text("00:01 +3 -1: /base/test/share_test.dart: Invite Invitation Destination 987 [E]\n")
+    with pytest.raises(ValueError, match="did not finish"):
+        failures(log)
+    log.write_text(log.read_text() + "00:01 +3 -1: Some tests failed.\n")
+    assert failures(log)[0] == {("test/share_test.dart", "Invite Invitation Destination (fixture)")}
