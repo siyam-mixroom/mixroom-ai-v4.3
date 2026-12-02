@@ -86427,6 +86427,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       clipIds: references.isEmpty ? clipIds : references.map((clip) => clip.clipId).toList(),
       references: references,
       referenceRevision: references.isEmpty ? null : _freshAiV3StateFingerprint(),
+      referencesExpireAt: _midiReferenceDraftExpires,
       playheadBeat: _globalAudioClock.inMilliseconds * _tempo / 60000.0,
     );
   }

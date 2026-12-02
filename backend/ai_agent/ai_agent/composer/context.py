@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 from collections import Counter
 from itertools import pairwise
 from typing import Any
@@ -87,6 +88,10 @@ def harmony_problem(harmony: dict[str, Any], project: dict[str, Any]) -> str | N
 def bound_midi_references(selection: dict[str, Any], project_id: str,
                          snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate the submitted reference scope against the exact DAW revision."""
+    expiry = selection.get("reference_expires_at_ms")
+    now = int(time.time() * 1000)
+    if type(expiry) is not int or not now < expiry <= now + 16 * 60_000:
+        raise ValueError("The attached MIDI references expired.")
     if not snapshot.get("state_digest") or snapshot["state_digest"] != selection.get("reference_revision"):
         raise ValueError("The project changed after attaching MIDI references.")
     clips = {clip["clip_id"]: clip for clip in snapshot.get("clips") or []}

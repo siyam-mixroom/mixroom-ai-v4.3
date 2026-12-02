@@ -320,6 +320,10 @@
             "playhead_beat": {
               "type": "number"
             },
+            "reference_expires_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
             "reference_revision": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"

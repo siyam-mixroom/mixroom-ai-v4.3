@@ -296,6 +296,7 @@ Map<String, dynamic>? aiAgentMessageSelection({
   double? playheadBeat,
   List<AiAgentMidiReference> references = const [],
   String? referenceRevision,
+  DateTime? referencesExpireAt,
 }) {
   final clips = <String>[];
   for (final id in clipIds) {
@@ -309,6 +310,7 @@ Map<String, dynamic>? aiAgentMessageSelection({
     if (references.isNotEmpty) ...{
       'references': references.map((reference) => reference.toJson()).toList(),
       'reference_revision': referenceRevision,
+      'reference_expires_at_ms': referencesExpireAt?.millisecondsSinceEpoch,
     },
     if (playheadBeat != null && playheadBeat.isFinite && playheadBeat >= 0)
       'playhead_beat': playheadBeat,

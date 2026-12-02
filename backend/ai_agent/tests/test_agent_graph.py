@@ -1202,7 +1202,7 @@ async def test_compose_selected_groove_and_unknown_reference(world):
     assert daw.project.clips["clip_drums_1"].notes == before
 
 
-@pytest.mark.parametrize("problem", [None, "stale", "deleted", "scope", "write_source"])
+@pytest.mark.parametrize("problem", [None, "stale", "deleted", "scope", "expired", "write_source"])
 async def test_typed_midi_reference_remains_read_only_and_revision_bound(world, problem):
     daw, _, open_bridge, _ = world
     source = daw.project.clips["clip_drums_1"]
@@ -1215,6 +1215,7 @@ async def test_typed_midi_reference_remains_read_only_and_revision_bound(world, 
     job = make_ctx(await open_bridge("bound-reference"), daw, model, "bound-reference", MemorySaver())
     job.payload["selection"] = {"clip_ids": ["different_selection"],
         "reference_revision": "old" if problem == "stale" else daw.project.state_digest(),
+        "reference_expires_at_ms": 0 if problem == "expired" else int(time.time() * 1000) + 60_000,
         "references": [{"clip_id": "deleted" if problem == "deleted" else "clip_drums_1",
                         "project_id": "different_project" if problem == "scope" else job.project_id,
                         "fingerprint": "b" * 64, "role": "drums", "read_only": True,
