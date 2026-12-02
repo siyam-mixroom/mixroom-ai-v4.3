@@ -31,7 +31,8 @@ void main() {
   const midiCapture = String.fromEnvironment('AI_AGENT_NATIVE_MIDI_CAPTURE');
   const hostedArtifacts = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARTIFACTS');
   const wholeSongFixture = String.fromEnvironment('AI_AGENT_WHOLE_SONG_FIXTURE');
-  final wholeSong = scenario == 'whole_song_peak';
+  final wholeSongFault = scenario == 'whole_song_fault';
+  final wholeSong = scenario == 'whole_song_peak' || wholeSongFault;
   final wholeSongProduction = scenario == 'whole_song_production';
   final shortProduction = switch (scenario) {
     'cinematic_native' => 'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
@@ -590,6 +591,16 @@ void main() {
           final original = editor.stateDigest;
           final before = editor.snapshot();
           final depth = before['undo_depth'] as int;
+          if (wholeSongFault) {
+            await editor.submit('Check the master with the candidate deadline shortened.')
+                .timeout(const Duration(seconds: 120));
+            expect(editor.stateDigest, original);
+            expect(editor.snapshot()['undo_depth'], depth);
+            expect(editor.snapshot()['waiting_for_ai_choice'], false);
+            final artifacts = Directory('${(await getTemporaryDirectory()).path}/ai-agent-waveforms-v1');
+            expect(await artifacts.list().toList(), isEmpty);
+            return;
+          }
           final approval = editor.submit('Refine the whole-song true peak.');
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true,
               timeout: const Duration(seconds: 120));
