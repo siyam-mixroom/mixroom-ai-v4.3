@@ -75,7 +75,7 @@ void main() {
   );
 
   testWidgets(
-    'reference import requires a single part and explicit selection',
+    'reference import stages one selected part on explicit approval',
     (tester) async {
       MidiImportOptions? result;
       await open(
@@ -87,7 +87,7 @@ void main() {
         TextButton,
         'Import as AI reference',
       );
-      expect(tester.widget<TextButton>(reference).onPressed, isNull);
+      expect(result, isNull);
       await tester.tap(find.widgetWithText(CheckboxListTile, 'Drums'));
       await tester.pumpAndSettle();
       expect(tester.widget<TextButton>(reference).onPressed, isNotNull);
@@ -97,6 +97,18 @@ void main() {
       expect(result?.prepareAiReference, true);
     },
   );
+
+  testWidgets('reference import stages multiple explicitly selected parts', (
+    tester,
+  ) async {
+    MidiImportOptions? result;
+    await open(tester, (value) => result = value, canPrepareAiReference: true);
+    expect(result, isNull);
+    await tester.tap(find.text('Import as AI reference'));
+    await tester.pumpAndSettle();
+    expect(result?.partIndices, [0, 1]);
+    expect(result?.prepareAiReference, true);
+  });
 
   testWidgets('discloses map limitations and cancellation returns no plan', (
     tester,

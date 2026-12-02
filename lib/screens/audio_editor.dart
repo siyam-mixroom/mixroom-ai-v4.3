@@ -90936,10 +90936,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       chatBar = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          InputChip(
-            label: Text(_midiReferenceDraft.length == 1
-                ? '1 MIDI reference' : '${_midiReferenceDraft.length} MIDI references'),
-            onDeleted: _isThinking ? null : _removeMidiReferenceDraft,
+          Material(
+            type: MaterialType.transparency,
+            child: InputChip(
+              label: Text(
+                _midiReferenceDraft.length == 1
+                    ? '1 MIDI reference'
+                    : '${_midiReferenceDraft.length} MIDI references',
+              ),
+              onDeleted: _isThinking ? null : _removeMidiReferenceDraft,
+            ),
           ),
           chatBar,
         ],
