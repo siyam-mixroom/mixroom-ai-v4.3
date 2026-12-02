@@ -241,6 +241,7 @@ _V21_REQUESTS = {
     "midi_bass_v21": "Bring the selected bass attacks closer to the kick without changing the pitches or the kick.",
     "midi_chord_v21": "Open up the crowded low chords with octave voicing while locking the bass voice.",
     "midi_register_v4": "Separate the piano chord register from the sustained pad. Keep the pad and bass voice fixed.",
+    "midi_register_late_v4": "Separate the piano chord register from the sustained pad in the later section. Keep the pad and bass voice fixed.",
 }
 _STALE_V21 = "Prepare a MIDI variation for the "
 
@@ -268,7 +269,7 @@ def _native_v21(tools, request):
     material = json.loads(tools["evaluate_midi"].content)
     assert material["ok"] and material["evaluated_parts"] == 1, material
     args: dict = {"clip_id": "midi_target"}
-    if request.startswith(_V21_REQUESTS["midi_register_v4"]):
+    if request.startswith((_V21_REQUESTS["midi_register_v4"], _V21_REQUESTS["midi_register_late_v4"])):
         args.update(objective="chord_voicing", editable=["octave"], voicing_goal="reference_register",
                     reference_clip_ids=["pad_reference"], preservation={"lock_bass_voice": True})
     elif request.startswith(_V21_REQUESTS["midi_bass_v21"]):
@@ -1433,7 +1434,9 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert evidence["decision"] == "verified_applied" and evidence["observed"]["render_range"][0] > 0
                 assert native_requests[run_id] == f"{_V21_REQUESTS[scenario]} Fixture {variant}."
                 assert evidence["search"]["render_attempts"] <= 4
-                if scenario == "midi_register_v4":
+                if scenario in {"midi_register_v4", "midi_register_late_v4"}:
+                    if scenario == "midi_register_late_v4":
+                        assert evidence["observed"]["render_range"][0] > 52
                     music = evidence["musical_evidence"]
                     assert music["criterion"] == "simultaneous_register_overlap_semitone_beats"
                     assert (music["baseline"], music["candidate"]) == (6., 0.)
