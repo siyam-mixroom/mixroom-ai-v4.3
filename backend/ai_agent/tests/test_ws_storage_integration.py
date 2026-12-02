@@ -960,6 +960,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     settings = get_settings()
     hosted = scenario == "hosted_acceptance"
     hosted_case = os.environ.get("AI_AGENT_NATIVE_HOSTED_CASE", "")
+    hosted_arm = os.environ.get("AI_AGENT_NATIVE_HOSTED_ARM", "") if hosted else ""
     hosted_cap = 0.0
     hosted_assets = None
     pilot = scenario in _V21_REQUESTS and os.environ.get("AI_AGENT_NATIVE_MIDI_PILOT") == "1"
@@ -973,9 +974,32 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             midi_capture = str(path)
         assert await asyncio.to_thread(lambda: path.is_dir() and not any(path.iterdir()))
     if hosted:
+        from ai_agent.composer import graph as composer_graph
+        from ai_agent.graphs.goal import graph as goal_graph
         from ai_agent.llm.registry import get_registry
 
         assert hosted_case in _HOSTED_REQUESTS
+        assert hosted_arm in {"", "v3", "v4_whole_song"}
+        if hosted_arm:
+            assert hosted_case in {"vlog", "cinematic", "house"}
+            assert settings.composer_provider in {"llm", "hybrid"}
+            hosted_details["comparison_arm"] = hosted_arm
+            planner = goal_graph.model_planner
+            writer = composer_graph._model_writer
+
+            async def capture_plan(request):
+                draft = await planner(request)
+                hosted_details.record_draft("plans", draft.model_dump(mode="json"))
+                return draft
+
+            async def capture_spec(brief, errors, manifest, *, usage=None):
+                draft = await writer(brief, errors, manifest, usage=usage)
+                hosted_details.record_draft("composition_specs", draft.model_dump(mode="json"),
+                                            brief_id=brief["brief_id"], role=brief["role"], repair=bool(errors))
+                return draft
+
+            monkeypatch.setattr(goal_graph, "model_planner", capture_plan)
+            monkeypatch.setattr(composer_graph, "_model_writer", capture_spec)
         hosted_cap = float(os.environ["AI_AGENT_NATIVE_HOSTED_MAX_USD"])
         assert math.isfinite(hosted_cap) and 0 < hosted_cap <= 1.0
         requested_budget = int(os.environ["AGENT_TOKEN_BUDGET"])
@@ -1001,9 +1025,9 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "whole_song_peak", "midi_stale_v21", *_V21_REQUESTS}
     if needs_waveform and (device != "macos" or not all(waveform_tools.values())):
         pytest.skip("requires macOS and explicit paths to the local waveform tools")
-    native_master_enabled = scenario in {"whole_song_peak", "whole_song_production"}
-    if native_master_enabled:
-        monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", True)
+    native_master_enabled = scenario in {"whole_song_peak", "whole_song_production"} or hosted_arm == "v4_whole_song"
+    if native_master_enabled or hosted_arm:
+        monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", native_master_enabled)
     whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario == "whole_song_peak" else ""
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
@@ -1234,7 +1258,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
                 *([f"--dart-define=AI_AGENT_HOSTED_CASE={hosted_case}",
                    f"--dart-define=AI_AGENT_HOSTED_REQUEST={_HOSTED_REQUESTS[hosted_case]}",
-                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARTIFACTS={hosted_assets}"] if hosted else []),
+                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARTIFACTS={hosted_assets}",
+                   f"--dart-define=AI_AGENT_NATIVE_HOSTED_ARM={hosted_arm}"] if hosted else []),
                 *([f"--dart-define={key}={value}" for key, value in waveform_tools.items()] if needs_waveform else []),
                 *([f"--dart-define=AI_AGENT_NATIVE_MIDI_CAPTURE={midi_capture}"] if midi_capture else []),
                 *(["--dart-define=AI_AGENT_WHOLE_SONG_PEAK=true", f"--dart-define=AI_AGENT_WHOLE_SONG_FIXTURE={whole_song_fixture}"]
@@ -1285,6 +1310,11 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
             assert calls and all(call["provider"] == "openai" for call in calls)
             assert hosted_details["run_status"] == "done"
             report = hosted_details
+            if hosted_arm:
+                report["production_provenance"] = production.get("music_evaluation")
+                report.save()
+                assert all(report.get("structured_drafts", {}).get(key) for key in ("plans", "composition_specs"))
+                assert hosted_assets and (hosted_assets / "listening-evidence" / "master.wav").is_file()
             if hosted_case in {"vlog", "cinematic"}:
                 target = 120 if hosted_case == "vlog" else 30
                 assert production.get("status") == "completed" and placement.get("complete"), report
@@ -1292,9 +1322,17 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert abs(placement["duration_seconds"] - target) <= tolerance, report
                 assert placement["verified_parts"] == placement["required_parts"] > 0, report
                 coverage = report["audio_coverage"] or {}
-                assert coverage.get("scope") == "contiguous_windows", report
-                assert len(coverage["windows"]) == coverage["audible_windows"] == coverage["expected_windows"] > 0, report
-                assert abs(coverage["rendered_seconds"] - target) <= tolerance, report
+                if hosted_arm == "v4_whole_song":
+                    assert coverage.get("scope") == "whole_song" and coverage.get("decision") in {
+                        "already_meets_ceiling", "verified_applied",
+                    }, report
+                    native = coverage.get("final") or coverage["baseline"]
+                    assert abs(native["frames"] / native["sample_rate"] - target) <= tolerance, report
+                    assert native["loudness"]["true_peak_dbtp"] <= -1., report
+                else:
+                    assert coverage.get("scope") == "contiguous_windows", report
+                    assert len(coverage["windows"]) == coverage["audible_windows"] == coverage["expected_windows"] > 0, report
+                    assert abs(coverage["rendered_seconds"] - target) <= tolerance, report
             elif hosted_case == "house":
                 assert production.get("status") == "completed" and placement.get("complete"), report
                 outcome = scoped_house.get(run_id, {"status": "unavailable", "reason": "scoped_capture_missing"})
@@ -1569,7 +1607,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 receipt_path = hosted_assets / "delivery-receipts.json"
                 receipt_path.write_text(json.dumps({"commands": command_receipts, "approvals": approval}, indent=2))
                 return {"native_log": artifact(capture),
-                        "captures": [artifact(path) for path in sorted(hosted_assets.iterdir()) if path.is_file()]}
+                        "captures": [artifact(path) for path in sorted(hosted_assets.rglob("*")) if path.is_file()]}
 
             async def retain_artifacts():
                 hosted_details["artifacts"] = await asyncio.to_thread(record_artifacts)

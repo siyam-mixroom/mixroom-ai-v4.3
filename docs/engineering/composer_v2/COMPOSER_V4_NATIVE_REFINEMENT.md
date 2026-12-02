@@ -20,7 +20,7 @@ The first complete macOS Flutter/JUCE/FastAPI/worker/PostgreSQL/Redis run used a
 | Native candidate | 5,760,000 | −18.1 LUFS | −1.1 dBTP |
 | Committed and rendered | 5,760,000 | −18.1 LUFS | −1.1 dBTP |
 
-Candidate and committed PCM hashes matched. The protected fingerprint matched the original, candidate and committed render. Undo restored the original state digest, clips, rows, groups and Undo depth. The first verified transaction was `e4374c46-f8e6-5dc4-a3ff-ba27ba719d54`. The draft adds durable fader readback plus stale approval and receipt replay assertions to that fixture.
+Candidate and committed PCM hashes matched. The protected fingerprint matched the original, candidate and committed render. Undo restored the original state digest, clips, rows, groups and Undo depth. The reconnect run stored durable receipt `ce83e31f-169c-52b0-8fa3-2717b4cf1948` with a −0.60 dB fader readback. It dropped the first receipt at the socket, replayed the same transaction without another edit, and rejected a later approval after the editor revision changed. The original PCM SHA-256 was `18ba9ba7fc24ffc82cf0ade4c58f88cea2c08b4b038fad88e2e4088ea3db8500`. The candidate and committed PCM SHA-256 was `4ddd791fa6fbf266e975008c939851b54d7c2a806bfbf901d30f77ea6931ed5f`.
 
 The named Flutter failure comparison remains the release regression check. The bundle uses the updated native fixture teardown from the [whole-song audio increment](COMPOSER_V4_WHOLE_SONG_AUDIO.md). Cloud-save test reliability is tracked separately in [draft #9](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/9).
 
@@ -40,6 +40,18 @@ uv run --locked --extra dev pytest -s -q \
 ```
 
 Use a full-mix project with a measured excess between −1.0 and −0.2 dBTP and a restorable editor state for the first fixture. The test creates its own copy. The second fixture creates a 120-second arrangement with a conservative initial master fader to exercise the production path's no-change decision.
+
+## Hosted comparison harness
+
+With separately authorized provider spend, the existing `hosted_acceptance` fixture accepts `AI_AGENT_NATIVE_HOSTED_ARM=v3` or `v4_whole_song` for the same vlog, cinematic or house request. Use one fresh report path for each run, the existing explicit `AI_AGENT_NATIVE_HOSTED_MAX_USD` cap, the same provider registry and the same token limit. The V3 arm runs the existing production configuration with the experimental native master analysis disabled. The V4 arm enables it. These arms isolate this increment on one checkout.
+
+The report records successful structured planner and Composer responses, each draft's hash and repair status, production candidate provenance, provider usage and duration, durable approvals and receipts, and native audio. The editor saves additional full-mix evidence for both arms. Keep these working files private. For completed arms with equivalent native timelines, create the blind listening packet locally.
+
+```sh
+uv run --locked --extra mix python -m ai_agent.evals.composer.quality_listening prepare-hosted   "$V3_REPORT" "$V4_REPORT" "$PRIVATE_PACKET"
+```
+
+The packet verifies the captured master fingerprints, matches playback levels and keeps the A/B mapping separate from the audience folder. It begins with zero listener ratings. The local test uses synthetic audio to verify matching and hash rejection. The actual hosted comparison remains pending budget authorization.
 
 ## Remaining acceptance
 

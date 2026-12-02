@@ -27,6 +27,7 @@ void main() {
   const scenario = String.fromEnvironment('AI_AGENT_NATIVE_SCENARIO');
   const hostedCase = String.fromEnvironment('AI_AGENT_HOSTED_CASE');
   const hostedRequest = String.fromEnvironment('AI_AGENT_HOSTED_REQUEST');
+  const hostedArm = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARM');
   const midiCapture = String.fromEnvironment('AI_AGENT_NATIVE_MIDI_CAPTURE');
   const hostedArtifacts = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARTIFACTS');
   const wholeSongFixture = String.fromEnvironment('AI_AGENT_WHOLE_SONG_FIXTURE');
@@ -391,10 +392,17 @@ void main() {
           var finished = false;
           final submission = editor.submit(hostedRequest).whenComplete(() => finished = true);
           final approve = () async {
+            var buildApproved = false;
             while (!finished) {
               final waiting = editor.snapshot()['waiting_for_ai_choice'] == true;
-              if (waiting && !refinementCase) {
+              if (waiting && !refinementCase && !buildApproved) {
                 await editor.submit('Build it');
+                buildApproved = true;
+                if (hostedArm != 'v4_whole_song') return;
+              } else if (waiting && hostedArm == 'v4_whole_song' &&
+                  _chatMessages(projectFile).any((message) => (message['text'] as String?)
+                      ?.startsWith('I rendered the whole song twice.') == true)) {
+                await editor.submit('Apply');
                 return;
               }
               if (waiting && refinementCase &&
@@ -409,6 +417,12 @@ void main() {
           await Future.wait([submission, approve]).timeout(const Duration(minutes: 7));
         });
         await tester.runAsync(() => recordHosted('after', editor.snapshot()));
+        if (hostedArm.isNotEmpty) {
+          await tester.runAsync(() => editor.captureComposerEvidence(
+            Directory('$hostedArtifacts/listening-evidence'),
+            cancelled: () => false,
+          ));
+        }
         if (refinementCase) {
           final before = (start['clips'] as List).cast<Map>();
           final after = (editor.snapshot()['clips'] as List).cast<Map>();
