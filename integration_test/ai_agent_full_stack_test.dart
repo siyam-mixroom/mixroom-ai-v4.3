@@ -31,6 +31,7 @@ void main() {
   const hostedArtifacts = String.fromEnvironment('AI_AGENT_NATIVE_HOSTED_ARTIFACTS');
   const wholeSongFixture = String.fromEnvironment('AI_AGENT_WHOLE_SONG_FIXTURE');
   final wholeSong = scenario == 'whole_song_peak';
+  final wholeSongProduction = scenario == 'whole_song_production';
 
   final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21'}.contains(scenario);
   final regressionFixture = scenario == 'midi_stale_v21';
@@ -65,6 +66,12 @@ void main() {
       await location.writeAsString(directory.path);
     }
     final projectFile = File('${directory.path}/project.json');
+    if (wholeSongProduction) {
+      // Exercise the production path's no-change outcome with ample headroom.
+      final fixture = await ProjectManager.readProjectJson(directory);
+      (fixture['master'] as Map)['gain'] = 1.8;
+      await ProjectManager.writeProjectJson(directory, fixture);
+    }
     final cancelBeforeVerification = Completer<void>();
     final verificationPaused = Completer<void>();
     final approvalValidated = Completer<void>();
@@ -513,7 +520,7 @@ void main() {
         expect(editor.snapshot()['rows'], start['rows']);
         return;
       }
-      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range') {
+      if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range' || wholeSongProduction) {
         await tester.runAsync(() async {
           final production = editor.submit(
             scenario == 'vlog_pitch_range'

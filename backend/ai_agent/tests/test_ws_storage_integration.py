@@ -56,7 +56,7 @@ _WAVEFORM = "Measure the native piano mix."
 _TWO_MINUTES = "make a 2minit long bg music for my youtube video"
 _VLOG = "make a nice 2m bg music for my youtube vlog video"
 _TUBULAR_BELLS = "sfz.vsco_2_ce_1_1_0_tubularbells"
-_NATIVE_PRODUCTIONS = {"two_minutes", "vlog_pitch_range"}
+_NATIVE_PRODUCTIONS = {"two_minutes", "vlog_pitch_range", "whole_song_production"}
 _MIX_SCOPE_REQUESTS = {
     "Build the mixed fixture group.": "setup",
     "Adjust the MIDI instrument balance.": "row",
@@ -941,7 +941,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
 @pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak",
-                                     "two_minutes", "vlog_pitch_range", "mix_scopes", "phrase_refinement", "whole_song_peak", "hosted_acceptance",
+                                     "two_minutes", "vlog_pitch_range", "whole_song_production", "mix_scopes", "phrase_refinement", "whole_song_peak", "hosted_acceptance",
                                      *_V21_REQUESTS, "midi_stale_v21"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     if scenario == "hosted_acceptance":
@@ -1001,7 +1001,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
     needs_waveform = hosted or scenario in _NATIVE_PRODUCTIONS | {"waveform", "peak", "phrase_refinement", "whole_song_peak", "midi_stale_v21", *_V21_REQUESTS}
     if needs_waveform and (device != "macos" or not all(waveform_tools.values())):
         pytest.skip("requires macOS and explicit paths to the local waveform tools")
-    if scenario == "whole_song_peak":
+    native_master_enabled = scenario in {"whole_song_peak", "whole_song_production"}
+    if native_master_enabled:
         monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", True)
     whole_song_fixture = os.environ.get("AI_AGENT_WHOLE_SONG_FIXTURE", "") if scenario == "whole_song_peak" else ""
     hosts = {"localhost", "127.0.0.1", "::1"}
@@ -1237,7 +1238,7 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 *([f"--dart-define={key}={value}" for key, value in waveform_tools.items()] if needs_waveform else []),
                 *([f"--dart-define=AI_AGENT_NATIVE_MIDI_CAPTURE={midi_capture}"] if midi_capture else []),
                 *(["--dart-define=AI_AGENT_WHOLE_SONG_PEAK=true", f"--dart-define=AI_AGENT_WHOLE_SONG_FIXTURE={whole_song_fixture}"]
-                  if scenario == "whole_song_peak" else []),
+                  if native_master_enabled else []),
                 *(["--dart-define=AI_AGENT_NATIVE_MIDI_PILOT=true"] if pilot else []),
                 *([f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=terminate"]
                   if scenario == "restart" else []),
@@ -1464,6 +1465,17 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 print("Song blueprint selection:", [(part["section"], part["role"], part["provider"], part["attempts"])
                                                      for part in music["parts"]])
             audio = result["audio_verification"]
+            if scenario == "whole_song_production":
+                assert audio["scope"] == "whole_song" and audio["decision"] == "already_meets_ceiling", audio
+                baseline = audio["baseline"]
+                assert baseline["range_beats"] == [0., 240.] and baseline["frames"] == 5_760_000
+                assert baseline["render_config"] == "juce_whole_song_master_pcm16_v1"
+                assert baseline["loudness"]["true_peak_dbtp"] <= -1.
+                async with db.session() as session:
+                    finished = await session.get(Run, run_id)
+                    assert finished and finished.terminal_frame and "The whole master measured" in finished.terminal_frame["text"]
+                print("Two-minute production native master:", json.dumps({"placement": placement, "audio": audio}))
+                return
             assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 120 and audio["audible_windows"] == 4, audio
             assert all(window["loudness"]["true_peak_dbtp"] <= -1.0 for window in audio["windows"]), audio
             assert audio["highest_true_peak_dbtp"] == max(window["loudness"]["true_peak_dbtp"] for window in audio["windows"])

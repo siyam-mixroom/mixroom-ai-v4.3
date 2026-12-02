@@ -519,14 +519,18 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
         proof["decision"] = "applied_readback_unavailable"
     if verified:
         levels = proof["final"]["loudness"]
-        text = (f"I applied and verified the master gain at {levels['true_peak_dbtp']:.1f} dBTP "
+        lead = "I built the arrangement and verified the master gain" if pending.get("production_peak") else "I applied and verified the master gain"
+        text = (f"{lead} at {levels['true_peak_dbtp']:.1f} dBTP "
                 f"and {levels['integrated_lufs']:.1f} LUFS. The edit is available in Undo.")
     else:
         text = "The master gain was saved. The final native render could not verify the approved comparison. Review the result before keeping it."
     payload = {"ok": verified, "applied": True, "verified": verified, **proof,
                "baseline": pending["whole_song_trial"]["baseline"], "candidate": pending["whole_song_trial"]["candidate"],
                "receipt_ids": [receipt.get("command_id") for receipt in applied["receipts"]], "message": text}
-    return {**applied, "messages": _answer_calls(calls, payload), "stop": True, "result_text": text, "whole_song_verified": verified}
+    return {**applied, "messages": _answer_calls(calls, payload), "stop": True, "result_text": text,
+            "whole_song_verification": {"scope": "whole_song", **{name: payload[name] for name in (
+                "applied", "verified", "decision", "baseline", "candidate", "receipt_ids")},
+                **({"final": proof["final"]} if "final" in proof else {})}}
 
 
 async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
@@ -952,9 +956,12 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         **({"stop": True, "result_text": applied["result_text"]} if applied.get("stop") else {}),
         **({"midi_refinement_outcome": applied["midi_refinement_outcome"]} if applied.get("midi_refinement_outcome") else {}),
     }
-    if pending.get("whole_song_trial") and pending.get("production_peak") and applied.get("whole_song_verified"):
-        update["production_outcome"] = {**(state.get("production_outcome") or {}), "status": "completed",
-                                        "verified_revision": applied.get("revision_after")}
+    if pending.get("production_peak") and (verification := applied.get("whole_song_verification")):
+        update["production_outcome"] = {
+            **(state.get("production_outcome") or {}),
+            "audio_verification": verification,
+            **({"status": "completed", "verified_revision": applied["revision_after"]} if verification["verified"] else {}),
+        }
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
