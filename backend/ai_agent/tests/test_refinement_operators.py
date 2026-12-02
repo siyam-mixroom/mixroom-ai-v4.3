@@ -155,3 +155,17 @@ def test_register_separation_requires_simultaneous_pitch_conflicts_and_keeps_cho
     assert not apply(notes, "chord_voicing", ["octave"], references=((47, 0., 2.), (59, 0., 2.)), **request)[0]
     with pytest.raises(ValidationError, match="pitched reference"):
         apply(notes, "chord_voicing", ["octave"], voicing_goal="reference_register")
+
+
+def test_register_separation_uses_relative_fader_gain_with_seventh_chords():
+    notes = canonical_notes([
+        *chord_data(), event(62, 0., 2.), event(56, 4., 2.),
+    ])
+    choices, _ = apply(notes, "chord_voicing", ["octave"], voicing_goal="reference_register",
+                       reference_clip_ids=["pad"], references=((47, 0., 2., .5),),
+                       preservation={"lock_bass_voice": True, "lock_top_voice": True})
+    chosen, = choices
+    assert (chosen.before, chosen.after) == (3., 0.)
+    changed, = chosen.changed
+    assert notes[changed].pitch == 47 and chosen.notes[changed].pitch == 59
+    assert sorted(note.pitch % 12 for note in chosen.notes) == sorted(note.pitch % 12 for note in notes)
