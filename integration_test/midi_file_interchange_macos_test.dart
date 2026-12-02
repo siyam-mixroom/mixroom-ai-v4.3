@@ -112,8 +112,6 @@ void main() {
         final picker = _MidiTestPicker();
         FilePicker.platform = picker;
         addTearDown(() => FilePicker.platform = previousPicker);
-        final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
 
         const parts = [
           ('Piano', 1, 0, 60),
@@ -185,13 +183,21 @@ void main() {
           const ValueKey<String>('editor_add_action_import_midi'),
         );
         Future<void> chooseImport() async {
-          await _waitFor(tester, () => add.hitTestable().evaluate().isNotEmpty);
-          await tester.tap(add.hitTestable().first);
-          await _waitFor(
-            tester,
-            () => import.hitTestable().evaluate().isNotEmpty,
-          );
-          await tester.tap(import);
+          final semantics = tester.ensureSemantics();
+          try {
+            await _waitFor(
+              tester,
+              () => add.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(add.hitTestable().first);
+            await _waitFor(
+              tester,
+              () => import.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(import);
+          } finally {
+            semantics.dispose();
+          }
         }
 
         await chooseImport();
