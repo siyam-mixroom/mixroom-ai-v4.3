@@ -34,7 +34,9 @@ void main() {
   final wholeSong = scenario == 'whole_song_peak' || wholeSongFault;
   final wholeSongProductionTrim = scenario == 'whole_song_production_trim';
   final wholeSongProduction = scenario == 'whole_song_production' || wholeSongProductionTrim;
+  final harmonicProduction = scenario == 'harmonic_production';
   final shortProduction = switch (scenario) {
+    'harmonic_production' => 'Create a 30-second cinematic piano cue with a gentle ending and check its harmony.',
     'cinematic_native' || 'whole_song_production_trim' =>
         'Create a 30-second cinematic piano and soft pad cue with a gentle ending.',
     'house_native' => 'Create a 30-second house loop with an audible bassline and drums.',
@@ -410,7 +412,8 @@ void main() {
                 if (hostedArm != 'v4_whole_song') return;
               } else if (waiting && hostedArm == 'v4_whole_song' &&
                   _chatMessages(projectFile).any((message) => (message['text'] as String?)
-                      ?.startsWith('I rendered the whole song twice.') == true)) {
+                      ?.startsWith('I rendered the whole song twice.') == true ||
+                      (message['text'] as String?)?.startsWith('Apply the compared MIDI variation?') == true)) {
                 await editor.submit('Apply');
                 return;
               }
@@ -564,6 +567,7 @@ void main() {
       if (scenario == 'two_minutes' || scenario == 'vlog_pitch_range' || wholeSongProduction || shortProduction != null) {
         String? reviewedMasterRevision;
         int? reviewedUndoDepth;
+        Map<String, dynamic>? beforeRepair;
         await tester.runAsync(() async {
           var productionEnded = false;
           final production = editor.submit(
@@ -573,15 +577,16 @@ void main() {
           ).whenComplete(() => productionEnded = true);
           await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
           await editor.submit('Build it');
-          if (wholeSongProductionTrim) {
+          if (wholeSongProductionTrim || harmonicProduction) {
             bool reviewingMaster() => editor.snapshot()['waiting_for_ai_choice'] == true &&
                 _chatMessages(projectFile).any((message) => (message['text'] as String?)
-                    ?.startsWith('I rendered the whole song twice.') == true);
+                    ?.startsWith(harmonicProduction ? 'Apply the compared MIDI variation?' : 'I rendered the whole song twice.') == true);
             await _waitFor(() => productionEnded || reviewingMaster(), timeout: const Duration(minutes: 3));
             expect(reviewingMaster(), isTrue,
                 reason: _chatMessages(projectFile).map((message) => message['text']).join(' | '));
             reviewedMasterRevision = editor.stateDigest;
             reviewedUndoDepth = editor.snapshot()['undo_depth'] as int;
+            beforeRepair = editor.snapshot();
             await editor.submit('Apply');
           }
           await production.timeout(const Duration(minutes: 3));
@@ -590,6 +595,8 @@ void main() {
         final clips = (finished['clips'] as List).cast<Map>();
         if (shortProduction == null) {
           expect(clips, hasLength(24));
+        } else if (harmonicProduction) {
+          expect(clips, hasLength(8));
         } else {
           expect(clips.length, greaterThanOrEqualTo(10));
         }
@@ -610,8 +617,27 @@ void main() {
         expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(clips.length));
         expect(finished['undo_depth'], greaterThan(undoDepth));
         await tester.runAsync(() async {
-          if (wholeSongProductionTrim) {
+          if (wholeSongProductionTrim || harmonicProduction) {
             expect(finished['undo_depth'], reviewedUndoDepth! + 1);
+            if (harmonicProduction) {
+              final before = (beforeRepair!['clips'] as List).cast<Map>();
+              final pairs = [
+                for (final previous in before)
+                  (previous, clips.singleWhere((clip) => clip['clip_id'] == previous['clip_id'])),
+              ];
+              final changed = pairs.where((pair) =>
+                  jsonEncode(pair.$1['midi_notes']) != jsonEncode(pair.$2['midi_notes'])).single;
+              final oldNotes = (changed.$1['midi_notes'] as List).cast<Map>();
+              final newNotes = (changed.$2['midi_notes'] as List).cast<Map>();
+              expect(oldNotes.length, newNotes.length);
+              expect([
+                for (var index = 0; index < oldNotes.length; index++)
+                  if (oldNotes[index]['pitch'] != newNotes[index]['pitch']) index,
+              ], hasLength(1));
+              for (var index = 0; index < oldNotes.length; index++) {
+                expect(Map.of(oldNotes[index])..remove('pitch'), Map.of(newNotes[index])..remove('pitch'));
+              }
+            }
             expect(editor.stateDigest, isNot(reviewedMasterRevision));
             await editor.undo();
             expect(editor.stateDigest, reviewedMasterRevision);
