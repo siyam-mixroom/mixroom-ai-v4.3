@@ -595,6 +595,8 @@ void main() {
         final clips = (finished['clips'] as List).cast<Map>();
         if (shortProduction == null) {
           expect(clips, hasLength(24));
+        } else if (harmonicProduction) {
+          expect(clips, hasLength(8));
         } else {
           expect(clips.length, greaterThanOrEqualTo(10));
         }

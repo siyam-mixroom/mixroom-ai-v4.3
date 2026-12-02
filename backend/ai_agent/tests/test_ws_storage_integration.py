@@ -134,11 +134,10 @@ def _two_minute_plan(request):
         for i, (name, function) in enumerate((("Intro", "intro"), ("Main", "verse"), ("Lift", "other"), ("Ending", "outro"))):
             section_roles = roles if i in {1, 2} or house else roles[:2]
             if request.user_text == _HARMONIC_CUE:
-                section_roles = ("chords", "pad", "melody") if i in {0, 1, 2} else ("chords", "pad")
+                section_roles = ("chords", "melody")
             parts = [{"role": role, "row_name": role.title(), "density": "medium",
                       **({"reuse_from_section": "Main"} if i > 1 else {}),
-                      **({"instrument_hint": "Soft Pad" if role == "pad" else "Upright Piano"}
-                         if request.user_text == _HARMONIC_CUE else {})} for role in section_roles]
+                      **({"instrument_hint": "Upright Piano"} if request.user_text == _HARMONIC_CUE else {})} for role in section_roles]
             sections.append({"name": name, "function": function, "start_bar": 1 + 4 * i, "length_bars": lengths[i],
                              "energy": (.66 if house else .4) - .08 * (i == 3), "density": "medium",
                              "parts": parts, "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}})
@@ -1183,6 +1182,8 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
         active_turn_ms[ctx.run_id] = active_turn_ms.get(ctx.run_id, 0) + round((time.monotonic() - started) * 1000)
         if production := (outcome.details or {}).get("production"):
             production_outcomes[ctx.run_id] = production
+            if scenario == "harmonic_production":
+                print("Harmonic production review:", json.dumps((production.get("audio_verification") or {}).get("harmonic_review")))
             if scenario == "house_native" and production.get("status") == "completed":
                 scoped_house[ctx.run_id] = await measure_house(ctx.bridge, production["arrangement_verification"])
         if refinement := (outcome.details or {}).get("midi_refinement"):
