@@ -85,7 +85,7 @@ It uses disposable volumes, a fixture-only CA and local fixture credentials. It 
 
 - Python 3.12 backend suite with PostgreSQL and two Redis containers. 507 passed, 24 skipped and 13 subtests passed. The existing replica promotion test exercised durable approval recovery and rejected stale run ownership. The skips require native Flutter or live provider credentials.
 - Existing App API auth, native login, and entitlement tests. 49 passed and five subtests passed.
-- Ruff, Pyright with zero errors or warnings, both infrastructure templates under `cfn-lint`, the V4 contracts and client generator, and documentation, genre and pattern validation passed. Alembic upgraded disposable PostgreSQL to revision `0009`.
+- Ruff, Pyright with zero errors or warnings, both infrastructure templates under `cfn-lint`, Actionlint and ShellCheck, the V4 contracts and client generator, and documentation, genre and pattern validation passed. Alembic upgraded disposable PostgreSQL to revision `0009`.
 - The AMD64 production image ran as UID 10001. The disposable Compose fixture passed. Grype found no fixable High or Critical vulnerabilities under the release gate and reported lower-severity findings. The local WSS probe used a fixture CA and local credentials.
 - The workflow, public certificate, DynamoDB calls, encrypted S3 upload, AWS SSM dispatch, actual dev login and digest rollback still require a live authorized staging environment. No AWS resources were changed and no provider inference was used.
 

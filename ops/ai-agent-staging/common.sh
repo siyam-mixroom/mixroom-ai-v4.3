@@ -21,8 +21,7 @@ load_host() {
         case $key in
             ''|'#'*) continue ;;
             AWS_REGION|STAGING_DOMAIN|TESTER_CIDRS|ACME_EMAIL|ECR_REPOSITORY|ARTIFACT_BUCKET|BACKUP_BUCKET|RUNTIME_SECRET_ARN|APP_AUTH_SECRET_ARN|SMOKE_SECRET_ARN|POSTGRES_IMAGE|REDIS_IMAGE|CADDY_IMAGE|APP_API_STAGE_APPROVED|AUTH_ACCOUNTS_TABLE|AUTH_SESSIONS_TABLE|APP_API_BASE_URL|APP_AUTH_ISSUER|APP_AUTH_AUDIENCE|AGENT_BUDGET_USD|AGENT_TOKEN_BUDGET)
-                printf -v "$key" '%s' "$value"
-                export "$key"
+                export "$key=$value"
                 ;;
             *) fail "Unexpected key in host.env" ;;
         esac
