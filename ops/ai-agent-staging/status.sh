@@ -7,10 +7,10 @@ healthy=0
 current=$(state_get .current)
 if [[ -n $current && ! -e "$STAGING_CONTROL/draining" ]]; then
     select_release "$current"
-    if compose ps --format json gateway worker postgres redis caddy |
+    if compose ps --format json gateway worker postgres redis |
         jq -e -s 'map(if type == "array" then .[] else . end) as $s |
-             ($s | length) == 6 and
-             all($s[]; .State == "running" and (if .Service == "caddy" then true else .Health == "healthy" end))' >/dev/null; then
+             ($s | length) == 5 and
+             all($s[]; .State == "running" and .Health == "healthy")' >/dev/null; then
         healthy=1
     fi
 fi

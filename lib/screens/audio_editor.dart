@@ -86448,8 +86448,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     unawaited(journal.prune().catchError((Object _) {}));
     final session = AiAgentSession(
       url: LlmConfig.aiAgentBaseUrl.trim(),
-      tokenProvider: auth.getIdTokenOrNull,
-      refreshTokenProvider: auth.refreshIdTokenOrNull,
+      apiGateway: LlmConfig.aiAgentApiGateway,
+      tokenProvider: LlmConfig.aiAgentApiGateway
+          ? auth.getAccessTokenOrNull
+          : auth.getIdTokenOrNull,
+      refreshTokenProvider: LlmConfig.aiAgentApiGateway
+          ? auth.refreshAccessTokenOrNull
+          : auth.refreshIdTokenOrNull,
       stateDigestProvider: _freshAiV3StateFingerprint,
       accountScope: auth.signedInUser?.userId ?? '',
       journal: journal,

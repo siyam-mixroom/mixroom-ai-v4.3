@@ -29,15 +29,14 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli contai
 systemctl enable --now docker
 docker compose version --short | python3 -c 'import re,sys; v = re.match(r"v?(\d+)\.(\d+)",sys.stdin.read().strip()); sys.exit(0 if v and tuple(map(int,v.groups())) >= (2,33) else 1)'
 
-# Caddy needs public egress for ACME but has no use for the instance profile.
-# Docker owns the forwarding chains, so reinstall this rule after Docker starts.
+# Docker forwards IPv6 traffic from the egress bridge. Keep AWS router
+# advertisements active on the host after enabling Docker forwarding.
+cat >/etc/sysctl.d/75-mixroom-staging-ipv6.conf <<'SYSCTL'
+net.ipv6.conf.all.accept_ra=2
+net.ipv6.conf.default.accept_ra=2
+SYSCTL
+sysctl -p /etc/sysctl.d/75-mixroom-staging-ipv6.conf >/dev/null
 install -d -m 0755 /etc/systemd/system/docker.service.d
-cat >/etc/systemd/system/docker.service.d/mixroom-staging.conf <<'SYSTEMD'
-[Service]
-ExecStartPost=/bin/sh -ec '/usr/sbin/iptables -w -C DOCKER-USER -i mixstg-edge -d 169.254.169.254/32 -j DROP || /usr/sbin/iptables -w -I DOCKER-USER 1 -i mixstg-edge -d 169.254.169.254/32 -j DROP'
-SYSTEMD
-/usr/sbin/iptables -w -C DOCKER-USER -i mixstg-edge -d 169.254.169.254/32 -j DROP ||
-    /usr/sbin/iptables -w -I DOCKER-USER 1 -i mixstg-edge -d 169.254.169.254/32 -j DROP
 
 install -d -m 0700 "$config" "$root" "$state" "$root/releases" /opt/mixroom-ai-staging
 install -d -m 0755 "$STAGING_CONTROL"
@@ -55,6 +54,7 @@ fi
 cat >/etc/systemd/system/mixroom-ai-staging-runtime.service <<'SYSTEMD'
 [Unit]
 Description=Restore protected Mixroom staging runtime configuration
+ConditionPathExists=/srv/mixroom-ai-staging/state/releases.json
 Wants=network-online.target
 After=network-online.target
 Before=docker.service
@@ -72,6 +72,7 @@ SYSTEMD
 cat >/etc/systemd/system/mixroom-ai-staging-backup.service <<'SYSTEMD'
 [Unit]
 Description=Back up staging PostgreSQL
+ConditionPathExists=/srv/mixroom-ai-staging/state/releases.json
 After=docker.service
 
 [Service]
@@ -93,6 +94,7 @@ SYSTEMD
 cat >/etc/systemd/system/mixroom-ai-staging-status.service <<'SYSTEMD'
 [Unit]
 Description=Publish staging storage and availability metrics
+ConditionPathExists=/srv/mixroom-ai-staging/state/releases.json
 After=docker.service
 
 [Service]

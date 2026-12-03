@@ -9,8 +9,10 @@ refresh_runtime() (
     inputs=$(mktemp -d "$STAGING_CONFIG/input.XXXXXX")
     trap 'rm -rf -- "$inputs"' EXIT
     secret_string "$RUNTIME_SECRET_ARN" >"$inputs/runtime"
-    secret_string "$APP_AUTH_SECRET_ARN" >"$inputs/signing"
-    python3 "$(dirname "${BASH_SOURCE[0]}")/runtime-env.py" "$inputs/runtime" "$inputs/signing"
+    aws ssm get-parameter --name /mixroom/dev/app-auth --with-decryption \
+        --query Parameter.Value --output text >"$inputs/signing"
+    secret_string "$BRIDGE_SECRET_ARN" >"$inputs/bridge"
+    python3 "$(dirname "${BASH_SOURCE[0]}")/runtime-env.py" "$inputs/runtime" "$inputs/signing" "$inputs/bridge"
 )
 
 if [[ ${1:-} = --runtime-env && $# = 1 ]]; then
@@ -55,7 +57,6 @@ import sys
 import tarfile
 
 allowed = {
-    "backend/ai_agent/Caddyfile.staging",
     "backend/ai_agent/docker-compose.staging.yml",
     "backend/ai_agent/staging-smoke.py",
 }
@@ -72,16 +73,14 @@ if [[ -d $target ]]; then
 else
     mv "$temporary/unpacked" "$target"
 fi
-# Bind-mounted smoke and Caddy files are readable by their non-root processes.
 chmod 0644 "$target/backend/ai_agent/"*
 select_release "$next"
 aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPOSITORY%%/*}" >/dev/null
 compose --profile ops pull
-for image in "$APP_IMAGE" "$POSTGRES_IMAGE" "$REDIS_IMAGE" "$CADDY_IMAGE"; do
+for image in "$APP_IMAGE" "$POSTGRES_IMAGE" "$REDIS_IMAGE"; do
     [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image") = linux/amd64 ]] ||
         fail "Staging images must be linux/amd64"
 done
-compose run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 compose --profile ops run --rm --no-deps -T maintenance python -c '
 from ai_agent.llm.registry import ModelRegistry
 registry = ModelRegistry.from_settings()

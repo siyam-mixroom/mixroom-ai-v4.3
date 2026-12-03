@@ -8,6 +8,7 @@ readonly state="$root/state"
 export STAGING_CONFIG=/run/mixroom-ai-staging STAGING_CONTROL="$root/control"
 export STAGING_POSTGRES_INIT="$config/postgres-init.sql"
 export AWS_PAGER="" AWS_RETRY_MODE=standard AWS_MAX_ATTEMPTS=4
+export AWS_USE_DUALSTACK_ENDPOINT=true
 export AWS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -20,37 +21,34 @@ load_host() {
     while IFS='=' read -r key value || [[ -n "$key" ]]; do
         case $key in
             ''|'#'*) continue ;;
-            AWS_REGION|STAGING_DOMAIN|TESTER_CIDRS|ACME_EMAIL|ECR_REPOSITORY|ARTIFACT_BUCKET|BACKUP_BUCKET|RUNTIME_SECRET_ARN|APP_AUTH_SECRET_ARN|SMOKE_SECRET_ARN|POSTGRES_IMAGE|REDIS_IMAGE|CADDY_IMAGE|APP_API_STAGE_APPROVED|AUTH_ACCOUNTS_TABLE|AUTH_SESSIONS_TABLE|APP_API_BASE_URL|APP_AUTH_ISSUER|APP_AUTH_AUDIENCE|AGENT_BUDGET_USD|AGENT_TOKEN_BUDGET)
+            AWS_REGION|STAGING_GATEWAY_BIND|STAGING_SOCKET_URL|BRIDGE_SECRET_ARN|SMOKE_SECRET_ARN|ECR_REPOSITORY|ARTIFACT_BUCKET|BACKUP_BUCKET|RUNTIME_SECRET_ARN|POSTGRES_IMAGE|REDIS_IMAGE|APP_API_STAGE_APPROVED|AUTH_ACCOUNTS_TABLE|AUTH_SESSIONS_TABLE|APP_API_BASE_URL|APP_AUTH_ISSUER|APP_AUTH_AUDIENCE|AGENT_BUDGET_USD|AGENT_TOKEN_BUDGET)
                 export "$key=$value"
                 ;;
             *) fail "Unexpected key in host.env" ;;
         esac
     done < "$config/host.env"
 
-    [[ ${AWS_REGION:-} = ap-northeast-2 && ${STAGING_DOMAIN:-} = ai-dev.mixroom.ai ]] || fail "Invalid staging region or hostname"
+    [[ ${AWS_REGION:-} = ap-northeast-2 && ${STAGING_GATEWAY_BIND:-} = 10.85.0.10 ]] || fail "Invalid private staging host"
+    [[ ${STAGING_SOCKET_URL:-} =~ ^wss://[a-z0-9]+\.execute-api\.ap-northeast-2\.amazonaws\.com/staging$ ]] || fail "Use the dedicated staging socket"
     [[ ${APP_API_STAGE_APPROVED:-} = yes ]] || fail "Verify the isolated App API first"
-    [[ ${ECR_REPOSITORY:-} =~ ^[0-9]{12}\.dkr\.ecr\.ap-northeast-2\.amazonaws\.com/mixroom-ai-agent-staging$ ]] || fail "Use the staging ECR repository"
+    [[ ${ECR_REPOSITORY:-} =~ ^[0-9]{12}\.dkr-ecr\.ap-northeast-2\.on\.aws/mixroom-ai-agent-staging$ ]] || fail "Use the staging ECR repository"
     [[ ${ARTIFACT_BUCKET:-} =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ && ${BACKUP_BUCKET:-} =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ && $ARTIFACT_BUCKET != "$BACKUP_BUCKET" ]] || fail "Set the separate staging buckets"
     local secret
-    for secret in "${RUNTIME_SECRET_ARN:-}" "${APP_AUTH_SECRET_ARN:-}" "${SMOKE_SECRET_ARN:-}"; do
+    for secret in "${RUNTIME_SECRET_ARN:-}" "${BRIDGE_SECRET_ARN:-}" "${SMOKE_SECRET_ARN:-}"; do
         [[ $secret =~ ^arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[A-Za-z0-9/_+=.@-]+$ ]] || fail "Use approved staging secret ARNs"
     done
-    [[ $RUNTIME_SECRET_ARN != "$SMOKE_SECRET_ARN" && $RUNTIME_SECRET_ARN != "$APP_AUTH_SECRET_ARN" && $SMOKE_SECRET_ARN != "$APP_AUTH_SECRET_ARN" ]] || fail "Use a separate smoke credential"
-    [[ $POSTGRES_IMAGE =~ ^(docker\.io/)?pgvector/pgvector@sha256:[a-f0-9]{64}$ &&
-       $REDIS_IMAGE =~ ^(docker\.io/library/)?redis@sha256:[a-f0-9]{64}$ &&
-       $CADDY_IMAGE =~ ^(docker\.io/library/)?caddy@sha256:[a-f0-9]{64}$ ]] || fail "Pin all infrastructure images by digest"
+    [[ $RUNTIME_SECRET_ARN != "$BRIDGE_SECRET_ARN" ]] || fail "Use a separate bridge credential"
+    for image in "$POSTGRES_IMAGE" "$REDIS_IMAGE"; do
+        [[ $image = "$ECR_REPOSITORY"@sha256:* && ${image##*@sha256:} =~ ^[a-f0-9]{64}$ ]] ||
+            fail "Use mirrored infrastructure image digests from the staging repository"
+    done
     python3 - <<'PY'
-import ipaddress
 import os
 import re
 from urllib.parse import urlsplit
 
 try:
     values = os.environ
-    cidrs = values["TESTER_CIDRS"].split()
-    nets = [ipaddress.IPv4Network(cidr) for cidr in cidrs]
-    if not nets or any(net.prefixlen < 24 for net in nets):
-        raise ValueError
     url = urlsplit(values["APP_API_BASE_URL"])
     if (url.scheme != "https" or not url.hostname or url.netloc != url.hostname
             or url.query or url.fragment or url.hostname in {
@@ -59,15 +57,13 @@ try:
             } or url.path.strip("/").lower() in {"prod", "production"}
             or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)?/?", url.path)):
         raise ValueError
-    if not re.fullmatch(r"[^\s@{}]+@[^\s@{}]+\.[^\s@{}]+", values["ACME_EMAIL"]):
-        raise ValueError
     for key in ("AUTH_ACCOUNTS_TABLE", "AUTH_SESSIONS_TABLE", "APP_AUTH_ISSUER", "APP_AUTH_AUDIENCE"):
         if not re.fullmatch(r"[A-Za-z0-9_.:/-]+", values[key]):
             raise ValueError
     if values["AUTH_ACCOUNTS_TABLE"] == values["AUTH_SESSIONS_TABLE"]:
         raise ValueError
 except (KeyError, ValueError):
-    raise SystemExit("Invalid staging tester, App API or ACME configuration") from None
+    raise SystemExit("Invalid staging App API configuration") from None
 PY
 }
 
@@ -164,18 +160,11 @@ write_state() {
 }
 
 verify_release() {
-    local attempt
-    compose up -d --wait --wait-timeout 160 --scale worker=2 postgres redis gateway worker caddy || return 1
+    compose up -d --wait --wait-timeout 160 --scale worker=2 postgres redis gateway worker || return 1
     [[ $(compose ps -q worker | wc -l) -eq 2 ]] || return 1
-    for attempt in {1..12}; do
-        if compose --profile ops run --rm --no-deps -T smoke \
-            curl -fsS --max-time 8 --resolve "$STAGING_DOMAIN:443:127.0.0.1" "https://$STAGING_DOMAIN/readyz" >/dev/null; then
-            break
-        fi
-        (( attempt < 12 )) || return 1
-        sleep 5
-    done
-    secret_string "$SMOKE_SECRET_ARN" | compose --profile ops run --rm --no-deps -T smoke python /app/staging-smoke.py
+    compose exec -T gateway curl -fsS http://127.0.0.1:8000/readyz >/dev/null || return 1
+    secret_string "$SMOKE_SECRET_ARN" | compose --profile ops run --rm --no-deps -T maintenance \
+        python /app/staging-smoke.py "$APP_API_BASE_URL" "$STAGING_SOCKET_URL"
 }
 
 resume_verified() {

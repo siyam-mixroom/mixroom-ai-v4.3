@@ -42,6 +42,10 @@ if any(re.fullmatch(r"[A-Za-z0-9_-]+", value) is None for value in (admin_passwo
 database = f"ai_agent:{quote(app_password, safe='')}@postgres:5432/ai_agent"
 app = {
     "ENV": "staging",
+    "AWS_DEFAULT_REGION": os.environ["AWS_REGION"],
+    "AWS_USE_DUALSTACK_ENDPOINT": "true",
+    "APIGW_MANAGEMENT_URL": os.environ["STAGING_SOCKET_URL"].replace("wss://", "https://", 1),
+    "APIGW_BRIDGE_SECRET": Path(sys.argv[3]).read_text().strip(),
     "SESSION_STORE": "dynamo",
     "AWS_REGION": os.environ["AWS_REGION"],
     "APP_AUTH_SECRET": signing_key,

@@ -6,7 +6,7 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 config=$(mktemp -d "${TMPDIR:-/tmp}/mixroom-staging-verify.XXXXXX")
 project="mixroom-staging-verify-$$-$RANDOM"
 bridge="mstage$RANDOM"
-export STAGING_CONFIG="$config"
+export STAGING_CONFIG="$config" STAGING_ENABLE_IPV6=false
 export STAGING_CONTROL="$config/control"
 export STAGING_POSTGRES_INIT="$repo/backend/ai_agent/staging-postgres-init.sql"
 export STAGING_DOMAIN=ai-dev.mixroom.ai ACME_EMAIL=staging-test@example.invalid TESTER_CIDRS=192.0.2.10/32
@@ -56,13 +56,31 @@ PY
 chmod 0644 "$config/Caddyfile"
 cat >"$config/fixture.yml" <<YAML
 services:
-  caddy:
+  gateway:
     ports: !override []
+    networks:
+      proxy: {}
+  caddy:
+    image: $CADDY_IMAGE
+    platform: linux/amd64
+    environment:
+      STAGING_DOMAIN: $STAGING_DOMAIN
+      ACME_EMAIL: $ACME_EMAIL
+      TESTER_CIDRS: $TESTER_CIDRS
     volumes:
       - "$config/Caddyfile:/etc/caddy/Caddyfile:ro"
+      - caddydata:/data
+    networks: [proxy]
   smoke:
+    image: $APP_IMAGE
+    platform: linux/amd64
+    profiles: [ops]
+    network_mode: service:caddy
+    healthcheck: {disable: true}
     volumes:
       - "$config:/fixture:ro"
+volumes:
+  caddydata:
 networks:
   proxy:
     driver_opts:

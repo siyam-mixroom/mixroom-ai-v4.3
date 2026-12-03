@@ -34,6 +34,7 @@ x-app: &app
 services:
   gateway:
     <<: *app
+    ports: ["${STAGING_GATEWAY_BIND:-127.0.0.1}:8000:8000"]
     restart: unless-stopped
     environment:
       ROLE: gateway
@@ -41,7 +42,6 @@ services:
     volumes:
       - ${STAGING_CONTROL:?}:/run/mixroom-control:ro
     networks:
-      proxy: {}
       data: {}
       egress:
         gw_priority: 1
@@ -66,19 +66,9 @@ services:
 
   maintenance:
     <<: *app
-    profiles: [ops]
-    healthcheck:
-      disable: true
-
-  smoke:
-    <<: *app-container
-    profiles: [ops]
-    network_mode: service:caddy
-    environment:
-      APP_API_BASE_URL: ${APP_API_BASE_URL:?}
-      STAGING_DOMAIN: ${STAGING_DOMAIN:?}
     volumes:
       - ./staging-smoke.py:/app/staging-smoke.py:ro
+    profiles: [ops]
     healthcheck:
       disable: true
 
@@ -120,34 +110,12 @@ services:
       retries: 20
     stop_grace_period: 1m
 
-  caddy:
-    image: ${CADDY_IMAGE:?pin a Caddy image digest}
-    platform: linux/amd64
-    environment:
-      STAGING_DOMAIN: ${STAGING_DOMAIN:?}
-      TESTER_CIDRS: ${TESTER_CIDRS:?}
-      ACME_EMAIL: ${ACME_EMAIL:?}
-    ports:
-      - "0.0.0.0:80:80"
-      - "0.0.0.0:443:443"
-    volumes:
-      - ./Caddyfile.staging:/etc/caddy/Caddyfile:ro
-      - caddydata:/data
-      - caddyconfig:/config
-    networks: [proxy]
-    restart: unless-stopped
-    logging: *logs
-
 volumes:
   pgdata:
   redisdata:
-  caddydata:
-  caddyconfig:
 
 networks:
   data:
     internal: true
-  proxy:
-    driver_opts:
-      com.docker.network.bridge.name: mixstg-edge
-  egress: {}
+  egress:
+    enable_ipv6: ${STAGING_ENABLE_IPV6:-true}

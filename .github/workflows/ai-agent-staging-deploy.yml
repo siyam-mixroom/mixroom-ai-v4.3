@@ -144,7 +144,7 @@ jobs:
           [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
 
           bundle="$RUNNER_TEMP/mixroom-staging-release.tar.gz"
-          git archive "$GITHUB_SHA" backend/ai_agent/{docker-compose.staging.yml,Caddyfile.staging,staging-smoke.py} | gzip -n > "$bundle"
+          git archive "$GITHUB_SHA" backend/ai_agent/{docker-compose.staging.yml,staging-smoke.py} | gzip -n > "$bundle"
           checksum=$(sha256sum "$bundle" | cut -d' ' -f1)
           aws s3 cp --no-progress --only-show-errors "$bundle" "s3://$ARTIFACT_BUCKET/releases/$GITHUB_SHA/$checksum.tar.gz" --sse AES256
           parameters=$(jq -n --arg commit "$GITHUB_SHA" --arg digest "$digest" --arg bundle "$checksum" \

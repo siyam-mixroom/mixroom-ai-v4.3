@@ -1,21 +1,27 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Mixroom V4 disposable-account EC2 staging in Seoul
+Description: Mixroom V4 private EC2 and API Gateway WebSocket staging in Seoul
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: One private EC2 host receives authenticated API Gateway events from Lambda.
+    must: [Use dev App API identities, Keep EC2 without a public IPv4 address]
 Parameters:
-  VpcId:
-    Type: AWS::EC2::VPC::Id
-  PublicSubnetId:
-    Type: AWS::EC2::Subnet::Id
-    Description: Approved Seoul subnet with an existing internet gateway route
-  TesterCidr:
+  LambdaCodeKey:
     Type: String
-    AllowedPattern: '[0-9]{1,3}(\.[0-9]{1,3}){3}/(2[4-9]|3[0-2])'
-    Description: Approved tester VPN egress CIDR
+    Default: ''
+    AllowedPattern: '(?:bootstrap/[a-f0-9]{64}\.zip)?'
+    Description: Verified bridge package key in the stack artifact bucket
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: Verified Seoul zone offering t3.large
   UbuntuAmi:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
   GithubOidcProviderArn:
     Type: String
-    AllowedPattern: 'arn:aws:iam::[0-9]{12}:oidc-provider/token.actions.githubusercontent.com'
+    Default: ''
+    AllowedPattern: '(?:arn:aws:iam::[0-9]{12}:oidc-provider/token.actions.githubusercontent.com)?'
   AccountsTable:
     Type: String
     AllowedPattern: '[a-zA-Z0-9_.-]{3,255}'
@@ -26,16 +32,16 @@ Parameters:
     Description: Verified dev App API authentication sessions table
   RuntimeSecretArn:
     Type: String
-    AllowedPattern: 'arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+'
-  AppAuthSecretArn:
-    Type: String
-    AllowedPattern: 'arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+'
+    Default: ''
+    AllowedPattern: '(?:arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+)?'
   SmokeSecretArn:
     Type: String
-    AllowedPattern: 'arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+'
+    Default: ''
+    AllowedPattern: '(?:arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+)?'
   AlertEmail:
     Type: String
-    AllowedPattern: '[^ @]+@[^ @]+\.[^ @]+'
+    Default: ''
+    AllowedPattern: '(?:[^ @]+@[^ @]+\.[^ @]+)?'
   MonthlyBudgetUsd:
     Type: Number
     Default: 100
@@ -49,19 +55,68 @@ Rules:
     Assertions:
       - Assert: !Not [!Equals [!Ref AccountsTable, !Ref SessionsTable]]
         AssertDescription: Provide distinct dev App API accounts and sessions tables.
-      - Assert: !Not [!Equals [!Ref RuntimeSecretArn, !Ref SmokeSecretArn]]
-        AssertDescription: Provide separate staging runtime and smoke credentials.
-      - Assert: !Not [!Or [!Equals [!Ref AppAuthSecretArn, !Ref RuntimeSecretArn], !Equals [!Ref AppAuthSecretArn, !Ref SmokeSecretArn]]]
-        AssertDescription: Provide a dedicated signing secret for the dev App API.
+Conditions:
+  HasCode: !Not [!Equals [!Ref LambdaCodeKey, '']]
+  HasRuntimeSecret: !Not [!Equals [!Ref RuntimeSecretArn, '']]
+  HasSmokeSecret: !Not [!Equals [!Ref SmokeSecretArn, '']]
+  HasGithub: !Not [!Equals [!Ref GithubOidcProviderArn, '']]
+  HasAlerts: !Not [!Equals [!Ref AlertEmail, '']]
 Resources:
-  SecurityGroup:
+  StagingVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.85.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: mixroom-ai-agent-staging}]
+  StagingIpv6:
+    Type: AWS::EC2::VPCCidrBlock
+    Properties: {VpcId: !Ref StagingVpc, AmazonProvidedIpv6CidrBlock: true}
+  StagingSubnet:
+    Type: AWS::EC2::Subnet
+    DependsOn: StagingIpv6
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provide private IPv4 for Lambda and outbound IPv6 for vendor endpoints.
+        must: [Disable automatic public IPv4]
+    Properties:
+      VpcId: !Ref StagingVpc
+      AvailabilityZone: !Ref AvailabilityZone
+      CidrBlock: 10.85.0.0/26
+      Ipv6CidrBlock: !Select [0, !Cidr [!Select [0, !GetAtt StagingVpc.Ipv6CidrBlocks], 1, 64]]
+      AssignIpv6AddressOnCreation: true
+      MapPublicIpOnLaunch: false
+  EgressGateway:
+    Type: AWS::EC2::EgressOnlyInternetGateway
+    Properties: {VpcId: !Ref StagingVpc}
+  StagingRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref StagingVpc}
+  Ipv6Default:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref StagingRoutes
+      DestinationIpv6CidrBlock: ::/0
+      EgressOnlyInternetGatewayId: !Ref EgressGateway
+  StagingRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {RouteTableId: !Ref StagingRoutes, SubnetId: !Ref StagingSubnet}
+  BridgeLambdaGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Mixroom AI staging public ACME and approved tester HTTPS
-      VpcId: !Ref VpcId
+      GroupDescription: Private API Gateway event forwarder
+      VpcId: !Ref StagingVpc
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Accept signed staging events only from the private Lambda.
+        must: [No public inbound or SSH]
+    Properties:
+      GroupDescription: Mixroom private staging gateway
+      VpcId: !Ref StagingVpc
       SecurityGroupIngress:
-        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
-        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref TesterCidr}
+        - {IpProtocol: tcp, FromPort: 8000, ToPort: 8000, SourceSecurityGroupId: !Ref BridgeLambdaGroup}
   LaunchSettings:
     Type: AWS::EC2::LaunchTemplate
     Properties:
@@ -74,6 +129,7 @@ Resources:
           InstanceMetadataTags: disabled
   StagingInstance:
     Type: AWS::EC2::Instance
+    DependsOn: [Ipv6Default, StagingRouteAssociation]
     Properties:
       ImageId: !Ref UbuntuAmi
       InstanceType: t3.large
@@ -83,7 +139,18 @@ Resources:
         Version: !GetAtt LaunchSettings.LatestVersionNumber
       IamInstanceProfile: !Ref HostProfile
       SecurityGroupIds: [!Ref SecurityGroup]
-      SubnetId: !Ref PublicSubnetId
+      SubnetId: !Ref StagingSubnet
+      PrivateIpAddress: 10.85.0.10
+      UserData:
+        Fn::Base64: |
+          #cloud-config
+          write_files:
+            - path: /etc/amazon/ssm/amazon-ssm-agent.json
+              permissions: '0644'
+              content: |
+                {"Agent":{"Region":"ap-northeast-2","UseDualStackEndpoint":true}}
+          runcmd:
+            - [systemctl, restart, snap.amazon-ssm-agent.amazon-ssm-agent.service]
       PropagateTagsToVolumeOnCreation: true
       BlockDeviceMappings:
         - DeviceName: /dev/sda1
@@ -94,13 +161,6 @@ Resources:
             DeleteOnTermination: false
       Tags:
         - {Key: Name, Value: mixroom-ai-agent-staging}
-        - {Key: MixroomEnvironment, Value: ai-agent-staging}
-  PublicAddress:
-    Type: AWS::EC2::EIP
-    Properties:
-      Domain: vpc
-      InstanceId: !Ref StagingInstance
-      Tags:
         - {Key: MixroomEnvironment, Value: ai-agent-staging}
   ApplicationImages:
     Type: AWS::ECR::Repository
@@ -186,12 +246,20 @@ Resources:
           - Effect: Allow
             Principal: {Service: ec2.amazonaws.com}
             Action: sts:AssumeRole
-      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore']
       Policies:
         - PolicyName: StagingRuntime
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              - Effect: Allow
+                Action: [ssm:UpdateInstanceInformation, ssmmessages:CreateControlChannel, ssmmessages:CreateDataChannel, ssmmessages:OpenControlChannel, ssmmessages:OpenDataChannel]
+                Resource: '*'
+              - Effect: Allow
+                Action: [ec2messages:GetEndpoint, ec2messages:GetMessages, ec2messages:AcknowledgeMessage, ec2messages:DeleteMessage, ec2messages:FailMessage, ec2messages:SendReply]
+                Resource: '*'
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mixroom/dev/app-auth'
               - Effect: Allow
                 Action: dynamodb:GetItem
                 Resource:
@@ -199,7 +267,18 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SessionsTable}'
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: [!Ref RuntimeSecretArn, !Ref AppAuthSecretArn, !Ref SmokeSecretArn]
+                Resource:
+                  - !Ref BridgeSecret
+                  - !If [HasRuntimeSecret, !Ref RuntimeSecretArn, !Ref 'AWS::NoValue']
+                  - !If [HasSmokeSecret, !Ref SmokeSecretArn, !Ref 'AWS::NoValue']
+              - !If
+                - HasCode
+                - Effect: Allow
+                  Action: execute-api:ManageConnections
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${StagingWebSocket}/staging/POST/@connections/*'
+                    - !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${StagingWebSocket}/staging/DELETE/@connections/*'
+                - !Ref 'AWS::NoValue'
               - Effect: Allow
                 Action: ecr:GetAuthorizationToken
                 Resource: '*'
@@ -244,6 +323,7 @@ Resources:
                 - 'set -eu'
                 - 'exec /opt/mixroom-ai-staging/deploy.sh "${SSM_commit:?}" "${SSM_imageDigest:?}" "${SSM_bundleSha:?}"'
   GithubDeployRole:
+    Condition: HasGithub
     Type: AWS::IAM::Role
     Properties:
       MaxSessionDuration: 7200
@@ -280,12 +360,14 @@ Resources:
                 Action: ssm:GetCommandInvocation
                 Resource: '*'
   Alerts:
+    Condition: HasAlerts
     Type: AWS::SNS::Topic
     Properties:
       Subscription: [{Protocol: email, Endpoint: !Ref AlertEmail}]
       Tags:
         - {Key: MixroomEnvironment, Value: ai-agent-staging}
   DiskUsedAlarm:
+    Condition: HasAlerts
     Type: AWS::CloudWatch::Alarm
     Properties:
       Namespace: Mixroom/AIStaging
@@ -298,6 +380,7 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Alerts]
   AvailabilityAlarm:
+    Condition: HasAlerts
     Type: AWS::CloudWatch::Alarm
     Properties:
       Namespace: Mixroom/AIStaging
@@ -310,6 +393,7 @@ Resources:
       TreatMissingData: breaching
       AlarmActions: [!Ref Alerts]
   StagingBudget:
+    Condition: HasAlerts
     Type: AWS::Budgets::Budget
     Properties:
       Budget:
@@ -323,11 +407,178 @@ Resources:
           Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlertEmail}]
         - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
           Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlertEmail}]
+  BridgeSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub 'mixroom/ai-staging/${AWS::StackName}-bridge'
+      GenerateSecretString: {ExcludePunctuation: true, PasswordLength: 64}
+      Tags: [{Key: MixroomEnvironment, Value: ai-agent-staging}]
+  StagingWebSocket:
+    Type: AWS::ApiGatewayV2::Api
+    Condition: HasCode
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keep staging traffic on its own socket address with AWS TLS.
+        must: [Authorize connect using the dev App API]
+    Properties:
+      Name: !Sub '${AWS::StackName}-v4'
+      ProtocolType: WEBSOCKET
+      IpAddressType: dualstack
+      RouteSelectionExpression: '$request.body.type'
+  AuthorizerRole:
+    Type: AWS::IAM::Role
+    Condition: HasCode
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
+      Policies:
+        - PolicyName: VerifyDevSession
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mixroom/dev/app-auth'
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AccountsTable}'
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SessionsTable}'
+  ForwarderRole:
+    Type: AWS::IAM::Role
+    Condition: HasCode
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole']
+      Policies:
+        - PolicyName: SignPrivateEvents
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: !Ref BridgeSecret}
+  AuthorizerFunction:
+    Type: AWS::Lambda::Function
+    Condition: HasCode
+    Properties:
+      Runtime: python3.12
+      Handler: ai_agent.bridge.apigw_lambda.authorizer
+      Role: !GetAtt AuthorizerRole.Arn
+      Timeout: 8
+      ReservedConcurrentExecutions: 4
+      Code: {S3Bucket: !Ref Artifacts, S3Key: !Ref LambdaCodeKey}
+      Environment:
+        Variables:
+          APP_AUTH_SSM_PARAMETER_NAME: /mixroom/dev/app-auth
+          APP_AUTH_ISSUER: mixroom-native-auth-dev
+          APP_AUTH_AUDIENCE: mixroom-app-dev
+          AUTH_ACCOUNTS_TABLE: !Ref AccountsTable
+          AUTH_SESSIONS_TABLE: !Ref SessionsTable
+  ForwarderFunction:
+    Type: AWS::Lambda::Function
+    Condition: HasCode
+    Properties:
+      Runtime: python3.12
+      Handler: ai_agent.bridge.apigw_lambda.forward
+      Role: !GetAtt ForwarderRole.Arn
+      Timeout: 8
+      ReservedConcurrentExecutions: 24
+      Code: {S3Bucket: !Ref Artifacts, S3Key: !Ref LambdaCodeKey}
+      VpcConfig:
+        Ipv6AllowedForDualStack: true
+        SubnetIds: [!Ref StagingSubnet]
+        SecurityGroupIds: [!Ref BridgeLambdaGroup]
+      Environment:
+        Variables:
+          BRIDGE_SECRET_ARN: !Ref BridgeSecret
+          BRIDGE_URL: 'http://10.85.0.10:8000/internal/staging/apigw'
+  ConnectAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Condition: HasCode
+    Properties:
+      ApiId: !Ref StagingWebSocket
+      Name: verify-dev-app-api
+      AuthorizerType: REQUEST
+      IdentitySource: ['route.request.header.Authorization']
+      AuthorizerUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AuthorizerFunction.Arn}/invocations'
+  AuthorizePermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasCode
+    Properties:
+      FunctionName: !Ref AuthorizerFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${StagingWebSocket}/authorizers/${ConnectAuthorizer}'
+  ForwardPermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasCode
+    Properties:
+      FunctionName: !Ref ForwarderFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${StagingWebSocket}/staging/*'
+  BridgeIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Condition: HasCode
+    Properties:
+      ApiId: !Ref StagingWebSocket
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      TimeoutInMillis: 9000
+      IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ForwarderFunction.Arn}/invocations'
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: HasCode
+    Properties:
+      ApiId: !Ref StagingWebSocket
+      RouteKey: '$connect'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref ConnectAuthorizer
+      Target: !Sub 'integrations/${BridgeIntegration}'
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: HasCode
+    Properties:
+      ApiId: !Ref StagingWebSocket
+      RouteKey: '$disconnect'
+      Target: !Sub 'integrations/${BridgeIntegration}'
+  MessageRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: HasCode
+    Properties:
+      ApiId: !Ref StagingWebSocket
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${BridgeIntegration}'
+  StagingSocketStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Condition: HasCode
+    DependsOn: [ConnectRoute, DisconnectRoute, MessageRoute, AuthorizePermission, ForwardPermission]
+    Properties:
+      ApiId: !Ref StagingWebSocket
+      StageName: staging
+      AutoDeploy: true
+      DefaultRouteSettings:
+        DataTraceEnabled: false
+        ThrottlingRateLimit: 70
+        ThrottlingBurstLimit: 130
+  AuthorizerLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: HasCode
+    Properties: {LogGroupName: !Sub '/aws/lambda/${AuthorizerFunction}', RetentionInDays: 14}
+  ForwarderLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: HasCode
+    Properties: {LogGroupName: !Sub '/aws/lambda/${ForwarderFunction}', RetentionInDays: 14}
 Outputs:
   StagingInstanceId:
     Value: !Ref StagingInstance
-  ElasticIp:
-    Value: !Ref PublicAddress
   EcrRepository:
     Value: !GetAtt ApplicationImages.RepositoryUri
   ArtifactBucket:
@@ -335,6 +586,12 @@ Outputs:
   BackupBucket:
     Value: !Ref Backups
   DeployRoleArn:
+    Condition: HasGithub
     Value: !GetAtt GithubDeployRole.Arn
   DeployDocument:
     Value: !Ref ReleaseCommand
+  BridgeSecretArn:
+    Value: !Ref BridgeSecret
+  StagingSocketUrl:
+    Condition: HasCode
+    Value: !Sub 'wss://${StagingWebSocket}.execute-api.${AWS::Region}.amazonaws.com/staging'
