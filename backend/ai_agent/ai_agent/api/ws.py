@@ -9,7 +9,10 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -38,6 +41,28 @@ def _invalid_number(_value: str) -> None:
 
 def _err(code: str, message: str, *, run_id: str | None = None, retryable: bool = False) -> dict[str, Any]:
     return {"type": "error", "v": 1, "run_id": run_id, "error": {"code": code, "message": message, "retryable": retryable}}
+
+
+@contextmanager
+def turn_admission(lock_path: str) -> Iterator[bool]:
+    if not lock_path:
+        yield True
+        return
+
+    import fcntl  # The deploy fence is enabled only on the Linux staging host.
+
+    try:
+        lock = Path(lock_path).open("rb")
+    except OSError:
+        yield False
+        return
+    with lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield not Path(lock_path).with_name("draining").exists()
 
 
 class WsSession:
@@ -311,7 +336,11 @@ class WsSession:
         if t == "ping":
             await self.send({"type": "pong", "v": 1, "t": frame.get("t", 0)})
         elif t == "user.message":
-            await self._on_user_message(frame)
+            with turn_admission(self.rt_settings().staging_admission_lock) as admitted:
+                if admitted:
+                    await self._on_user_message(frame)
+                else:
+                    await self.send(_err("busy", "Staging is draining for maintenance. Try again shortly.", retryable=True))
         elif t == "user.steer":
             await self._on_steering(frame)
         elif t in ("command.result", "query.result", "job.status", "user.choice"):

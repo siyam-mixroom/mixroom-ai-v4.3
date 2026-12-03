@@ -4,9 +4,11 @@ from __future__ import annotations
 import asyncio
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 from ai_agent.auth import (
     AuthError,
+    DynamoSessionStore,
     StaticSessionStore,
     TokenVerifier,
     local_dev_token,
@@ -59,6 +61,32 @@ class TokenTests(unittest.TestCase):
         tok = mint_token(SECRET, sub="u", sid="s", token_use="refresh")
         with self.assertRaises(AuthError):
             asyncio.run(verifier().verify(tok))
+
+    def test_staging_access_only_rejects_id_token(self):
+        staging = TokenVerifier(SECRET, "mixroom-native-auth", "mixroom-app", StaticSessionStore(), access_only=True)
+        token = mint_token(SECRET, sub="u", sid="s", token_use="id")
+        with self.assertRaises(AuthError):
+            asyncio.run(staging.verify(token))
+        self.assertEqual(asyncio.run(verifier().verify(token)).token_use, "id")
+
+    def test_dynamo_session_validation_is_consistent_and_read_only(self):
+        sessions = Mock()
+        accounts = Mock()
+        ddb = Mock()
+        ddb.Table.side_effect = {"sessions": sessions, "accounts": accounts}.__getitem__
+        sessions.get_item.return_value = {"Item": {"user_id": "u"}}
+        accounts.get_item.return_value = {}
+        with patch("boto3.resource", return_value=ddb):
+            store = DynamoSessionStore("sessions", "accounts", "ap-northeast-2")
+        self.assertFalse(asyncio.run(store.session_is_valid("u", "s")))
+        sessions.get_item.assert_called_once_with(Key={"session_id": "s"}, ConsistentRead=True)
+        accounts.get_item.assert_called_once_with(Key={"user_id": "u"}, ConsistentRead=True)
+        sessions.delete_item.assert_not_called()
+
+        accounts.get_item.return_value = {"Item": {"user_id": "u"}}
+        self.assertTrue(asyncio.run(store.session_is_valid("u", "s")))
+        sessions.get_item.return_value = {}
+        self.assertFalse(asyncio.run(store.session_is_valid("u", "s")))
 
     def test_session_store_consulted(self):
         tok = mint_token(SECRET, sub="u", sid="s")

@@ -1,0 +1,173 @@
+name: Mixroom V4 staging deploy
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mixroom-ai-agent-staging
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    if: github.repository == 'siyam-mixroom/mixroom-ai-v4.3' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend/ai_agent
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: {POSTGRES_USER: ai, POSTGRES_PASSWORD: ai, POSTGRES_DB: ai_agent_test}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ai -d ai_agent_test" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql+asyncpg://ai:ai@localhost:5432/ai_agent_test
+      DATABASE_URL_SYNC: postgresql://ai:ai@localhost:5432/ai_agent_test
+      REDIS_URL: redis://localhost:6379/0
+      AI_AGENT_WS_STORAGE_TESTS: "1"
+      DOCS_TEST_DATABASE_URL: postgresql+psycopg://ai:ai@localhost:5432/ai_docs_test
+      APP_AUTH_SECRET: disposable-ci-secret
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # pinned v4.3.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@b75a909f75acd358c2196fb9a5f1299a9a8868a4 # v6.7.0
+        with:
+          python-version: "3.12"
+          version: "0.11.8"
+      - run: uv sync --locked --extra dev --extra mix
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync pyright ai_agent staging-smoke.py
+      - run: uv run --no-sync python tools/check_contracts.py
+      - run: uv run --no-sync python tools/generate_client_contract.py --check
+      - run: uv run --no-sync python -m ai_agent.docs.ingest --check
+      - run: uv run --no-sync python -m ai_agent.knowledge.ingest --check
+      - run: uv run --no-sync python -m ai_agent.composer.ingest_patterns --check
+      - run: |
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync python -c 'import os, psycopg; c=psycopg.connect(os.environ["DATABASE_URL_SYNC"], autocommit=True); c.execute("CREATE DATABASE ai_docs_test"); c.close()'
+      - run: uv run --no-sync pytest -q
+
+  image:
+    needs: backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      archive-sha: ${{ steps.archive.outputs.sha }}
+    env:
+      LOCAL_IMAGE: mixroom-staging:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Build and scan the release image before AWS access
+        shell: bash
+        run: |
+          docker build --platform linux/amd64 --provenance=false --file backend/ai_agent/Dockerfile \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$LOCAL_IMAGE" .
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$LOCAL_IMAGE")" = linux/amd64
+          docker save -o "$RUNNER_TEMP/mixroom-staging.tar" "$LOCAL_IMAGE"
+          # Fail on fixable High/Critical findings and on scanner errors. ECR also scans on push.
+          docker run --rm -v "$RUNNER_TEMP/mixroom-staging.tar:/scan.tar:ro" \
+            ghcr.io/anchore/grype:v0.110.0@sha256:af65fbc0c664691067788fe95ff88760b435543e45595eb2ca6f102fc476fbe1 \
+            docker-archive:/scan.tar --only-fixed --fail-on high
+      - name: Record archive checksum
+        id: archive
+        run: printf 'sha=%s\n' "$(sha256sum "$RUNNER_TEMP/mixroom-staging.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scanned-mixroom-staging-image
+          path: ${{ runner.temp }}/mixroom-staging.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-northeast-2
+      AWS_PAGER: ""
+      ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
+      ARTIFACT_BUCKET: ${{ vars.STAGING_ARTIFACT_BUCKET }}
+      INSTANCE_ID: ${{ vars.STAGING_INSTANCE_ID }}
+      LOCAL_IMAGE: mixroom-staging:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # pinned v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: scanned-mixroom-staging-image
+          path: ${{ runner.temp }}
+      - name: Load the exact archive that passed the scan
+        env:
+          IMAGE_ARCHIVE_SHA: ${{ needs.image.outputs.archive-sha }}
+        run: |
+          [[ $IMAGE_ARCHIVE_SHA =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$IMAGE_ARCHIVE_SHA" "$RUNNER_TEMP/mixroom-staging.tar" | sha256sum --check --status
+          docker load --input "$RUNNER_TEMP/mixroom-staging.tar"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LOCAL_IMAGE")" = "$GITHUB_SHA"
+      - name: Assume staging deployment role
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: ${{ vars.STAGING_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-duration-seconds: 7200
+          role-session-name: mixroom-staging-${{ github.run_id }}
+      - name: Publish digest and run the scoped SSM command
+        shell: bash
+        run: |
+          [[ $ECR_REPOSITORY =~ ^[0-9]{12}\.dkr\.ecr\.ap-northeast-2\.amazonaws\.com/mixroom-ai-agent-staging$ ]]
+          [[ $INSTANCE_ID =~ ^i-[a-f0-9]{17}$ && $ARTIFACT_BUCKET =~ ^[a-z0-9][a-z0-9.-]+$ ]]
+          expected_account="${ECR_REPOSITORY%%.*}"
+          [[ $(aws sts get-caller-identity --query Account --output text) = "$expected_account" ]]
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPOSITORY%%/*}"
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "$LOCAL_IMAGE" "$ECR_REPOSITORY:$tag"
+          docker push "$ECR_REPOSITORY:$tag"
+          digest=$(aws ecr describe-images --repository-name mixroom-ai-agent-staging --image-ids "imageTag=$tag" \
+            --query 'imageDetails[0].imageDigest' --output text)
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+
+          bundle="$RUNNER_TEMP/mixroom-staging-release.tar.gz"
+          git archive "$GITHUB_SHA" backend/ai_agent/{docker-compose.staging.yml,Caddyfile.staging,staging-smoke.py} | gzip -n > "$bundle"
+          checksum=$(sha256sum "$bundle" | cut -d' ' -f1)
+          aws s3 cp --no-progress --only-show-errors "$bundle" "s3://$ARTIFACT_BUCKET/releases/$GITHUB_SHA/$checksum.tar.gz" --sse AES256
+          parameters=$(jq -n --arg commit "$GITHUB_SHA" --arg digest "$digest" --arg bundle "$checksum" \
+            '{commit:[$commit],imageDigest:[$digest],bundleSha:[$bundle]}')
+          command=$(aws ssm send-command --document-name Mixroom-AI-Staging-Deploy \
+            --instance-ids "$INSTANCE_ID" --parameters "$parameters" --timeout-seconds 300 \
+            --query 'Command.CommandId' --output text)
+          printf 'SSM command %s\n' "$command"
+          deadline=$((SECONDS+3900))
+          while (( SECONDS < deadline )); do
+            if status=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$INSTANCE_ID" --query Status --output text 2>"$RUNNER_TEMP/ssm-error"); then
+              case "$status" in
+                Success)
+                  printf 'Verified staging release %s at `%s@%s`\n' "$GITHUB_SHA" "$ECR_REPOSITORY" "$digest" >> "$GITHUB_STEP_SUMMARY"
+                  exit 0
+                  ;;
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *) printf 'SSM deployment ended with %s. Inspect command %s in the staging account.\n' "$status" "$command" >&2; exit 1 ;;
+              esac
+            elif ! grep -q InvocationDoesNotExist "$RUNNER_TEMP/ssm-error"; then
+              cat "$RUNNER_TEMP/ssm-error" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          printf 'Timed out waiting for SSM command %s\n' "$command" >&2
+          exit 1

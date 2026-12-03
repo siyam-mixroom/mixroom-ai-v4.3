@@ -1,0 +1,153 @@
+name: mixroom-ai-staging
+
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-app-container: &app-container
+  image: ${APP_IMAGE:?immutable application image required}
+  platform: linux/amd64
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:mode=1777,nosuid,nodev"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: *logs
+
+x-app: &app
+  <<: *app-container
+  env_file:
+    - path: ${STAGING_CONFIG:?}/app.env
+      format: raw
+  networks:
+    data: {}
+    egress:
+      gw_priority: 1
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  gateway:
+    <<: *app
+    restart: unless-stopped
+    environment:
+      ROLE: gateway
+      STAGING_ADMISSION_LOCK: /run/mixroom-control/admission.lock
+    volumes:
+      - ${STAGING_CONTROL:?}:/run/mixroom-control:ro
+    networks:
+      proxy: {}
+      data: {}
+      egress:
+        gw_priority: 1
+    stop_grace_period: 45s
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "ai_agent.workers.worker"]
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    environment:
+      ROLE: worker
+      WORKER_HEARTBEAT_FILE: /tmp/mixroom-worker-heartbeat
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; assert time.time() - os.stat('/tmp/mixroom-worker-heartbeat').st_mtime < 25"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 11m
+
+  maintenance:
+    <<: *app
+    profiles: [ops]
+    healthcheck:
+      disable: true
+
+  smoke:
+    <<: *app-container
+    profiles: [ops]
+    network_mode: service:caddy
+    environment:
+      APP_API_BASE_URL: ${APP_API_BASE_URL:?}
+      STAGING_DOMAIN: ${STAGING_DOMAIN:?}
+    volumes:
+      - ./staging-smoke.py:/app/staging-smoke.py:ro
+    healthcheck:
+      disable: true
+
+  postgres:
+    image: ${POSTGRES_IMAGE:?pin a PostgreSQL 16 pgvector image digest}
+    platform: linux/amd64
+    env_file:
+      - path: ${STAGING_CONFIG:?}/db.env
+        format: raw
+    environment:
+      POSTGRES_USER: staging_admin
+      POSTGRES_DB: ai_agent
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ${STAGING_POSTGRES_INIT:?}:/docker-entrypoint-initdb.d/10-staging.sql:ro
+    networks: [data]
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "staging_admin", "-d", "ai_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 1m
+
+  redis:
+    image: ${REDIS_IMAGE:?pin a Redis 7 image digest}
+    platform: linux/amd64
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory", "768mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    networks: [data]
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 1m
+
+  caddy:
+    image: ${CADDY_IMAGE:?pin a Caddy image digest}
+    platform: linux/amd64
+    environment:
+      STAGING_DOMAIN: ${STAGING_DOMAIN:?}
+      TESTER_CIDRS: ${TESTER_CIDRS:?}
+      ACME_EMAIL: ${ACME_EMAIL:?}
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    networks: [proxy]
+    restart: unless-stopped
+    logging: *logs
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  caddyconfig:
+
+networks:
+  data:
+    internal: true
+  proxy:
+    driver_opts:
+      com.docker.network.bridge.name: mixstg-edge
+  egress: {}
