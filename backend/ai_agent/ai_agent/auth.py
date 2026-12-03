@@ -56,8 +56,7 @@ class StaticSessionStore:
 
 
 class _AuthTable(Protocol):
-    def get_item(self, *, Key: dict[str, str]) -> dict[str, Any]: ...
-    def delete_item(self, *, Key: dict[str, str]) -> dict[str, Any]: ...
+    def get_item(self, *, Key: dict[str, str], ConsistentRead: bool) -> dict[str, Any]: ...
 
 
 class _DynamoResource(Protocol):
@@ -78,14 +77,11 @@ class DynamoSessionStore:
         import asyncio
 
         def check() -> bool:
-            session = self._sessions.get_item(Key={"session_id": session_id}).get("Item")
+            session = self._sessions.get_item(Key={"session_id": session_id}, ConsistentRead=True).get("Item")
             if not isinstance(session, dict) or str(session.get("user_id") or "").strip() != user_id:
                 return False
-            account = self._accounts.get_item(Key={"user_id": user_id}).get("Item")
-            if not isinstance(account, dict):
-                self._sessions.delete_item(Key={"session_id": session_id})
-                return False
-            return True
+            account = self._accounts.get_item(Key={"user_id": user_id}, ConsistentRead=True).get("Item")
+            return isinstance(account, dict)
 
         return await asyncio.to_thread(check)
 
@@ -110,10 +106,12 @@ def _sign(secret: str, signing_input: bytes) -> str:
 # ---- verify / mint ---------------------------------------------------------------------
 
 class TokenVerifier:
-    def __init__(self, secret: str, issuer: str, audience: str, store: SessionStore, *, now: Any = time.time):
+    def __init__(self, secret: str, issuer: str, audience: str, store: SessionStore, *, now: Any = time.time,
+                 access_only: bool = False):
         if not secret:
             raise ValueError("APP_AUTH_SECRET is not configured")
         self.secret, self.issuer, self.audience, self.store, self._now = secret, issuer, audience, store, now
+        self._access_only = access_only
 
     def decode_unverified(self, token: str) -> dict[str, Any]:
         parts = str(token or "").strip().split(".")
@@ -144,7 +142,8 @@ class TokenVerifier:
             raise AuthError("unauthorized", "Token expiry is invalid.") from e
         if exp <= int(self._now()):
             raise AuthError("token_expired", "Token has expired.")
-        if str(payload.get("token_use") or "").strip() not in ("access", "id"):
+        allowed_uses = ("access",) if self._access_only else ("access", "id")
+        if str(payload.get("token_use") or "").strip() not in allowed_uses:
             raise AuthError("unauthorized", "Token use is invalid.")
         if not str(payload.get("sub") or "").strip() or not str(payload.get("sid") or "").strip():
             raise AuthError("unauthorized", "Token session is invalid.")
@@ -193,7 +192,7 @@ def build_verifier_from_env() -> TokenVerifier:
     from .config import get_settings
 
     s = get_settings()
-    if not s.is_local and (s.session_store != "dynamo" or s.app_auth_secret == "dev-app-auth-secret-change-me"):
+    if not s.is_local and (s.session_store != "dynamo" or s.app_auth_secret == "dev-app-auth-secret-change-me" or not s.app_auth_secret.strip()):
         raise RuntimeError("Non-local AI environments require App API session verification and a configured signing secret.")
     if s.session_store == "dynamo":
         if not s.auth_sessions_table or not s.auth_accounts_table:
@@ -201,7 +200,7 @@ def build_verifier_from_env() -> TokenVerifier:
         store: SessionStore = DynamoSessionStore(s.auth_sessions_table, s.auth_accounts_table, s.aws_region)
     else:
         store = StaticSessionStore()
-    return TokenVerifier(s.app_auth_secret, s.app_auth_issuer, s.app_auth_audience, store)
+    return TokenVerifier(s.app_auth_secret, s.app_auth_issuer, s.app_auth_audience, store, access_only=s.env == "staging")
 
 
 def _cli(argv: list[str] | None = None) -> int:

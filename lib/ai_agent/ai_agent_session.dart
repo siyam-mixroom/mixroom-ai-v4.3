@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:mixroom/ai_agent/ai_agent_api_gateway_transport.dart';
 import 'package:mixroom/ai_agent/ai_agent_completion.dart';
 import 'package:mixroom/ai_agent/ai_agent_contract.g.dart';
 import 'package:mixroom/ai_agent/ai_agent_journal.dart';
@@ -55,6 +56,7 @@ class AiAgentSession {
     this.stateDigestProvider,
     this.journal,
     this.accountScope = '',
+    this.apiGateway = false,
     this.onDelta,
     this.onSteeringRejected,
     this.idleLimit = const Duration(minutes: 3),
@@ -62,6 +64,7 @@ class AiAgentSession {
   }) : _http = httpClient ?? http.Client();
 
   final String url;
+  final bool apiGateway;
   final Future<String?> Function() tokenProvider;
   final Future<String?> Function()? refreshTokenProvider;
   final String Function()? stateDigestProvider;
@@ -88,6 +91,8 @@ class AiAgentSession {
     stateDigestProvider: stateDigestProvider,
   );
   WebSocket? _socket;
+  AiAgentApiGatewayTransport? _bridge;
+  Timer? _bridgeGap;
   final AiAgentInboundQueue _inbound = AiAgentInboundQueue();
   late final AiAgentIdleWatchdog _watchdog = AiAgentIdleWatchdog(
     limit: idleLimit,
@@ -297,7 +302,8 @@ class AiAgentSession {
 
   bool get hasActiveTurn => _turn != null && !_turn!.isCompleted;
 
-  bool get queryActive => hasActiveTurn && !_closed && !_cancelled && !_finishing;
+  bool get queryActive =>
+      hasActiveTurn && !_closed && !_cancelled && !_finishing;
 
   bool get canSteerActiveRun => _runState == 'running' && _canSendSteering;
 
@@ -374,6 +380,9 @@ class AiAgentSession {
     }
     final socket = _socket;
     _socket = null;
+    _bridgeGap?.cancel();
+    _bridgeGap = null;
+    _bridge = null;
     await socket?.close();
     _http.close();
   }
@@ -381,7 +390,47 @@ class AiAgentSession {
   void _write(Map<String, dynamic> frame) {
     final socket = _socket;
     if (_authenticated && socket?.readyState == WebSocket.open) {
-      socket!.add(jsonEncode(frame));
+      _sendFrame(socket!, frame);
+    }
+  }
+
+  void _sendFrame(WebSocket socket, Map<String, dynamic> frame) {
+    final raw = jsonEncode(frame);
+    final bridge = _bridge;
+    if (bridge == null) {
+      socket.add(raw);
+      return;
+    }
+    for (final part in bridge.encode(raw)) {
+      socket.add(part);
+    }
+  }
+
+  void _receiveFrame(WebSocket socket, dynamic raw) {
+    final bridge = _bridge;
+    if (_socket != socket) return;
+    if (bridge == null) {
+      _enqueue(socket, raw);
+      return;
+    }
+    try {
+      if (raw is! String) throw const FormatException('Expected a text frame.');
+      for (final message in bridge.receive(raw)) {
+        _enqueue(socket, message);
+      }
+      if (!bridge.hasGap) {
+        _bridgeGap?.cancel();
+        _bridgeGap = null;
+      } else {
+        _bridgeGap ??= Timer(const Duration(seconds: 8), () {
+          _bridgeGap = null;
+          if (_socket == socket && bridge.hasGap) {
+            unawaited(socket.close());
+          }
+        });
+      }
+    } on FormatException {
+      unawaited(socket.close());
     }
   }
 
@@ -397,38 +446,41 @@ class AiAgentSession {
     }
     final token = await _accessToken();
     if (_closed || _turn != turn || !hasActiveTurn) return;
-    final socket = await WebSocket.connect(url)
-        .timeout(const Duration(seconds: 8));
+    final socket = await WebSocket.connect(
+      url,
+      headers: apiGateway ? {'Authorization': 'Bearer $token'} : null,
+    ).timeout(const Duration(seconds: 8));
     if (_closed || _turn != turn || !hasActiveTurn) {
       await socket.close();
       return;
     }
     socket.pingInterval = const Duration(seconds: 20);
     _socket = socket;
+    _bridgeGap?.cancel();
+    _bridgeGap = null;
+    _bridge = apiGateway ? AiAgentApiGatewayTransport() : null;
     final ready = Completer<Map<String, dynamic>>();
     _ready = ready;
     socket.listen(
-      (raw) => _enqueue(socket, raw),
+      (raw) => _receiveFrame(socket, raw),
       onError: (Object error, StackTrace stack) => _socketLost(socket),
       onDone: () => _socketLost(socket),
     );
-    socket.add(
-      jsonEncode(<String, dynamic>{
-        'type': 'hello',
-        'v': aiAgentWireVersion,
-        'access_token': token,
-        'project_id': projectId,
-        'locale': locale,
-        'capability_manifest': manifest,
-        'replay': true,
-        if (_runId != null)
-          'resume': {
-            'run_id': _runId,
-            'last_applied_command_id': null,
-            'cursor': _cursor,
-          },
-      }),
-    );
+    _sendFrame(socket, <String, dynamic>{
+      'type': 'hello',
+      'v': aiAgentWireVersion,
+      'access_token': token,
+      'project_id': projectId,
+      'locale': locale,
+      'capability_manifest': manifest,
+      'replay': true,
+      if (_runId != null)
+        'resume': {
+          'run_id': _runId,
+          'last_applied_command_id': null,
+          'cursor': _cursor,
+        },
+    });
     try {
       final frame = await ready.future.timeout(const Duration(seconds: 15));
       if (_socket != socket || _turn != turn) {

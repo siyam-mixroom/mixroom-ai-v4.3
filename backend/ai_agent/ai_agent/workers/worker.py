@@ -14,10 +14,11 @@ import socket
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from redis.asyncio import Redis
-from redis.exceptions import ResponseError
+from redis.exceptions import RedisError, ResponseError
 from redis.typing import KeyT, StreamIdT
 from sqlalchemy import select
 
@@ -48,6 +49,7 @@ class Worker:
         self._stop = asyncio.Event()
         self._inflight: set[asyncio.Task] = set()
         self._next_retention = time.time()
+        self._next_heartbeat = 0.0
 
     async def start(self) -> None:
         configure_logging(self.settings.log_level, json_output=not self.settings.is_local)
@@ -65,6 +67,7 @@ class Worker:
         try:
             while not self._stop.is_set():
                 await self._poll_once()
+                await self._heartbeat()
                 if time.time() >= reclaim_at:
                     await self._reclaim_stale()
                     reclaim_at = time.time() + 30
@@ -75,6 +78,17 @@ class Worker:
             await self.redis.aclose()
             await database.dispose()
             log.info("worker.stop")
+
+    async def _heartbeat(self) -> None:
+        path = self.settings.worker_heartbeat_file
+        if not path or time.monotonic() < self._next_heartbeat:
+            return
+        self._next_heartbeat = time.monotonic() + 5
+        try:
+            await asyncio.wait_for(self.redis.ping(), timeout=2)
+            await asyncio.to_thread(Path(path).touch)
+        except (OSError, TimeoutError, RedisError):
+            log.warning("worker.heartbeat_unavailable")
 
     async def _poll_once(self) -> None:
         capacity = MAX_INFLIGHT - len(self._inflight)
