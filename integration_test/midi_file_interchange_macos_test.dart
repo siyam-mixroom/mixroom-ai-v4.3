@@ -377,14 +377,15 @@ void main() {
           () => export.hitTestable().evaluate().isNotEmpty,
         );
         await tester.tap(export);
+        final projectScope = find.widgetWithText(TextButton, 'Project');
         await _waitFor(
           tester,
-          () => find.text('Export MIDI file').evaluate().isNotEmpty,
+          () => projectScope.hitTestable().evaluate().isNotEmpty,
         );
         final output = File(p.join(directory.path, 'project.mid'));
         picker.output = output.path;
         final beforeExport = reopened.snapshot();
-        await tester.tap(find.text('Project').last);
+        await tester.tap(projectScope.hitTestable().last);
         await _waitFor(
           tester,
           () => output.existsSync() && output.lengthSync() > 14,
