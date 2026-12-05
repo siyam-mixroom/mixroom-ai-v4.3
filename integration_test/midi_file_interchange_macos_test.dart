@@ -144,6 +144,9 @@ Future<void> _waitFor(
 void main() {
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
   const testTimeline = bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE');
+  const expectFallback = bool.fromEnvironment(
+    'MIXROOM_TEST_GM_EXPECT_FALLBACK',
+  );
   const privateMidi = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_MIDI');
   const testPerformance = bool.fromEnvironment(
     'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
@@ -493,7 +496,10 @@ void main() {
           }
         }
 
-        if (testTimeline && sourceClock) {
+        if (testTimeline && expectFallback) {
+          expect(imported['prepared_midi_clips'], isEmpty);
+        }
+        if (testTimeline && sourceClock && !expectFallback) {
           final clipId = newClips[4]['clip_id'] as String;
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(parts.length));
@@ -673,6 +679,9 @@ void main() {
           expect(savedAgain[MidiPerformanceImport.projectKey], archived);
         }
 
+        if (testTimeline && expectFallback) {
+          expect(reopened.snapshot()['prepared_midi_clips'], isEmpty);
+        }
         final settings = find.byWidgetPredicate(
           (widget) =>
               widget is Semantics &&

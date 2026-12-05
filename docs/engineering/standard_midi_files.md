@@ -63,7 +63,7 @@ The editor accepts new archives only in a debug project immediately inside the d
 
 ### Prepared timeline playback
 
-Add `--dart-define=MIXROOM_TEST_GM_TIMELINE=true` to the isolated integration build to exercise prepared General MIDI audio. Select the source-clock case with `--plain-name performance_source_clock`. The optional `MIXROOM_TEST_GM_PRIVATE_MIDI` define points the `private_general_midi` case at the original seven-part Jingle Bells file. The fixture copies the file into a disposable project library and removes the copy after the run.
+Add `--dart-define=MIXROOM_TEST_GM_TIMELINE=true` to the isolated integration build to exercise prepared General MIDI audio. Select the source-clock case with `--plain-name performance_source_clock`. The optional `MIXROOM_TEST_GM_PRIVATE_MIDI` define points the `private_general_midi` case at the original seven-part Jingle Bells file. The fixture copies the file into a disposable project library and removes the copy after the run. To exercise the compatible instrument path, point the bank define at a missing file and add `--dart-define=MIXROOM_TEST_GM_EXPECT_FALLBACK=true`.
 
 The pilot renders the current notes and supported source controller events to a temporary stereo WAV with the same worker used for the audition. JUCE decodes the WAV off the audio callback, then uses the same in-memory audio in its timeline and export graphs. The editor keeps ordinary MIDI notes as the editable source. Static volume and pan transferred to the row mixer are neutralized in the synth, so the controls apply once. The export snapshot checks the identity of the installed notes and source tempo before reusing the prepared audio.
 
