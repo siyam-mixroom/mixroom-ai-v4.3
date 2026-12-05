@@ -18,6 +18,45 @@ constexpr int bufferFrames = 512;
 constexpr int maxPreviewSeconds = 120;
 constexpr int releaseSeconds = 3;
 
+namespace
+{
+using Synth = std::unique_ptr<tsf, decltype(&tsf_close)>;
+
+// The worker retains only one decoded bank. Playback never uses this synth
+// directly, so its channel and voice state cannot leak between clips.
+struct PreparedBank
+{
+    juce::File file;
+    Synth synth{nullptr, tsf_close};
+};
+
+PreparedBank& workerBank()
+{
+    static PreparedBank bank;
+    return bank;
+}
+
+Synth loadBank(const juce::File& file)
+{
+    Synth synth(tsf_load_filename(file.getFullPathName().toRawUTF8()), tsf_close);
+    smf::require(synth != nullptr, "The General MIDI sound bank could not be loaded.");
+    for (int program = 0; program < 128; ++program)
+        smf::require(tsf_get_presetindex(synth.get(), 0, program) >= 0,
+                     "The General MIDI sound bank is incomplete.");
+    return synth;
+}
+} // namespace
+
+void releaseGeneralMidiPreviewBank(const juce::File& file)
+{
+    auto& bank = workerBank();
+    if (file == juce::File{} || bank.file == file)
+    {
+        bank.synth.reset();
+        bank.file = juce::File{};
+    }
+}
+
 // GM1 uses bank zero for melodic channels and the standard percussion bank
 // for channel ten. Extended bank messages are counted for the caller.
 inline void resetGmChannels(tsf* synth)
@@ -83,8 +122,9 @@ inline bool applyGmMessage(tsf* synth, int status, int data1, int data2)
 }
 
 juce::var renderGeneralMidiPreview(const void* bytes, size_t size,
-                                          const juce::File& bank,
-                                          const juce::File& output, double projectBpm)
+                                  const juce::File& bank,
+                                  const juce::File& output, double projectBpm,
+                                  bool reuseBank)
 {
     const auto decoded = smf::decode(bytes, size, true);
     const auto performance = decoded.getProperty("performance", {});
@@ -107,11 +147,25 @@ juce::var renderGeneralMidiPreview(const void* bytes, size_t size,
                      "The preview currently supports files with a single MIDI port.");
     smf::require(!static_cast<bool>(performance["conflictingMetadata"]),
                  "This MIDI file has conflicting tempo or meter messages.");
-    std::unique_ptr<tsf, decltype(&tsf_close)> synth(tsf_load_filename(bank.getFullPathName().toRawUTF8()), tsf_close);
-    smf::require(synth != nullptr, "The General MIDI sound bank could not be loaded.");
-    for (int program = 0; program < 128; ++program)
-        smf::require(tsf_get_presetindex(synth.get(), 0, program) >= 0,
-                     "The General MIDI sound bank is incomplete.");
+    Synth synth{nullptr, tsf_close};
+    bool bankReused = false;
+    if (reuseBank)
+    {
+        auto& prepared = workerBank();
+        bankReused = prepared.synth != nullptr && prepared.file == bank && bank.existsAsFile();
+        if (!bankReused)
+        {
+            releaseGeneralMidiPreviewBank();
+            prepared.synth = loadBank(bank);
+            prepared.file = bank;
+        }
+        synth.reset(tsf_copy(prepared.synth.get()));
+        smf::require(synth != nullptr, "The General MIDI render could not prepare its channels.");
+    }
+    else
+    {
+        synth = loadBank(bank);
+    }
     tsf_set_output(synth.get(), TSF_STEREO_INTERLEAVED, sampleRate, -12.0f);
     smf::require(tsf_set_max_voices(synth.get(), 256) != 0,
                  "The General MIDI voices could not be prepared.");
@@ -188,6 +242,7 @@ juce::var renderGeneralMidiPreview(const void* bytes, size_t size,
     smf::require(!output.exists(), "The preview audio destination is already in use.");
     smf::require(temporary.overwriteTargetFileWithTemporary(), "Could not publish preview audio.");
     return smf::object({{"seconds", seconds}, {"peak", peak}, {"skipped", skipped},
-                        {"unmatchedNotes", performance["unmatchedNotes"]}});
+                        {"unmatchedNotes", performance["unmatchedNotes"]},
+                        {"bankReused", bankReused}});
 }
 } // namespace mixroom::midi

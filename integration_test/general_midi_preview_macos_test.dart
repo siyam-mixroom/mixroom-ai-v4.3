@@ -68,21 +68,50 @@ void main() {
         includePerformance: true,
       );
       expect(preview.performance?.events, isNotEmpty);
-      for (final bpm in [0.0, 60.0]) {
-        final output = File('${directory.path}/take-$bpm.wav');
+      final staged = await bank.copy('${directory.path}/bank.sf3');
+      Future<Digest> render(
+        String take,
+        double bpm, {
+        required bool reuse,
+        required bool reused,
+      }) async {
+        final output = File('${directory.path}/$take.wav');
         final result = await JuceAudioEngine.renderGeneralMidiPreview(
           input: input.path,
-          bank: bank.path,
+          bank: staged.path,
           output: output.path,
           projectBpm: bpm,
+          reuseBank: reuse,
         );
         final details = jsonDecode(utf8.decode(result!)) as Map;
         expect(details['error'], isNull);
+        expect(details['bankReused'], reused);
         expect(details['skipped'], 0);
         expect(details['peak'], inExclusiveRange(0, 1));
         expect(details['seconds'], 4 * 60 / (bpm == 0 ? 120 : bpm));
         expect(await output.length(), greaterThan(48));
         expect(await input.readAsBytes(), original);
+        return sha256.bind(output.openRead()).single;
+      }
+
+      final reference = await render('preview', 0, reuse: false, reused: false);
+      try {
+        expect(await render('first', 0, reuse: true, reused: false), reference);
+        expect(
+          await render('fit', 60, reuse: true, reused: true),
+          isNot(reference),
+        );
+        await JuceAudioEngine.releaseGeneralMidiPreviewBank(
+          '${directory.path}/another-batch.sf3',
+        );
+        expect(await render('second', 0, reuse: true, reused: true), reference);
+        await JuceAudioEngine.releaseGeneralMidiPreviewBank(staged.path);
+        expect(
+          await render('released', 0, reuse: true, reused: false),
+          reference,
+        );
+      } finally {
+        await JuceAudioEngine.releaseGeneralMidiPreviewBank(staged.path);
       }
     });
   }, skip: !Platform.isMacOS || bankPath.isEmpty);

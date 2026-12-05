@@ -426,12 +426,17 @@ class JuceAudioEngine {
     required String bank,
     required String output,
     required double projectBpm,
+    bool reuseBank = false,
   }) => _ch.invokeMethod<Uint8List>('renderGeneralMidiPreview', {
     'input': input,
     'bank': bank,
     'output': output,
     'projectBpm': projectBpm,
+    if (reuseBank) 'reuseBank': true,
   });
+
+  static Future<void> releaseGeneralMidiPreviewBank(String bank) =>
+      _ch.invokeMethod<void>('releaseGeneralMidiPreviewBank', {'bank': bank});
 
   static const _eventCh = EventChannel('juce_audio_engine/events');
   static const AudioRouteSnapshotProviderV2 _audioRouteSnapshotProviderV2 =

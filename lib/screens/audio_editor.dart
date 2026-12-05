@@ -18805,7 +18805,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<bool> _loadProjectIfAny() async {
+  Future<bool> _loadProjectIfAny() {
+    if (_midiTimelinePreparationEnabled &&
+        ProjectManager.isInTestLibrary(_projectDir)) {
+      return _MidiTimelineBankBatch.run(_loadProject);
+    }
+    return _loadProject();
+  }
+
+  Future<bool> _loadProject() async {
     if (_loadedOnce) return true;
     if (_projectLoadAttempted) return false;
     _projectLoadAttempted = true;

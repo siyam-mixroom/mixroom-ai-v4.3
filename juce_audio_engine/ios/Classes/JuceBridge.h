@@ -11,7 +11,9 @@
 + (NSData * _Nonnull)renderGeneralMidiPreviewObjC:(NSString * _Nonnull)inputPath
                                         bankPath:(NSString * _Nonnull)bankPath
                                       outputPath:(NSString * _Nonnull)outputPath
-                                      projectBpm:(double)projectBpm;
+                                      projectBpm:(double)projectBpm
+                                        reuseBank:(BOOL)reuseBank;
++ (void)releaseGeneralMidiPreviewBankObjC:(NSString * _Nullable)bankPath;
 #endif
 
 + (void)initialiseEngineObjC;

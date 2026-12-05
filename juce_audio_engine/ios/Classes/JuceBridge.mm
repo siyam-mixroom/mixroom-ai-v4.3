@@ -3801,6 +3801,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
                                bankPath:(NSString *)bankPath
                              outputPath:(NSString *)outputPath
                              projectBpm:(double)projectBpm
+                               reuseBank:(BOOL)reuseBank
 {
     juce::var result;
     try
@@ -3813,7 +3814,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
         result = mixroom::midi::renderGeneralMidiPreview(
             input.getData(), input.getSize(),
             juce::File(juce::String::fromUTF8(bankPath.UTF8String)),
-            juce::File(juce::String::fromUTF8(outputPath.UTF8String)), projectBpm);
+            juce::File(juce::String::fromUTF8(outputPath.UTF8String)), projectBpm, reuseBank);
     }
     catch (const std::exception& error)
     {
@@ -3821,6 +3822,12 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     }
     const auto json = juce::JSON::toString(result, true);
     return [NSData dataWithBytes:json.toRawUTF8() length:json.getNumBytesAsUTF8()];
+}
+
++ (void)releaseGeneralMidiPreviewBankObjC:(NSString *)bankPath
+{
+    mixroom::midi::releaseGeneralMidiPreviewBank(
+        bankPath == nil ? juce::File{} : juce::File(juceStringFromNSString(bankPath)));
 }
 #endif
 

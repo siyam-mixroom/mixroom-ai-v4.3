@@ -115,6 +115,65 @@ class _GeneralMidiAudition {
   }
 }
 
+/// One verified SoundFont for the clips prepared by an import or project open.
+/// The native worker owns decoded samples and gives each render fresh voices.
+class _MidiTimelineBankBatch {
+  static final _zoneKey = Object();
+
+  static _MidiTimelineBankBatch? get current =>
+      Zone.current[_zoneKey] as _MidiTimelineBankBatch?;
+
+  static Future<T> run<T>(Future<T> Function() action) async {
+    if (current != null) return action();
+    final batch = _MidiTimelineBankBatch();
+    try {
+      return await runZoned(action, zoneValues: {_zoneKey: batch});
+    } finally {
+      await batch._close();
+    }
+  }
+
+  Directory? _scratch;
+  Future<File>? _stagedBank;
+  bool _closed = false;
+
+  Future<File> get bank {
+    if (_closed) throw StateError('The MIDI preparation batch is closed.');
+    return _stagedBank ??= _prepareBank();
+  }
+
+  Future<File> _prepareBank() async {
+    final scratch = await Directory.systemTemp.createTemp('mixroom-gm-bank-');
+    _scratch = scratch;
+    return _GeneralMidiAudition.prepareBank(scratch);
+  }
+
+  Future<void> _close() async {
+    _closed = true;
+    final pending = _stagedBank;
+    try {
+      if (pending != null) {
+        final staged = await pending;
+        await JuceAudioEngine.releaseGeneralMidiPreviewBank(staged.path)
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {
+      // The worker also expires its bank after idle time.
+    } finally {
+      final scratch = _scratch;
+      if (scratch != null) await _discardMidiPerformanceAudio(scratch);
+    }
+  }
+}
+
+Future<void> _discardMidiPerformanceAudio(Directory scratch) async {
+  try {
+    await scratch.delete(recursive: true);
+  } on FileSystemException {
+    // The temporary directory can be collected by the OS.
+  }
+}
+
 class _MidiPerformanceImportAction extends EditorUndoAction {
   _MidiPerformanceImportAction(this.entry, this.add, this.remove);
 
@@ -207,24 +266,28 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     }
     _midiPerformanceImports[entry.id] = entry;
     if (_timelineMidiPerformanceImport == entry) {
-      for (final binding in entry.clips) {
-        final clip = _audioTracks.firstWhere(
-          (track) => track.clipId == binding.clipId,
-        );
-        try {
-          await _reloadMidiTrackLive(clip, resetSourceClock: false);
-        } catch (_) {
-          // The import already admitted its compatible instrument.
-          debugPrint('Could not prepare General MIDI timeline clip.');
+      await _MidiTimelineBankBatch.run(() async {
+        for (final binding in entry.clips) {
+          final clip = _audioTracks.firstWhere(
+            (track) => track.clipId == binding.clipId,
+          );
+          try {
+            await _reloadMidiTrackLive(clip, resetSourceClock: false);
+          } catch (_) {
+            // The import already admitted its compatible instrument.
+            debugPrint('Could not prepare General MIDI timeline clip.');
+          }
         }
-      }
+      });
     }
   }, _midiPerformanceImports.remove);
 
+  bool get _midiTimelinePreparationEnabled =>
+      const bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE') &&
+      _GeneralMidiAudition.enabled;
+
   MidiPerformanceImport? get _timelineMidiPerformanceImport {
-    if (!const bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE') ||
-        !_inMidiPerformanceTestLibrary ||
-        !_GeneralMidiAudition.enabled) {
+    if (!_midiTimelinePreparationEnabled || !_inMidiPerformanceTestLibrary) {
       return null;
     }
     final archive = _midiPerformanceImports.values.firstOrNull;
@@ -274,7 +337,9 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       );
       if (bytes == null) return null;
       scratch = await Directory.systemTemp.createTemp('mixroom-gm-timeline-');
-      final bank = await _GeneralMidiAudition.prepareBank(scratch);
+      final batch = _MidiTimelineBankBatch.current;
+      final bank =
+          await (batch?.bank ?? _GeneralMidiAudition.prepareBank(scratch));
       final input = File(p.join(scratch.path, 'performance.mid'));
       final output = p.join(scratch.path, 'performance.wav');
       await input.writeAsBytes(bytes);
@@ -283,6 +348,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         bank: bank.path,
         output: output,
         projectBpm: 0,
+        reuseBank: batch != null,
       );
       if (rendered == null) return null;
       final info = jsonDecode(utf8.decode(rendered)) as Map;
@@ -297,14 +363,6 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       if (!success && scratch != null) {
         await _discardMidiPerformanceAudio(scratch);
       }
-    }
-  }
-
-  Future<void> _discardMidiPerformanceAudio(Directory scratch) async {
-    try {
-      await scratch.delete(recursive: true);
-    } on FileSystemException {
-      // The temporary directory can be collected by the OS.
     }
   }
 
