@@ -94,6 +94,8 @@ confirmation, and then auto-applies the resulting `MixingResult`. Its current UI
 contains one profile, and that selected profile is not included in the fixed
 prompt sent to V1.
 
+Instrument selection and starting mixer values for imported Standard MIDI files belong to the local editor import UI. Import as AI reference still requires an explicit single-part selection. [Standard MIDI files](standard_midi_files.md)
+
 ## Direct DAW capability matrix
 
 All operations below are individual machine-readable entries with inputs,

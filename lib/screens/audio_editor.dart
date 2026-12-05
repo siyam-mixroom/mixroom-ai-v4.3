@@ -23331,6 +23331,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return null;
         }
         final referenceRowId = _commandInt(command, 'referenceRowId');
+        final initialGain = _commandDouble(command, 'initialGain');
+        final initialPan = _commandDouble(command, 'initialPan');
         final previousSelectedRowId = _commandInt(
           command,
           'previousSelectedRowId',
@@ -23344,6 +23346,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             'instrumentId': instrumentId,
             'position': position,
             'referenceRowId': referenceRowId,
+            if (initialGain != null) 'initialGain': initialGain,
+            if (initialPan != null) 'initialPan': initialPan,
           },
           createRow: (preferredRowId) => _createAiRow(
             name: name,
@@ -23352,6 +23356,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             position: position,
             referenceRowId: referenceRowId,
             preferredRowId: preferredRowId,
+            initialGain: initialGain,
+            initialPan: initialPan,
           ),
           deleteRow: _deleteAiCreatedRow,
           applySelection: _applyRowSelectionUndoState,
@@ -41652,20 +41658,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<Map<String, dynamic>?> _showInstrumentPickerDialog() async {
+  Future<Map<String, dynamic>?> _showInstrumentPickerDialog({
+    bool Function(Map<String, dynamic>)? allowsInstrument,
+  }) async {
     if (!mounted || _instrumentPickerDialogOpen) return null;
     _instrumentPickerDialogOpen = true;
     try {
-      return await _showInstrumentPickerDialogImpl();
+      return await _showInstrumentPickerDialogImpl(allowsInstrument);
     } finally {
       _instrumentPickerDialogOpen = false;
     }
   }
 
-  Future<Map<String, dynamic>?> _showInstrumentPickerDialogImpl() async {
+  Future<Map<String, dynamic>?> _showInstrumentPickerDialogImpl(
+    bool Function(Map<String, dynamic>)? allowsInstrument,
+  ) async {
     await _ensureDesktopHostedInstrumentCatalogLoaded();
     if (!mounted) return null;
-    final catalog = _uiInstrumentCatalog();
+    final catalog = _uiInstrumentCatalog()
+        .where((spec) => allowsInstrument?.call(spec) ?? true)
+        .toList(growable: false);
     if (catalog.isEmpty) return null;
     final categories = _instrumentPickerCategories();
     final searchController = TextEditingController();
@@ -60362,6 +60374,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String position,
     required int? referenceRowId,
     int? preferredRowId,
+    double? initialGain,
+    double? initialPan,
   }) async {
     if (!_canAddRows()) {
       throw StateError('row_create_capacity_exceeded');
@@ -60418,6 +60432,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!midi && !await _renameRowImpl(createdIndex, name)) {
       await _deleteAiCreatedRow(createdRowId);
       throw StateError('row_create_rename_failed');
+    }
+    try {
+      if (initialGain != null && initialGain.isFinite) {
+        final gain = initialGain.clamp(_kGainUiMin, _kGainUiMax).toDouble();
+        await JuceAudioEngine.setRowGain(createdIndex, gain);
+        _requireProjectSourceWrite();
+        _applyPersistedRowGainState(createdIndex, gain);
+      }
+      if (initialPan != null && initialPan.isFinite) {
+        final pan = initialPan.clamp(0.0, 1.0).toDouble();
+        await JuceAudioEngine.setRowPan(createdIndex, pan);
+        _requireProjectSourceWrite();
+        _applyPersistedRowPanState(createdIndex, pan);
+      }
+    } catch (_) {
+      await _deleteAiCreatedRow(createdRowId);
+      rethrow;
     }
     return createdRowId;
   }

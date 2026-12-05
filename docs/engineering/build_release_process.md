@@ -62,6 +62,8 @@ dart run tool/check_ai_ip_boundary.dart --static
 For backend changes, run the relevant backend test suite from the backend
 directory before deploying.
 
+For MIDI importer changes, verify bundled instrument resolution, starting mix, and save, reopen, undo and export on the candidate app through the local MIDI fixture. Use the same file-picker acceptance on targets that use native browsing. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback)
+
 ## Platform Build Notes
 
 ### Android
