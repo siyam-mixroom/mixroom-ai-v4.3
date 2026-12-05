@@ -583,6 +583,7 @@ void main() {
             expect(rendered, wav.path);
             final bytes = await wav.readAsBytes();
             expect(bytes.length, greaterThan(48000));
+            expect(_wavHasSignal(bytes), isTrue);
             return sha256.convert(bytes);
           }
 
@@ -593,29 +594,40 @@ void main() {
           );
           final loopStart = expectedOffset / 1000 + .18;
           final loopEnd = loopStart + .22;
-          await controller.transportControl('play');
           await JuceAudioEngine.setMasterMeterEnabled(true);
-          await JuceAudioEngine.setLoopRegion(
-            enabled: true,
-            startSeconds: loopStart,
-            endSeconds: loopEnd,
-          );
-          await JuceAudioEngine.seekTransport(loopStart + .01);
-          await tester.pump(const Duration(milliseconds: 520));
-          expect(
-            await JuceAudioEngine.getCurrentPosition(0),
-            inInclusiveRange(loopStart - .03, loopEnd + .03),
-          );
-          expect(
-            (await JuceAudioEngine.getMasterMeterValues()).take(2),
-            anyElement(greaterThan(.001)),
-          );
-          await controller.transportControl('pause');
-          await JuceAudioEngine.setLoopRegion(
-            enabled: false,
-            startSeconds: 0,
-            endSeconds: 0,
-          );
+          try {
+            await controller.transportControl('play');
+            await JuceAudioEngine.setLoopRegion(
+              enabled: true,
+              startSeconds: loopStart,
+              endSeconds: loopEnd,
+            );
+            await JuceAudioEngine.seekTransport(loopStart + .01);
+            var heardSignal = false;
+            for (var observation = 0; observation < 20; observation++) {
+              await tester.pump(const Duration(milliseconds: 50));
+              final meter = await JuceAudioEngine.getMasterMeterValues();
+              heardSignal =
+                  meter.take(2).any((peak) => peak > .001) || heardSignal;
+            }
+            expect(
+              await JuceAudioEngine.getCurrentPosition(0),
+              inInclusiveRange(loopStart - .03, loopEnd + .03),
+            );
+            expect(
+              heardSignal,
+              isTrue,
+              reason: 'The loop must reach the master meter',
+            );
+          } finally {
+            await controller.transportControl('pause');
+            await JuceAudioEngine.setLoopRegion(
+              enabled: false,
+              startSeconds: 0,
+              endSeconds: 0,
+            );
+            await JuceAudioEngine.setMasterMeterEnabled(false);
+          }
 
           await controller.repitchMidiNote(clipId, 88);
           expect(controller.snapshot()['prepared_midi_clips'], prepared);
