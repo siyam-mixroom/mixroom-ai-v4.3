@@ -30,6 +30,9 @@ class MidiPerformance {
   final int unmatchedNotes;
   final List<({int tick, double seconds, double secondsPerTick})> _tempoPoints;
 
+  int get eventCount =>
+      events.length + tempos.length + meters.length + markers.length;
+
   /// An unsupported revision or bounded payload leaves ordinary import usable.
   static MidiPerformance? tryRead(Object? raw) {
     if (raw is! Map || raw['version'] != version || raw['limited'] != false) {
@@ -57,7 +60,7 @@ class MidiPerformance {
 
       final endTick = value(raw['endTick'], 1, maxTick);
       final ppq = value(raw['ppq'], 1, 32767);
-      var previousEventTick = -1;
+      var previousEventTick = 0;
       final events = [
         for (final row in rows(raw['events'], 6, maxEvents))
           MidiPerformanceEvent(
@@ -94,6 +97,13 @@ class MidiPerformance {
             denominator: value(row[2], 1, 128),
           ),
       ];
+      String markerName(Object? raw) {
+        if (raw is! String || raw.length > 320) {
+          throw const FormatException('Invalid MIDI marker name.');
+        }
+        return raw;
+      }
+
       return MidiPerformance._(
         format: value(raw['format'], 0, 1),
         ppq: ppq,
@@ -106,7 +116,7 @@ class MidiPerformance {
             (
               tick: value(row[0], 0, endTick),
               track: value(row[1], 0, 127),
-              name: row[2] as String,
+              name: markerName(row[2]),
             ),
         ]),
         unsupportedDeviceMessages: value(

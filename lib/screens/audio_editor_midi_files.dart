@@ -110,7 +110,99 @@ class _GeneralMidiAudition {
   }
 }
 
+class _MidiPerformanceImportAction extends EditorUndoAction {
+  _MidiPerformanceImportAction(this.entry, this.add, this.remove);
+
+  final MidiPerformanceImport entry;
+  final void Function(MidiPerformanceImport) add;
+  final void Function(String) remove;
+
+  @override
+  String get description => 'Store MIDI performance source';
+
+  @override
+  Future<void> redo() async => add(entry);
+
+  @override
+  Future<void> undo() async => remove(entry.id);
+
+  @override
+  Map<String, dynamic> toPersistedUndoCommand() => {
+    'type': 'testMidiPerformanceImport',
+    'entry': entry.toJson(),
+  };
+}
+
 extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
+  void _restoreMidiPerformanceImports(Map<String, dynamic> project) {
+    _midiPerformanceImports.clear();
+    _unrecognizedMidiPerformanceImports = null;
+    _inMidiPerformanceTestLibrary =
+        kDebugMode &&
+        !_usingCompatibilityAudio &&
+        ProjectManager.isInTestLibrary(_projectDir) &&
+        [
+          'cloudProjectId',
+          'cloudPublicationId',
+          'cloudWorkspaceId',
+          'cloudOrganizationId',
+        ].every((field) => (project[field]?.toString().trim() ?? '').isEmpty);
+    if (!_inMidiPerformanceTestLibrary) return;
+    final stored = project[MidiPerformanceImport.projectKey];
+    if (stored == null) return;
+    if (stored is List && stored.length <= MidiPerformanceImport.maxImports) {
+      var totalEvents = 0;
+      final clipIds = <String>{};
+      for (final raw in stored) {
+        final entry = MidiPerformanceImport.tryRead(raw);
+        if (entry == null ||
+            _midiPerformanceImports.containsKey(entry.id) ||
+            entry.clips.any((clip) => !clipIds.add(clip.clipId))) {
+          break;
+        }
+        totalEvents += entry.performance.eventCount;
+        if (totalEvents > MidiPerformance.maxEvents) break;
+        _midiPerformanceImports[entry.id] = entry;
+      }
+      if (_midiPerformanceImports.length == stored.length) return;
+    }
+    // Preserve future revisions and malformed metadata alongside the ordinary
+    // MIDI projection. Mixing revisions or rewriting an unreadable entry is unsafe.
+    _midiPerformanceImports.clear();
+    _unrecognizedMidiPerformanceImports = stored;
+  }
+
+  List<Map<String, Object?>>? _encodeMidiPerformanceImports() =>
+      _midiPerformanceImports.isEmpty
+      ? null
+      : _midiPerformanceImports.values.map((entry) => entry.toJson()).toList();
+
+  bool _hasMidiPerformanceImportCapacity(MidiPerformance performance) =>
+      _midiPerformanceImports.length < MidiPerformanceImport.maxImports &&
+      _midiPerformanceImports.values.fold(
+            performance.eventCount,
+            (total, saved) => total + saved.performance.eventCount,
+          ) <=
+          MidiPerformance.maxEvents;
+
+  _MidiPerformanceImportAction _midiPerformanceImportAction(
+    MidiPerformanceImport entry,
+  ) => _MidiPerformanceImportAction(entry, (entry) {
+    _requireProjectSourceWrite();
+    if (!_inMidiPerformanceTestLibrary ||
+        _unrecognizedMidiPerformanceImports != null ||
+        _midiPerformanceImports.containsKey(entry.id) ||
+        !_hasMidiPerformanceImportCapacity(entry.performance) ||
+        entry.clips.any(
+          (binding) => !_audioTracks.any(
+            (clip) => clip.isMidi && clip.clipId == binding.clipId,
+          ),
+        )) {
+      throw StateError('midi_performance_import_conflict');
+    }
+    _midiPerformanceImports[entry.id] = entry;
+  }, _midiPerformanceImports.remove);
+
   bool get _canImportMidiFile =>
       _midiFilesSupported &&
       _allowProjectMutation() &&
@@ -292,6 +384,16 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     if (options.keepFileTiming && (performance == null || options.adoptTempo)) {
       throw const MidiFileException('The source MIDI timing is unavailable.');
     }
+    final recordPerformance =
+        const bool.fromEnvironment('MIXROOM_TEST_MIDI_PERFORMANCE_SAVE') &&
+        _inMidiPerformanceTestLibrary &&
+        _unrecognizedMidiPerformanceImports == null &&
+        performance != null &&
+        !options.prepareAiReference &&
+        targetId == null &&
+        selected.length == preview.parts.length &&
+        _hasMidiPerformanceImportCapacity(performance) &&
+        performance.events.every((event) => event.port == 0);
     final placedParts = {
       for (final index in selected)
         index: options.keepFileTiming
@@ -362,6 +464,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       validate();
       _projectAutosaveCoordinator.suspend();
       final imported = <(AudioTrack, MidiFilePart, int, String, Duration)>[];
+      MidiPerformanceImport? archivedPerformance;
       try {
         await const AiV3LocalTransaction<EditorUndoAction, void>().run(
           executeAndCapture: () => _undoManager.captureActions(() async {
@@ -479,6 +582,29 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                   trim,
                 ));
               }
+              if (recordPerformance) {
+                final entry = MidiPerformanceImport(
+                  id: const Uuid().v4(),
+                  bankSha256: _GeneralMidiAudition._bankDigest,
+                  keepFileTiming: options.keepFileTiming,
+                  projectionBpm: tempo,
+                  performance: performance,
+                  clips: [
+                    for (final (clip, part, _, _, _) in imported)
+                      (
+                        clipId: clip.clipId,
+                        track: part.sourceTrack,
+                        channel: part.channel,
+                        program: part.program,
+                        originalNoteIds: [
+                          for (final note in clip.midiNotes) note.id,
+                        ],
+                      ),
+                  ],
+                );
+                await _undoManager.execute(_midiPerformanceImportAction(entry));
+                archivedPerformance = entry;
+              }
             } finally {
               await JuceAudioEngine.endGraphMutationBatch();
             }
@@ -487,6 +613,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             if (!mounted ||
                 !_allowProjectMutation() ||
                 imported.length != selected.length ||
+                (recordPerformance &&
+                    (archivedPerformance == null ||
+                        _midiPerformanceImports[archivedPerformance!.id] !=
+                            archivedPerformance)) ||
                 (_tempo - tempo).abs() > 0.0001) {
               return false;
             }

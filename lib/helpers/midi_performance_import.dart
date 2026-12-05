@@ -1,0 +1,148 @@
+import 'package:mixroom/helpers/midi_performance.dart';
+
+/// Source-event ownership for an ordinary editable MIDI clip. The IDs are in
+/// the order of the importer projection and remain useful after note edits.
+typedef MidiPerformanceClipBinding = ({
+  String clipId,
+  int track,
+  int channel,
+  int? program,
+  List<String> originalNoteIds,
+});
+
+/// The archived source for an import in the isolated development library.
+/// Playback and export still read the editor's ordinary notes.
+class MidiPerformanceImport {
+  MidiPerformanceImport({
+    required this.id,
+    required this.bankSha256,
+    required this.keepFileTiming,
+    required this.projectionBpm,
+    required this.performance,
+    required List<MidiPerformanceClipBinding> clips,
+  }) : clips = List.unmodifiable([
+         for (final clip in clips)
+           (
+             clipId: clip.clipId,
+             track: clip.track,
+             channel: clip.channel,
+             program: clip.program,
+             originalNoteIds: List<String>.unmodifiable(clip.originalNoteIds),
+           ),
+       ]);
+
+  static const projectKey = 'midiPerformanceImports';
+  static const version = 1;
+  static const maxImports = 8;
+  static const maxNotes = 50000;
+  static final _bankDigestPattern = RegExp(r'^[a-f0-9]{64}$');
+
+  final String id;
+  final String bankSha256;
+  final bool keepFileTiming;
+  final double projectionBpm;
+  final MidiPerformance performance;
+  final List<MidiPerformanceClipBinding> clips;
+
+  static bool _validId(Object? value) =>
+      value is String && value.isNotEmpty && value.length <= 128;
+
+  static MidiPerformanceImport? tryRead(Object? raw) {
+    if (raw is! Map || raw['version'] != version) return null;
+    final id = raw['id'];
+    final digest = raw['bankSha256'];
+    final keepFileTiming = raw['keepFileTiming'];
+    final bpm = raw['projectionBpm'];
+    final rawClips = raw['clips'];
+    if (id is! String ||
+        !_validId(id) ||
+        digest is! String ||
+        !_bankDigestPattern.hasMatch(digest) ||
+        keepFileTiming is! bool ||
+        bpm is! num ||
+        !bpm.isFinite ||
+        bpm <= 0 ||
+        rawClips is! List ||
+        rawClips.isEmpty ||
+        rawClips.length > 128) {
+      return null;
+    }
+    final performance = MidiPerformance.tryRead(raw['performance']);
+    if (performance == null ||
+        performance.events.isEmpty ||
+        performance.events.any((event) => event.port != 0) ||
+        (keepFileTiming && performance.conflictingMetadata)) {
+      return null;
+    }
+
+    final clips = <MidiPerformanceClipBinding>[];
+    final clipIds = <String>{};
+    final noteIds = <String>{};
+    for (final rawClip in rawClips) {
+      if (rawClip is! Map) return null;
+      final clipId = rawClip['clipId'];
+      final track = rawClip['track'];
+      final channel = rawClip['channel'];
+      final program = rawClip['program'];
+      final rawNotes = rawClip['originalNoteIds'];
+      if (clipId is! String ||
+          !_validId(clipId) ||
+          !clipIds.add(clipId) ||
+          track is! int ||
+          track < 0 ||
+          track >= 128 ||
+          channel is! int ||
+          channel < 1 ||
+          channel > 16 ||
+          (program != null &&
+              (program is! int || program < 0 || program > 127)) ||
+          rawNotes is! List ||
+          rawNotes.isEmpty ||
+          rawNotes.length > maxNotes - noteIds.length) {
+        return null;
+      }
+      final ids = <String>[];
+      for (final noteId in rawNotes) {
+        if (noteId is! String || !_validId(noteId) || !noteIds.add(noteId)) {
+          return null;
+        }
+        ids.add(noteId);
+      }
+      clips.add((
+        clipId: clipId,
+        track: track,
+        channel: channel,
+        program: program as int?,
+        originalNoteIds: ids,
+      ));
+    }
+
+    return MidiPerformanceImport(
+      id: id,
+      bankSha256: digest,
+      keepFileTiming: keepFileTiming,
+      projectionBpm: bpm.toDouble(),
+      performance: performance,
+      clips: clips,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'version': version,
+    'id': id,
+    'bankSha256': bankSha256,
+    'keepFileTiming': keepFileTiming,
+    'projectionBpm': projectionBpm,
+    'performance': performance.toJson(),
+    'clips': [
+      for (final clip in clips)
+        {
+          'clipId': clip.clipId,
+          'track': clip.track,
+          'channel': clip.channel,
+          'program': clip.program,
+          'originalNoteIds': clip.originalNoteIds,
+        },
+    ],
+  };
+}

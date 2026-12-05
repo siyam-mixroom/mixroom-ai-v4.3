@@ -9,6 +9,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
+import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/models/models.dart';
@@ -53,6 +54,31 @@ Uint8List _withStartingMix(
     offset = end;
   }
   return output.takeBytes();
+}
+
+Uint8List _withTimedSetup(Uint8List source) {
+  final length = ByteData.sublistView(source).getUint32(18);
+  final endOfConductor = 22 + length;
+  expect(source.sublist(endOfConductor - 4, endOfConductor), [
+    0,
+    0xff,
+    0x2f,
+    0,
+  ]);
+  const setup = [
+    0, 0xb3, 64, 127, // Sustain on channel 4, in a different source track.
+    0x92, 0x60, 0xff, 0x51, 3, 0x0f, 0x42, 0x40, // Tempo changes at tick 2400.
+    0, 0xe3, 0, 80, // Bend at the same tick.
+    0x8c, 0x40, 0xb3, 64, 0, // Sustain released at tick 4000.
+  ];
+  final newLength = ByteData(4)..setUint32(0, length + setup.length);
+  return (BytesBuilder(copy: false)
+        ..add(source.sublist(0, 18))
+        ..add(newLength.buffer.asUint8List())
+        ..add(source.sublist(22, endOfConductor - 4))
+        ..add(setup)
+        ..add(source.sublist(endOfConductor - 4)))
+      .takeBytes();
 }
 
 class _MidiTestPicker extends FilePicker {
@@ -111,6 +137,9 @@ Future<void> _waitFor(WidgetTester tester, bool Function() predicate) async {
 
 void main() {
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
+  const testPerformance = bool.fromEnvironment(
+    'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
+  );
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = testReference
       ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
@@ -119,8 +148,10 @@ void main() {
     'empty_one_row',
     'mixed_small_selected_row',
     if (testReference) 'reference_import',
+    if (testPerformance) 'performance_source_clock',
   ]) {
     final reference = fixtureName == 'reference_import';
+    final sourceClock = fixtureName == 'performance_source_clock';
     testWidgets(
       reference
           ? 'import as AI reference stages the selected MIDI and sends nothing'
@@ -144,7 +175,7 @@ void main() {
         ProjectManager.setRootDirectoryForTesting(directory);
         addTearDown(() => ProjectManager.setRootDirectoryForTesting(null));
         final fixture = await createDevelopmentEvalFixture(
-          reference ? 'empty_one_row' : fixtureName,
+          reference || sourceClock ? 'empty_one_row' : fixtureName,
         );
         addTearDown(() => fixture.directory.delete(recursive: true));
         final sourceProject = await ProjectManager.readProjectJson(
@@ -173,41 +204,42 @@ void main() {
           ],
         ];
         final input = File(p.join(directory.path, 'quartet.mid'));
-        await input.writeAsBytes(
-          _withStartingMix(
-            await buildStandardMidiFile(
-              [
-                for (final (name, channel, program, pitch) in parts)
-                  MidiExportTrack(
-                    name: name,
-                    defaultChannel: channel,
-                    clips: [
-                      MidiExportClip(
-                        offsetBeat: 0,
-                        trimStartBeat: 0,
-                        trimEndBeat: 4,
-                        notes: [
-                          MidiNote(
-                            id: name,
-                            pitch: pitch,
-                            startBeat: .125,
-                            lengthBeats: .75,
-                            velocity: 73 / 127,
-                            midiChannel: channel,
-                            midiProgram: program,
-                            midiFilePpq: 480,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-              ],
-              bpm: 121,
-              numerator: 7,
-              denominator: 8,
-            ),
-            reference ? const {} : const {5: (4, 105, 64), 6: (5, 68, 38)},
+        final fixtureMidi = _withStartingMix(
+          await buildStandardMidiFile(
+            [
+              for (final (name, channel, program, pitch) in parts)
+                MidiExportTrack(
+                  name: name,
+                  defaultChannel: channel,
+                  clips: [
+                    MidiExportClip(
+                      offsetBeat: 0,
+                      trimStartBeat: 0,
+                      trimEndBeat: 4,
+                      notes: [
+                        MidiNote(
+                          id: name,
+                          pitch: pitch,
+                          startBeat: .125,
+                          lengthBeats: .75,
+                          velocity: 73 / 127,
+                          midiChannel: channel,
+                          midiProgram: program,
+                          midiFilePpq: 480,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+            ],
+            bpm: 121,
+            numerator: 7,
+            denominator: 8,
           ),
+          reference ? const {} : const {5: (4, 105, 64), 6: (5, 68, 38)},
+        );
+        await input.writeAsBytes(
+          sourceClock ? _withTimedSetup(fixtureMidi) : fixtureMidi,
         );
 
         Future<AudioEditorEvaluationController> openProject() async {
@@ -304,6 +336,12 @@ void main() {
           );
           return;
         }
+        if (sourceClock) {
+          final timing = find.text('Keep file note timing');
+          await tester.ensureVisible(timing);
+          await tester.tap(timing);
+          await tester.pump();
+        }
         await tester.ensureVisible(find.byType(TextFormField).last);
         await tester.enterText(find.byType(TextFormField).last, '4');
         await tester.tap(find.text('Import').last);
@@ -317,7 +355,34 @@ void main() {
         );
         final imported = controller.snapshot();
         expect((imported['clips'] as List).take(existing.length), existing);
-        final expectedOffset = 4 * 60000 / (baseline['tempo_bpm'] as num);
+        final bpm = baseline['tempo_bpm'] as num;
+        final expectedOffset = 4 * 60000 / bpm;
+        final source = testPerformance
+            ? await readStandardMidiFile(input.path, includePerformance: true)
+            : null;
+        final performance = source?.performance;
+        if (sourceClock) {
+          expect(performance!.ppq, 9600);
+          expect(performance.tempos.last, (
+            tick: 120,
+            microsecondsPerQuarter: 1000000,
+          ));
+          expect(
+            performance.events
+                .where((event) => event.status == 0xe3)
+                .map(
+                  (event) =>
+                      (event.tick, event.track, event.data1, event.data2),
+                ),
+            [(2400, 0, 0, 80)],
+          );
+        }
+        final expectedStartBeat = sourceClock
+            ? performance!.secondsAtTick(1200) * bpm / 60
+            : .125;
+        final expectedLengthBeats = sourceClock
+            ? performance!.secondsAtTick(8400) * bpm / 60 - expectedStartBeat
+            : .75;
         final newClips = (imported['clips'] as List)
             .skip(existing.length)
             .cast<Map>()
@@ -332,8 +397,12 @@ void main() {
           expect(clip['midi_notes'], [
             {
               'pitch': parts[index].$4,
-              'start_beat': .125,
-              'length_beats': .75,
+              'start_beat': sourceClock
+                  ? closeTo(expectedStartBeat, 1e-8)
+                  : .125,
+              'length_beats': sourceClock
+                  ? closeTo(expectedLengthBeats, 1e-8)
+                  : .75,
               'velocity': 73 / 127,
             },
           ]);
@@ -346,13 +415,74 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
         expect(await JuceAudioEngine.getCurrentPosition(0), greaterThan(start));
         await controller.transportControl('pause');
+        Future<Map<String, dynamic>> waitForSave(
+          bool Function(Map<String, dynamic>) matches,
+        ) async {
+          final deadline = DateTime.now().add(const Duration(seconds: 30));
+          while (true) {
+            await tester.pump(const Duration(milliseconds: 100));
+            final saved = await ProjectManager.readProjectJson(
+              fixture.directory,
+            );
+            if (matches(saved)) return saved;
+            if (DateTime.now().isAfter(deadline)) {
+              fail('The expected editor snapshot was not saved.');
+            }
+          }
+        }
+
+        final initialSave = testPerformance
+            ? await waitForSave(
+                (state) => state[MidiPerformanceImport.projectKey] is List,
+              )
+            : null;
         await controller.undo();
         expect(controller.snapshot()['clips'], existing);
+        if (testPerformance) {
+          await waitForSave(
+            (state) => !state.containsKey(MidiPerformanceImport.projectKey),
+          );
+        }
         await controller.redo();
         expect(controller.snapshot()['clips'], imported['clips']);
 
-        await tester.pump(const Duration(seconds: 2));
-        final saved = await ProjectManager.readProjectJson(fixture.directory);
+        final saved = await waitForSave(
+          (state) =>
+              (state['tracks'] as List).length ==
+              existing.length + parts.length,
+        );
+        final archived = saved[MidiPerformanceImport.projectKey];
+        if (testPerformance) {
+          expect(archived, initialSave![MidiPerformanceImport.projectKey]);
+          final stored = MidiPerformanceImport.tryRead(
+            (archived as List).single,
+          )!;
+          expect(stored.performance.toJson(), source!.performance!.toJson());
+          expect(
+            stored.bankSha256,
+            '5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3',
+          );
+          expect(stored.keepFileTiming, sourceClock);
+          expect(stored.projectionBpm, bpm);
+          expect(
+            stored.clips.map((binding) => binding.channel),
+            parts.map((part) => part.$2),
+          );
+          final tracks = (saved['tracks'] as List).cast<Map>();
+          for (final binding in stored.clips) {
+            final track = tracks.singleWhere(
+              (track) => track['clipId'] == binding.clipId,
+            );
+            expect(
+              binding.originalNoteIds,
+              (track['midiNotes'] as List).cast<Map>().map(
+                (note) => note['id'],
+              ),
+            );
+          }
+        } else {
+          expect(archived, isNull);
+        }
         expect(saved.toString(), contains('midiChannel: 10'));
         final rowStates = (saved['rowStates'] as List).cast<Map>();
         final bells = rowStates.singleWhere(
@@ -372,6 +502,20 @@ void main() {
           (reopened.snapshot()['clips'] as List).length,
           existing.length + parts.length,
         );
+
+        if (testPerformance) {
+          await reopened.undo();
+          expect(reopened.snapshot()['clips'], existing);
+          await waitForSave(
+            (state) => !state.containsKey(MidiPerformanceImport.projectKey),
+          );
+          await reopened.redo();
+          expect(reopened.snapshot()['clips'], imported['clips']);
+          final savedAgain = await waitForSave(
+            (state) => state[MidiPerformanceImport.projectKey] is List,
+          );
+          expect(savedAgain[MidiPerformanceImport.projectKey], archived);
+        }
 
         final settings = find.byWidgetPredicate(
           (widget) =>
@@ -413,8 +557,8 @@ void main() {
               .notes
               .single;
           expect(note.pitch, pitch);
-          expect(note.startBeat, closeTo(4.125, 0.0001));
-          expect(note.lengthBeats, closeTo(.75, 0.0001));
+          expect(note.startBeat, closeTo(4 + expectedStartBeat, 0.0001));
+          expect(note.lengthBeats, closeTo(expectedLengthBeats, 0.0001));
           expect(note.velocity, 73 / 127);
           expect(note.midiChannel, channel);
           expect(note.midiProgram, program);

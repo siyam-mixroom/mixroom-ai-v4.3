@@ -212,6 +212,18 @@ class ProjectManager {
     _libraryRoot = null;
   }
 
+  /// Experimental formats may only write to the disposable fixture library.
+  static bool isInTestLibrary(Directory project) {
+    final root = _rootDirectoryOverrideForTesting;
+    if (root == null) return false;
+    try {
+      return p.dirname(project.resolveSymbolicLinksSync()) ==
+          root.resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   static String _nextProjectId() =>
       DateTime.now().microsecondsSinceEpoch.toString();
 

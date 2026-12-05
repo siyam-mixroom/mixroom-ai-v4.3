@@ -1,4 +1,6 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/helpers/midi_performance.dart';
+import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/widgets/midi_file_import_dialog.dart';
 import 'package:mixroom/ai/chat_wait_label.dart';
@@ -9048,6 +9050,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final List<_ProjectLoadIssue> _projectLoadIssues = <_ProjectLoadIssue>[];
   final Map<String, _PreservedProjectTrack> _preservedProjectTracks =
       <String, _PreservedProjectTrack>{};
+  final _midiPerformanceImports = <String, MidiPerformanceImport>{};
+  Object? _unrecognizedMidiPerformanceImports;
+  bool _inMidiPerformanceTestLibrary = false;
   final SfzDefinitionLoader _sfzDefinitionLoader = SfzDefinitionLoader();
   static final Set<int> _allMidiPitches = Set<int>.unmodifiable(<int>{
     for (var pitch = 0; pitch <= 127; pitch++) pitch,
@@ -18870,6 +18875,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .toString()
           .isNotEmpty;
       _usingCompatibilityAudio = compatibilityOpen.usingCompatibleAudio;
+      _restoreMidiPerformanceImports(json);
       _compatibilityAudioRequired =
           !_usingCompatibilityAudio && sourceInspect.needsPluginAudio;
       _compatibilityAudioCurrent =
@@ -23119,6 +23125,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "loopEndMs": _loopEndMs,
       },
     };
+    final performanceImports =
+        _unrecognizedMidiPerformanceImports ?? _encodeMidiPerformanceImports();
+    if (performanceImports != null) {
+      json[MidiPerformanceImport.projectKey] = performanceImports;
+    }
     if (_libraryAccountId.isNotEmpty) {
       json['libraryAccountId'] = _libraryAccountId;
     }
@@ -23298,6 +23309,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               _commandBool(command, 'batchGraphMutations') ?? false,
           atomicRedo: _commandBool(command, 'atomicRedo') ?? false,
         );
+      case 'testMidiPerformanceImport':
+        if (!_inMidiPerformanceTestLibrary) return null;
+        final entry = MidiPerformanceImport.tryRead(command['entry']);
+        return entry == null ? null : _midiPerformanceImportAction(entry);
       case 'clipPresenceAdd':
       case 'clipPresenceDelete':
         final rawClip = command['clip'];
