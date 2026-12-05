@@ -18,6 +18,8 @@ preferences, undo/recovery metadata, and optional cloud-facing state. This page
 points to the code that owns those concerns and records the invariants that
 should not drift.
 
+Imported MIDI uses the existing note and instrument identifiers and persists starting volume and pan as ordinary row mixer state. The import undo command records these initial values so a recreated lane restores its mix. [Standard MIDI files](standard_midi_files.md)
+
 ## Client Entry Points
 
 - `lib/helpers/project_manager.dart`

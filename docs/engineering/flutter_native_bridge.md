@@ -39,6 +39,8 @@ names, arguments, results and platform dispatch remain unchanged. The native
 Projects journeys now await and record actual shutdown after returning from
 the DAW; see [Audio engine architecture](audio_engine_architecture.md).
 
+The Standard MIDI decoder returns optional starting mixer values on parts with an unambiguous source channel. Flutter consumes this metadata during the ordinary import transaction. [Standard MIDI files](standard_midi_files.md)
+
 ## iOS playback reconciliation (PRO-167)
 
 The existing V2 intent transition accepts `reconcilePlayback`. This output-only

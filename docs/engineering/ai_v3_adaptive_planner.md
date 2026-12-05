@@ -28,6 +28,8 @@ PRO-11 local comments add a separate composer and draft store. They do not enter
 planning or alter the immutable V3 snapshot. Existing planner guidance and gates
 remain applicable until the separate comment-assistance increment.
 
+File-picker and Finder MIDI import resolve the source instrument and starting mixer values through the local editor. The planner accesses imported material through the existing editor capabilities after import. [Standard MIDI files](standard_midi_files.md)
+
 ## Objective and evidence
 
 V3 must preserve one model's understanding of the original request without
