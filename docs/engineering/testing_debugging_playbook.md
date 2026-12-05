@@ -32,6 +32,8 @@ Its deployed-source upgrade probe uses synthetic records and loopback storage;
 this is backend compatibility evidence, not released-client execution. Reuse
 unchanged native/Auto evidence while no production scheduling code changes.
 
+Use the native MIDI interchange fixture to verify a multipart file with exact glockenspiel and pizzicato patches and unambiguous starting mix. Verify both project export and saved lane values after undo and redo. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback)
+
 ## Fast Local Checks
 
 Composer coverage includes the `segmented` macOS case in

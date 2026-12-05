@@ -6,6 +6,8 @@ Last reviewed: 2026-10-17
 Update trigger: Update this when navigation, state ownership, service
 boundaries, backend contracts, or top-level product surfaces change.
 
+The editor imports locally selected MIDI through a native codec and commits the resolved instrument lanes and starting mix together. Finder drop and the file picker share the same preview and import workflow. [Standard MIDI files](standard_midi_files.md)
+
 ## Shape Of The App
 
 Mixroom is a Flutter app with native audio processing. The Flutter layer owns
