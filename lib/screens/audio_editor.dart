@@ -19320,8 +19320,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             if (sourceTempoBpm <= 0.0) {
               sourceTempoBpm = _tempo;
             }
-            stretchToProjectTempo = true;
-            tempoStretchPreservePitch = true;
+            final archivedPerformance =
+                _archivedMidiPerformanceForClip(savedClipId);
+            stretchToProjectTempo = archivedPerformance == null ||
+                !archivedPerformance.keepFileTiming;
+            if (archivedPerformance == null) {
+              tempoStretchPreservePitch = true;
+            }
           }
 
           final automationList = (map["automation"] as List?) ?? [];
@@ -35532,7 +35537,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!clip.isMidi || notes.isEmpty) return clip.trimEnd;
     final materialDuration = _estimatedMidiMaterialDuration(
       notes,
-      sourceTempoBpm: _trackBelongsToTimelineMidiImport(clip.clipId)
+      sourceTempoBpm: _archivedMidiPerformanceForClip(clip.clipId) != null
           ? _resolvedClipSourceTempoBpm(clip)
           : _clampTempo(_tempo),
       minimumDuration: Duration.zero,
@@ -35565,7 +35570,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentName: instrumentName,
       instrumentParams: instrumentParams,
     );
-    if (!_trackBelongsToTimelineMidiImport(clip.clipId)) {
+    if (_archivedMidiPerformanceForClip(clip.clipId) == null) {
       clip.sourceTempoBpm = _clampTempo(_tempo);
       clip.stretchToProjectTempo = true;
       clip.tempoStretchPreservePitch = true;
@@ -37739,7 +37744,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) async {
     if (!clip.isMidi || clip.engineClipId < 0) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
-    if (resetSourceClock && !_trackBelongsToTimelineMidiImport(clip.clipId)) {
+    if (resetSourceClock &&
+        _archivedMidiPerformanceForClip(clip.clipId) == null) {
       clip.sourceTempoBpm = _clampTempo(_tempo);
       clip.stretchToProjectTempo = true;
       clip.tempoStretchPreservePitch = true;

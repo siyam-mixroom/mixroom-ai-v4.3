@@ -235,6 +235,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         : null;
   }
 
+  MidiPerformanceImport? _archivedMidiPerformanceForClip(String clipId) =>
+      _midiPerformanceImports.values
+          .where((entry) => entry.clips.any((clip) => clip.clipId == clipId))
+          .firstOrNull;
+
   bool _trackBelongsToTimelineMidiImport(String? clipId) =>
       clipId != null &&
       _timelineMidiPerformanceImport?.clips.any(
