@@ -1,6 +1,7 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
+import 'package:mixroom/helpers/midi_performance_timeline.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/widgets/midi_file_import_dialog.dart';
 import 'package:mixroom/ai/chat_wait_label.dart';
@@ -9051,6 +9052,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final Map<String, _PreservedProjectTrack> _preservedProjectTracks =
       <String, _PreservedProjectTrack>{};
   final _midiPerformanceImports = <String, MidiPerformanceImport>{};
+  final _preparedMidiTimelineRequests = <int, Object>{};
+  final _preparedMidiTimelineClips = <int, String>{};
   Object? _unrecognizedMidiPerformanceImports;
   bool _inMidiPerformanceTestLibrary = false;
   final SfzDefinitionLoader _sfzDefinitionLoader = SfzDefinitionLoader();
@@ -34964,6 +34967,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required double startSec,
     required double lengthSec,
     required double inFileOffsetSec,
+    String? persistentClipId,
   }) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (engineClipId < 0 || rowId < 0) return false;
@@ -34993,44 +34997,90 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentId,
       instrumentParams,
     );
-    final loadRequestId = ++_nextMidiClipLoadRequestId;
-    final loaded = await runTimedNativeOperation<bool>(
-      'MIDI instrument load $liveInstrumentId '
-      'clip=$engineClipId request=$loadRequestId',
-      () => _runWithAndroidEngineCriticalSection(
-        () => JuceAudioEngine.loadMidiClip(
-          engineClipId,
-          rowId,
-          instrumentId: liveInstrumentId,
-          instrumentName: instrumentName,
-          notes: _midiNotesToEnginePayload(midiNotes),
-          params: normalizedParams,
-          sourceTempoBpm: sourceTempoBpm,
-          startSec: startSec,
-          lengthSec: math.max(0.0, lengthSec),
-          inFileOffsetSec: math.max(0.0, inFileOffsetSec),
-          loadRequestId: loadRequestId,
-        ),
-      ),
-      timeout: _kProjectPluginInstanceRestoreTimeout,
-      logger: _isProjectLoading ? _projectLoadTrace : null,
-      onTimeout: () {
-        // Cancellation must not extend the user-visible timeout if the native
-        // message thread is the component that is stalled.
-        unawaited(
-          JuceAudioEngine.cancelMidiClipLoad(
-            clipIndex: engineClipId,
+    Future<bool> load([String? preparedAudioPath]) async {
+      final loadRequestId = ++_nextMidiClipLoadRequestId;
+      final loaded = await runTimedNativeOperation<bool>(
+        'MIDI instrument load $liveInstrumentId '
+        'clip=$engineClipId request=$loadRequestId',
+        () => _runWithAndroidEngineCriticalSection(
+          () => JuceAudioEngine.loadMidiClip(
+            engineClipId,
+            rowId,
+            instrumentId: liveInstrumentId,
+            instrumentName: instrumentName,
+            notes: _midiNotesToEnginePayload(midiNotes),
+            params: normalizedParams,
+            sourceTempoBpm: sourceTempoBpm,
+            startSec: startSec,
+            lengthSec: math.max(0.0, lengthSec),
+            inFileOffsetSec: math.max(0.0, inFileOffsetSec),
             loadRequestId: loadRequestId,
+            preparedAudioPath: preparedAudioPath,
           ),
-        );
-      },
-    );
-    return loaded ?? false;
+        ),
+        timeout: _kProjectPluginInstanceRestoreTimeout,
+        logger: _isProjectLoading ? _projectLoadTrace : null,
+        onTimeout: () {
+          // Cancellation must not extend the user-visible timeout if the native
+          // message thread is the component that is stalled.
+          unawaited(
+            JuceAudioEngine.cancelMidiClipLoad(
+              clipIndex: engineClipId,
+              loadRequestId: loadRequestId,
+            ),
+          );
+        },
+      );
+      return loaded ?? false;
+    }
+
+    if (!_trackBelongsToTimelineMidiImport(persistentClipId)) return load();
+    final request = Object();
+    _preparedMidiTimelineRequests[engineClipId] = request;
+    final currentClip = _audioTracks
+        .where((clip) => clip.engineClipId == engineClipId)
+        .firstOrNull;
+    bool current() =>
+        mounted &&
+        identical(_preparedMidiTimelineRequests[engineClipId], request) &&
+        (currentClip == null || _audioTracks.contains(currentClip));
+    try {
+      final scratch = await _prepareMidiPerformanceTimelineAudio(
+        clipId: persistentClipId,
+        instrumentId: instrumentId,
+        notes: midiNotes,
+        sourceTempoBpm: sourceTempoBpm,
+      );
+      if (scratch != null) {
+        try {
+          if (!current()) return false;
+          if (await load(p.join(scratch.path, 'performance.wav'))) {
+            if (!current()) return false;
+            _preparedMidiTimelineClips[engineClipId] = persistentClipId!;
+            return true;
+          }
+        } finally {
+          await _discardMidiPerformanceAudio(scratch);
+        }
+      }
+      if (!current()) return false;
+      final loaded = await load();
+      if (!current()) return false;
+      if (loaded) _preparedMidiTimelineClips.remove(engineClipId);
+      return loaded;
+    } finally {
+      if (identical(_preparedMidiTimelineRequests[engineClipId], request)) {
+        _preparedMidiTimelineRequests.remove(engineClipId);
+      }
+    }
   }
 
   Future<bool> _updateMidiClipEventsLive(AudioTrack clip) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
+    if (_trackBelongsToTimelineMidiImport(clip.clipId)) {
+      return _reloadMidiTrackLive(clip, resetSourceClock: false);
+    }
     final unavailable =
         _clipUsesExternalPluginInstrument(clip) &&
         _pluginUnavailable(clip.instrumentId);
@@ -35862,6 +35912,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             startSec: startSec,
             lengthSec: requestedLengthSec,
             inFileOffsetSec: requestedInFileOffsetSec,
+            persistentClipId: clipId,
           ),
         );
       } catch (e, st) {
@@ -37630,18 +37681,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<bool> _reloadMidiTrackLive(AudioTrack clip) async {
+  Future<bool> _reloadMidiTrackLive(
+    AudioTrack clip, {
+    bool resetSourceClock = true,
+  }) async {
     if (!clip.isMidi || clip.engineClipId < 0) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
-    clip.sourceTempoBpm = _clampTempo(_tempo);
-    clip.stretchToProjectTempo = true;
-    clip.tempoStretchPreservePitch = true;
+    if (resetSourceClock && !_trackBelongsToTimelineMidiImport(clip.clipId)) {
+      clip.sourceTempoBpm = _clampTempo(_tempo);
+      clip.stretchToProjectTempo = true;
+      clip.tempoStretchPreservePitch = true;
+    }
 
     final rowId = clip.rowId >= 0 ? clip.rowId : _rowIdAt(clip.rowIndex);
     if (rowId < 0) return false;
     final startSec = clip.offset;
     final lengthSec = _clipTimelineDurationSec(clip);
-    final inFileOffsetSec = clip.trimStart.inMilliseconds.toDouble() / 1000.0;
+    final inFileOffsetSec = clip.trimStart.inMicroseconds / Duration.microsecondsPerSecond;
 
     final reloaded = await _loadMidiClipIntoEngineLive(
       engineClipId: clip.engineClipId,
@@ -37654,6 +37710,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       startSec: startSec,
       lengthSec: lengthSec,
       inFileOffsetSec: inFileOffsetSec,
+      persistentClipId: clip.clipId,
     );
     if (!reloaded) return false;
     await _syncClipEngineStateAfterLoad(clip);
@@ -94382,6 +94439,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_clipUsesExternalPluginInstrument(clip) &&
         _pluginUnavailable(clip.instrumentId))
       return false;
+
+    // The preparation pilot only replaces the timeline source.
+    if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) return false;
 
     final pending = _midiClipEngineRefreshChains[clip.engineClipId];
     if (pending != null) {

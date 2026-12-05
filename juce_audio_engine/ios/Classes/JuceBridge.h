@@ -215,7 +215,8 @@
                 startSec:(double)startSec
                lengthSec:(double)lengthSec
          inFileOffsetSec:(double)inFileOffsetSec
-           loadRequestId:(int64_t)loadRequestId;
+           loadRequestId:(int64_t)loadRequestId
+      preparedAudioPath:(nullable NSString *)preparedAudioPath;
 + (BOOL)cancelMidiClipLoadObjC:(NSInteger)clipIndex
                  requestId:(int64_t)loadRequestId;
 + (BOOL)updateMidiClipObjC:(NSInteger)clipIndex

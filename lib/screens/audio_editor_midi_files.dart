@@ -38,23 +38,7 @@ class _GeneralMidiAudition {
   Future<String> _play(bool fileTiming) async {
     final scratch = _scratch ??= await (await getTemporaryDirectory())
         .createTemp('mixroom-gm-audition-');
-    final localBank = File(p.join(scratch.path, 'bank.sf3'));
-    if (!await localBank.exists()) {
-      final source = File(_bankPath);
-      if (await source.length() != _bankSize) {
-        throw const MidiFileException(
-          'The reference SoundFont has the wrong size.',
-        );
-      }
-      await source.openRead(0, _bankSize + 1).pipe(localBank.openWrite());
-      final digest = await crypto.sha256.bind(localBank.openRead()).single;
-      if (digest.toString() != _bankDigest) {
-        await localBank.delete();
-        throw const MidiFileException(
-          'The reference SoundFont checksum differs.',
-        );
-      }
-    }
+    final localBank = await prepareBank(scratch);
     if (_closed) return '';
     final output = File(
       p.join(scratch.path, fileTiming ? 'source.wav' : 'fit.wav'),
@@ -86,6 +70,27 @@ class _GeneralMidiAudition {
         : 'Playing with ${skipped + unmatched} unsupported or unmatched events.';
   }
 
+  static Future<File> prepareBank(Directory scratch) async {
+    final localBank = File(p.join(scratch.path, 'bank.sf3'));
+    if (!await localBank.exists()) {
+      final source = File(_bankPath);
+      if (await source.length() != _bankSize) {
+        throw const MidiFileException(
+          'The reference SoundFont has the wrong size.',
+        );
+      }
+      await source.openRead(0, _bankSize + 1).pipe(localBank.openWrite());
+      final digest = await crypto.sha256.bind(localBank.openRead()).single;
+      if (digest.toString() != _bankDigest) {
+        await localBank.delete();
+        throw const MidiFileException(
+          'The reference SoundFont checksum differs.',
+        );
+      }
+    }
+    return localBank;
+  }
+
   Future<void> close() async {
     _closed = true;
     try {
@@ -114,14 +119,14 @@ class _MidiPerformanceImportAction extends EditorUndoAction {
   _MidiPerformanceImportAction(this.entry, this.add, this.remove);
 
   final MidiPerformanceImport entry;
-  final void Function(MidiPerformanceImport) add;
+  final Future<void> Function(MidiPerformanceImport) add;
   final void Function(String) remove;
 
   @override
   String get description => 'Store MIDI performance source';
 
   @override
-  Future<void> redo() async => add(entry);
+  Future<void> redo() => add(entry);
 
   @override
   Future<void> undo() async => remove(entry.id);
@@ -187,7 +192,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
 
   _MidiPerformanceImportAction _midiPerformanceImportAction(
     MidiPerformanceImport entry,
-  ) => _MidiPerformanceImportAction(entry, (entry) {
+  ) => _MidiPerformanceImportAction(entry, (entry) async {
     _requireProjectSourceWrite();
     if (!_inMidiPerformanceTestLibrary ||
         _unrecognizedMidiPerformanceImports != null ||
@@ -201,7 +206,101 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       throw StateError('midi_performance_import_conflict');
     }
     _midiPerformanceImports[entry.id] = entry;
+    if (_timelineMidiPerformanceImport == entry) {
+      for (final binding in entry.clips) {
+        final clip = _audioTracks.firstWhere(
+          (track) => track.clipId == binding.clipId,
+        );
+        try {
+          await _reloadMidiTrackLive(clip, resetSourceClock: false);
+        } catch (_) {
+          // The import already admitted its compatible instrument.
+          debugPrint('Could not prepare General MIDI timeline clip.');
+        }
+      }
+    }
   }, _midiPerformanceImports.remove);
+
+  MidiPerformanceImport? get _timelineMidiPerformanceImport {
+    if (!const bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE') ||
+        !_inMidiPerformanceTestLibrary ||
+        !_GeneralMidiAudition.enabled) {
+      return null;
+    }
+    final archive = _midiPerformanceImports.values.firstOrNull;
+    return archive != null &&
+            archive.bankSha256 == _GeneralMidiAudition._bankDigest &&
+            archive.clips.length <= 8
+        ? archive
+        : null;
+  }
+
+  bool _trackBelongsToTimelineMidiImport(String? clipId) =>
+      clipId != null &&
+      _timelineMidiPerformanceImport?.clips.any(
+            (binding) => binding.clipId == clipId,
+          ) ==
+          true;
+
+  Future<Directory?> _prepareMidiPerformanceTimelineAudio({
+    required String? clipId,
+    required String instrumentId,
+    required List<MidiNote> notes,
+    required double sourceTempoBpm,
+  }) async {
+    final archive = _timelineMidiPerformanceImport;
+    final binding = archive?.clips
+        .where((binding) => binding.clipId == clipId)
+        .firstOrNull;
+    if (archive == null ||
+        binding == null ||
+        instrumentId != binding.fallbackInstrumentId ||
+        notes.isEmpty) {
+      return null;
+    }
+    Directory? scratch;
+    var success = false;
+    try {
+      final bytes = buildMidiPerformanceTimelineSource(
+        archive: archive,
+        binding: binding,
+        notes: notes,
+        sourceTempoBpm: sourceTempoBpm,
+      );
+      if (bytes == null) return null;
+      scratch = await Directory.systemTemp.createTemp('mixroom-gm-timeline-');
+      final bank = await _GeneralMidiAudition.prepareBank(scratch);
+      final input = File(p.join(scratch.path, 'performance.mid'));
+      final output = p.join(scratch.path, 'performance.wav');
+      await input.writeAsBytes(bytes);
+      final rendered = await JuceAudioEngine.renderGeneralMidiPreview(
+        input: input.path,
+        bank: bank.path,
+        output: output,
+        projectBpm: 0,
+      );
+      if (rendered == null) return null;
+      final info = jsonDecode(utf8.decode(rendered)) as Map;
+      success =
+          info['error'] == null &&
+          info['skipped'] == 0 &&
+          info['unmatchedNotes'] == 0;
+      return success ? scratch : null;
+    } catch (_) {
+      return null;
+    } finally {
+      if (!success && scratch != null)
+        await _discardMidiPerformanceAudio(scratch);
+    }
+  }
+
+  Future<void> _discardMidiPerformanceAudio(Directory scratch) async {
+    try {
+      await scratch.delete(recursive: true);
+    } on FileSystemException {
+      // The temporary directory can be collected by the OS.
+    }
+  }
 
   bool get _canImportMidiFile =>
       _midiFilesSupported &&
@@ -596,6 +695,16 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                         track: part.sourceTrack,
                         channel: part.channel,
                         program: part.program,
+                        fallbackInstrumentId:
+                            options.instrumentOverrides.containsKey(
+                              selected.firstWhere(
+                                (index) => identical(placedParts[index], part),
+                              ),
+                            )
+                            ? null
+                            : clip.instrumentId,
+                        rowOwnsVolume: part.initialMix?.gainUi != null,
+                        rowOwnsPan: part.initialMix?.panUi != null,
                         originalNoteIds: [
                           for (final note in clip.midiNotes) note.id,
                         ],

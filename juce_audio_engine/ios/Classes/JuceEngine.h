@@ -6380,7 +6380,8 @@ public:
         double startSec,
         double lengthSec,
         double inFileOffsetSec,
-        std::int64_t loadRequestId);
+        std::int64_t loadRequestId,
+        const juce::File &preparedAudioFile = {});
     bool installPreparedMidiClipLoad(
         const PreparedMidiClipLoadPtr &preparedLoad);
     bool cancelMidiClipLoad(int clipId, std::int64_t loadRequestId);
@@ -7082,6 +7083,7 @@ private:
 
         // authoritative source state used to rebuild fresh player nodes
         juce::String sourceFilePath;
+        std::shared_ptr<DecodedClipAudioAsset> preparedMidiAudio;
         juce::String midiInstrumentId;
         juce::String midiInstrumentName;
         juce::Array<TimelineMidiNote> midiNotes;

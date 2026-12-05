@@ -1754,6 +1754,7 @@ class JuceAudioEngine {
     double lengthSec = 0.0,
     double inFileOffsetSec = 0.0,
     int loadRequestId = 0,
+    String? preparedAudioPath,
   }) async {
     try {
       final ok = await _ch.invokeMethod<bool>('loadMidiClip', {
@@ -1769,6 +1770,7 @@ class JuceAudioEngine {
         'lengthSec': lengthSec,
         'inFileOffsetSec': inFileOffsetSec,
         'loadRequestId': loadRequestId,
+        if (preparedAudioPath != null) 'preparedAudioPath': preparedAudioPath,
       });
       return ok ?? false;
     } on PlatformException catch (e) {

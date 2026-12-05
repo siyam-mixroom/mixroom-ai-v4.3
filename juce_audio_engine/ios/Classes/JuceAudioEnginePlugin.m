@@ -8405,6 +8405,12 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         double lengthSec = [args[@"lengthSec"] doubleValue];
         double inFileOffsetSec = [args[@"inFileOffsetSec"] doubleValue];
         int64_t loadRequestId = [args[@"loadRequestId"] longLongValue];
+        NSString *preparedAudioPath = nil;
+#if defined(DEBUG) && TARGET_OS_OSX
+        if ([args[@"preparedAudioPath"] isKindOfClass:[NSString class]]) {
+            preparedAudioPath = [args[@"preparedAudioPath"] copy];
+        }
+#endif
         FlutterResult loadResult = [result copy];
         const BOOL builtInInstrument =
             [JuceBridge isBuiltInMidiInstrumentObjC:instrumentId];
@@ -8433,7 +8439,8 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                                           startSec:startSec
                                          lengthSec:lengthSec
                                    inFileOffsetSec:inFileOffsetSec
-                                     loadRequestId:loadRequestId];
+                                     loadRequestId:loadRequestId
+                                preparedAudioPath:preparedAudioPath];
             dispatch_async(dispatch_get_main_queue(), ^{
                 loadResult(@(ok));
             });

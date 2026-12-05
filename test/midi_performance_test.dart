@@ -88,6 +88,9 @@ void main() {
             channel: 1,
             program: 9,
             originalNoteIds: ['a'],
+            fallbackInstrumentId: null,
+            rowOwnsVolume: false,
+            rowOwnsPan: false,
           ),
           (
             clipId: 'harmony',
@@ -95,6 +98,9 @@ void main() {
             channel: 1,
             program: 9,
             originalNoteIds: ['b'],
+            fallbackInstrumentId: null,
+            rowOwnsVolume: false,
+            rowOwnsPan: false,
           ),
         ],
       );
@@ -165,6 +171,9 @@ void main() {
             channel: 1,
             program: 9,
             originalNoteIds: ['a'],
+            fallbackInstrumentId: null,
+            rowOwnsVolume: false,
+            rowOwnsPan: false,
           ),
         ],
       );

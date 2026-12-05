@@ -8,6 +8,9 @@ typedef MidiPerformanceClipBinding = ({
   int channel,
   int? program,
   List<String> originalNoteIds,
+  String? fallbackInstrumentId,
+  bool rowOwnsVolume,
+  bool rowOwnsPan,
 });
 
 /// The archived source for an import in the isolated development library.
@@ -28,6 +31,9 @@ class MidiPerformanceImport {
              channel: clip.channel,
              program: clip.program,
              originalNoteIds: List<String>.unmodifiable(clip.originalNoteIds),
+             fallbackInstrumentId: clip.fallbackInstrumentId,
+             rowOwnsVolume: clip.rowOwnsVolume,
+             rowOwnsPan: clip.rowOwnsPan,
            ),
        ]);
 
@@ -85,6 +91,13 @@ class MidiPerformanceImport {
       final channel = rawClip['channel'];
       final program = rawClip['program'];
       final rawNotes = rawClip['originalNoteIds'];
+      final instrument = rawClip['fallbackInstrumentId'];
+      if (instrument != null &&
+          (instrument is! String ||
+              instrument.isEmpty ||
+              instrument.length > 256)) {
+        return null;
+      }
       if (clipId is! String ||
           !_validId(clipId) ||
           !clipIds.add(clipId) ||
@@ -114,6 +127,9 @@ class MidiPerformanceImport {
         channel: channel,
         program: program as int?,
         originalNoteIds: ids,
+        fallbackInstrumentId: instrument as String?,
+        rowOwnsVolume: rawClip['rowOwnsVolume'] == true,
+        rowOwnsPan: rawClip['rowOwnsPan'] == true,
       ));
     }
 
@@ -142,6 +158,10 @@ class MidiPerformanceImport {
           'channel': clip.channel,
           'program': clip.program,
           'originalNoteIds': clip.originalNoteIds,
+          if (clip.fallbackInstrumentId != null)
+            'fallbackInstrumentId': clip.fallbackInstrumentId,
+          if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
+          if (clip.rowOwnsPan) 'rowOwnsPan': true,
         },
     ],
   };
