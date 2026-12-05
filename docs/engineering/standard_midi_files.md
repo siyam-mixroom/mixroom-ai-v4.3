@@ -61,7 +61,13 @@ flutter test -d macos \
 
 The editor accepts new archives only in a debug project immediately inside the disposable library installed by the fixture, with no cloud project or workspace metadata. The full-file import shares one source archive across its new clips and links it to stable clip IDs and the original projected note IDs. The undo command also carries the archive for redo across reopen. Multiple clips can refer to the same source channel. The archive carries the source tempo map, selected timing mode and reference-bank digest. The fixture exercises both timing choices. A changing-tempo file includes sustain and a bend placed in a separate source track from the notes.
 
-The archive is source data. Timeline playback and edited MIDI export still use the ordinary note model, and the fixture gate keeps the format out of regular project libraries. The test does not authorize production sharing or enable the GM renderer for timeline playback.
+### Prepared timeline playback
+
+Add `--dart-define=MIXROOM_TEST_GM_TIMELINE=true` to the isolated integration build to exercise prepared General MIDI audio. Select the source-clock case with `--plain-name performance_source_clock`. The optional `MIXROOM_TEST_GM_PRIVATE_MIDI` define points the `private_general_midi` case at the original seven-part Jingle Bells file. The fixture copies the file into a disposable project library and removes the copy after the run.
+
+The pilot renders the current notes and supported source controller events to a temporary stereo WAV with the same worker used for the audition. JUCE decodes the WAV off the audio callback, then uses the same in-memory audio in its timeline and export graphs. The editor keeps ordinary MIDI notes as the editable source. Static volume and pan transferred to the row mixer are neutralized in the synth, so the controls apply once. The export snapshot checks the identity of the installed notes and source tempo before reusing the prepared audio.
+
+This development build supports a single archived arrangement with up to eight separately owned channels and files up to two minutes. Unsupported events, overlapping notes of the same pitch, shared playable channels and missing banks use the compatible Mixroom instruments. Source timing remains anchored to its imported clock for note edits. Live keyboard audition for prepared clips, full event remapping for split and duplicate, and edited SMF export with controller data remain separate work. Keep release and shared-project acceptance on the ordinary contract until those gates pass.
 
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
 

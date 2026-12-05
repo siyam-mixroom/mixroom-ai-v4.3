@@ -60,9 +60,13 @@ ffmpeg -hide_banner -nostats -i /tmp/mixroom-gm-check.wav -t 20 \
   -af loudnorm=print_format=json -f null -
 ```
 
+## Prepared macOS timeline
+
+The isolated timeline build uses the archived source controller stream and current note edits to prepare PCM at 48 kHz. The ordinary JUCE timeline processor reads the resulting audio and the offline graph takes the same immutable buffer. An edited export request with a stale prepared source fails its snapshot check. The existing note projection is available for unsupported input. [Timeline sequence](../../../lib/helpers/midi_performance_timeline.dart) · [Native graph](../../../juce_audio_engine/ios/Classes/JuceEngine.cpp) · [Fixture](../../../integration_test/midi_file_interchange_macos_test.dart)
+
 ## Outstanding implementation
 
-- Integrate the editable performance and controllers into the shared realtime JUCE transport, including seek, loops, mute and solo, channel-shared state, and live/offline export parity. The audition currently renders the source file. The imported clip uses the ordinary instrument lane.
+- Develop the shipping realtime synthesizer and validate audio callback budgets, voice recovery, mute and solo, and routing for channels shared by multiple playable clips. The prepared macOS pilot renders off the callback and shares PCM for timeline playback and audio export.
 - Finish full controller and profile coverage. The reference audition counts unsupported controls and device messages. Approve the shipping bank and engine with platform performance and distribution evidence.
-- Build the effective edited performance from the archived source and current clip state. Verify event ownership across trim, split, duplicate and delete. Exercise bundle exchange with actual earlier app versions and prove safe mixed-version publication before enabling faithful sharing.
+- Complete event ownership across trim, split, duplicate and delete, and retain controller data in edited Standard MIDI export. Exercise bundle exchange with actual earlier app versions and prove safe mixed-version publication before enabling faithful sharing.
 - Add production rollout controls, canary telemetry, and rollback verification after the saved-project and device gates pass.

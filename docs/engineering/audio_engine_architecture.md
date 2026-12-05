@@ -35,6 +35,8 @@ Mac debug assistant analysis requests an exact bounded PCM window through `expor
 
 Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md)
 
+The macOS debug timeline fixture shares prepared General MIDI PCM between a live timeline processor and the isolated offline graph. The editor sends current notes and archived controller timing to the preparation worker. Clip identity stays MIDI and scheduling, mixer routing and export keep using the existing JUCE graph. [Prepared timeline playback](standard_midi_files.md#prepared-timeline-playback)
+
 ## Responsibilities
 
 The engine owns:
