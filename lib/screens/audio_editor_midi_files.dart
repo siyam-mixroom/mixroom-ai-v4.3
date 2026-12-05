@@ -70,7 +70,7 @@ class _GeneralMidiAudition {
         : 'Playing with ${skipped + unmatched} unsupported or unmatched events.';
   }
 
-  static Future<File> prepareBank(Directory scratch) async {
+  static Future<File> prepareBank(Directory scratch) => Isolate.run(() async {
     final localBank = File(p.join(scratch.path, 'bank.sf3'));
     if (!await localBank.exists()) {
       final source = File(_bankPath);
@@ -89,7 +89,7 @@ class _GeneralMidiAudition {
       }
     }
     return localBank;
-  }
+  });
 
   Future<void> close() async {
     _closed = true;

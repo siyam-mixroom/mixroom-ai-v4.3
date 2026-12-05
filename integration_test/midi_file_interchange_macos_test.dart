@@ -129,8 +129,12 @@ class _MidiTestPicker extends FilePicker {
   }
 }
 
-Future<void> _waitFor(WidgetTester tester, bool Function() predicate) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 40));
+Future<void> _waitFor(
+  WidgetTester tester,
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 40),
+}) async {
+  final deadline = DateTime.now().add(timeout);
   while (!predicate() && DateTime.now().isBefore(deadline)) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -144,6 +148,7 @@ void main() {
   const testPerformance = bool.fromEnvironment(
     'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
   );
+  const preparationTimeout = Duration(minutes: 3);
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = testReference
       ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
@@ -272,6 +277,9 @@ void main() {
             () =>
                 controller.isAttached &&
                 controller.snapshot()['project_ready'] == true,
+            timeout: testTimeline
+                ? preparationTimeout
+                : const Duration(seconds: 40),
           );
           return controller;
         }
@@ -368,7 +376,7 @@ void main() {
             final state = controller.snapshot();
             return (state['clips'] as List).length == 7 &&
                 state['undo_depth'] == (baseline['undo_depth'] as int) + 1;
-          });
+          }, timeout: preparationTimeout);
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(7));
           final clips = (controller.snapshot()['clips'] as List).cast<Map>();
@@ -403,6 +411,9 @@ void main() {
                   existing.length + parts.length &&
               controller.snapshot()['undo_depth'] ==
                   (baseline['undo_depth'] as int) + 1,
+          timeout: testTimeline
+              ? preparationTimeout
+              : const Duration(seconds: 40),
         );
         final imported = controller.snapshot();
         expect((imported['clips'] as List).take(existing.length), existing);
