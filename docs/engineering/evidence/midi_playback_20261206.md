@@ -64,6 +64,14 @@ ffmpeg -hide_banner -nostats -i /tmp/mixroom-gm-check.wav -t 20 \
 
 The isolated timeline build uses the archived source controller stream and current note edits to prepare PCM at 48 kHz. The ordinary JUCE timeline processor reads the resulting audio and the offline graph takes the same immutable buffer. An edited export request with a stale prepared source fails its snapshot check. The existing note projection is available for unsupported input. [Timeline sequence](../../../lib/helpers/midi_performance_timeline.dart) · [Native graph](../../../juce_audio_engine/ios/Classes/JuceEngine.cpp) · [Fixture](../../../integration_test/midi_file_interchange_macos_test.dart)
 
+The native source-clock fixture passed at `a5b17412`. It checked that audio stays audible through a seek and loop, a pitch edit changes the exported waveform, and undo, redo and reopening reproduce the expected waveform. Reopening and preparing the six short source-clock clips took 24.6 seconds in this debug run. Bank preparation latency and memory remain release gates.
+
+The private Jingle Bells source passed its separate native fixture at `ec5397c6`. The import prepared audio for all seven tracks, retained all 2,407 editable notes, and exported the full arrangement as a 48 kHz, 24-bit WAV through the isolated JUCE mix graph. The test completed in 45 seconds. The fixture kept the source and output in disposable local storage. The source project JSON contained the complete archive and editable notes. Its whole-import undo command exceeded the existing persisted undo limit.
+
+The missing-bank fixture passed at `6a5d3e3d`. With a deliberately absent SoundFont, the project reopened with identical editable clips, retained its archived timing choice, and produced non-silent audio using the compatible Mixroom instruments. The fixture caught and corrected an older restore rule that always made MIDI clips follow project tempo.
+
+The focused Flutter suite passed all 21 checks, and all nine independent JUCE codec tests passed. The broader Flutter run recorded 4,618 passing, 28 skipped and 28 failing. It included all 26 failures from the earlier merge-base run and two additional authentication restore cases. Both cases wait 10 ms for asynchronous restore. The unchanged authentication suite passed all 15 tests when run on its own on the candidate and on the merge base.
+
 ## Outstanding implementation
 
 - Develop the shipping realtime synthesizer and validate audio callback budgets, voice recovery, mute and solo, and routing for channels shared by multiple playable clips. The prepared macOS pilot renders off the callback and shares PCM for timeline playback and audio export.
