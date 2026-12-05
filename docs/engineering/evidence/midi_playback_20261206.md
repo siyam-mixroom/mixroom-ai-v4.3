@@ -14,14 +14,16 @@ The versioned reader captures time-stamped channel, port, program, bank, pitch, 
 
 | Check | Evidence |
 | --- | --- |
-| Focused import PR | 14 Flutter tests and eight independent JUCE codec tests passed against the draft head. |
+| Focused import PR | 14 Flutter tests, eight independent JUCE codec tests, and both native macOS interchange scenarios passed against the draft head. Native coverage includes ordinary lane gain and pan, note and program identity, undo and redo, save, reopen and MIDI export. |
 | Focused development increment | 18 Flutter tests passed, including the source-clock projection and instrument override selection. |
 | Independent JUCE codec | Nine cases passed, including channel setup on a separate source track, timed controls, and tempo changes, compared with Mido. |
 | Native renderer smoke | The Jingle Bells reference output rendered 93.333 seconds plus its release tail with zero skipped events and zero unmatched notes. Synthetic tests produced nonzero audio for all 128 melodic programs at key 60, velocity 100, and for all 47 GM1 percussion keys. |
 | macOS native audition | The app integration test passed on build source `3a2b5850` with the pinned reference bank. It checked both source and project tempo, the rendered WAV, and source-file preservation. |
+| Portable native bridge | The macOS run passed on `c5d498a8`. The fixture checks ordinary and performance-aware MIDI decoding through the Flutter to JUCE channel. |
 | Scoped analysis and release checks | The MIDI targets reproduce the same inherited protected-member warning as the merge base. Docs freshness and the Flutter AI IP boundary scan passed. |
-| iOS simulator build | CocoaPods could not install the pinned ONNX Runtime 1.22.0 archive because the HTTPS certificate presented by the download host failed hostname verification. A trusted vendor distribution of this XCFramework and a generated `ios/Runner.xcworkspace` are required before running the fixture. |
-| Android and Windows | Target execution remains pending. Android needs SDK 36, NDK 28.2.13676358, Java 17 and an ADB-connected target. Windows needs a Windows x64 build and native runtime target. |
+| Repository-wide Flutter comparison | Runtime source `3a2b5850` had 4,616 passing checks and 28 skipped. The merge base had 4,612 passing checks and 28 skipped. Both produced the same 26 failing test cases. The subsequent focused widget test also passed. |
+| iOS simulator build | The stock CocoaPods download for ONNX Runtime 1.22.0 failed HTTPS hostname verification. Microsoft's verified NuGet package supplied the C XCFramework in an isolated retry. The Objective-C 1.22.0 pod still failed hostname verification and pinned upstream source requests returned HTTP 404. A trusted distribution of the Objective-C pod and a generated `ios/Runner.xcworkspace` are required to run the portable fixture. |
+| Android and Windows | Target execution remains pending. Android needs SDK 36, NDK 28.2.13676358, Java 17 and an ADB-connected target. Windows needs a Windows x64 build and native runtime target. [Portable bridge smoke fixture](../../../integration_test/midi_codec_native_test.dart) |
 | Production promotion | Keep the importer PR in draft until the target and released-client compatibility gates pass. The development renderer is gated to macOS debug builds with an explicit reference-bank path. |
 
 ## Outstanding implementation
