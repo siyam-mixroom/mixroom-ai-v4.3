@@ -13,6 +13,8 @@ void main() {
     void Function(MidiImportOptions?) receive, {
     bool hasMapChanges = false,
     bool canPrepareAiReference = false,
+    Map<String, dynamic>? data,
+    Future<({String id, String name})?> Function()? chooseInstrument,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -25,7 +27,7 @@ void main() {
                     context,
                     name: 'Quartet.mid',
                     preview: MidiFilePreview.fromJson(
-                      midiPreviewFixture(hasMapChanges: hasMapChanges),
+                      data ?? midiPreviewFixture(hasMapChanges: hasMapChanges),
                     ),
                     startBeat: 4,
                     instruments: const ['Grand Piano', 'Drum Kit'],
@@ -33,6 +35,7 @@ void main() {
                     preferredRowId: null,
                     canAdoptTempo: !hasMapChanges,
                     canPrepareAiReference: canPrepareAiReference,
+                    chooseInstrument: chooseInstrument,
                   ),
                 );
               },
@@ -97,6 +100,57 @@ void main() {
       expect(result?.prepareAiReference, true);
     },
   );
+
+  testWidgets('can keep source note timing and override one new lane', (
+    tester,
+  ) async {
+    MidiImportOptions? choice;
+    final data = midiPreviewFixture();
+    data['performance'] = {
+      'version': 1,
+      'limited': false,
+      'format': 1,
+      'ppq': 997,
+      'endTick': 1994,
+      'events': [
+        [11, 1, 0, 0x90, 60, 61],
+      ],
+      'tempos': [
+        [0, 500000],
+        [997, 1000000],
+      ],
+      'meters': [],
+      'markers': [],
+      'unsupportedDeviceMessages': 0,
+      'conflictingMetadata': false,
+      'unmatchedNotes': 0,
+    };
+    await open(
+      tester,
+      (value) => choice = value,
+      data: data,
+      chooseInstrument: () async =>
+          (id: 'sfz.vsco.glockenspiel', name: 'Glockenspiel'),
+    );
+    final sound = find.widgetWithText(TextButton, 'Change sound').first;
+    await tester.ensureVisible(sound);
+    await tester.tap(sound);
+    await tester.pumpAndSettle();
+    expect(find.text('Channel 1 · Glockenspiel'), findsOneWidget);
+    final timing = find.widgetWithText(
+      CheckboxListTile,
+      'Keep file note timing',
+    );
+    await tester.ensureVisible(timing);
+    await tester.tap(timing);
+    await tester.pumpAndSettle();
+    expect(find.text('Use file tempo for the whole project'), findsNothing);
+    await tester.tap(find.text('Import'));
+    await tester.pumpAndSettle();
+    expect(choice?.keepFileTiming, isTrue);
+    expect(choice?.adoptTempo, isFalse);
+    expect(choice?.instrumentOverrides, {0: 'sfz.vsco.glockenspiel'});
+  });
 
   testWidgets('discloses map limitations and cancellation returns no plan', (
     tester,
