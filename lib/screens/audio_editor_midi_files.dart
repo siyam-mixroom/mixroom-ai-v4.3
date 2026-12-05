@@ -2,6 +2,114 @@ part of 'audio_editor.dart';
 
 enum _MidiExportScope { clip, track, project }
 
+class _GeneralMidiAudition {
+  _GeneralMidiAudition(this.inputPath, this.projectBpm);
+
+  static const _bankPath = String.fromEnvironment('MIXROOM_DEV_GM_BANK');
+  static const _bankSize = 39900972;
+  static const _bankDigest =
+      '5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3';
+
+  static bool get enabled =>
+      kDebugMode && Platform.isMacOS && _bankPath.isNotEmpty;
+
+  final String inputPath;
+  final double projectBpm;
+  Directory? _scratch;
+  ja.AudioPlayer? _player;
+  Future<String>? _inFlight;
+  var _closed = false;
+
+  Future<String> play(bool fileTiming) async {
+    if (_closed || _inFlight != null) return 'MIDI preview is busy.';
+    final work = _play(fileTiming);
+    _inFlight = work;
+    try {
+      return await work;
+    } on MidiFileException catch (error) {
+      return error.message;
+    } catch (_) {
+      return 'Could not play the General MIDI audition.';
+    } finally {
+      _inFlight = null;
+    }
+  }
+
+  Future<String> _play(bool fileTiming) async {
+    final scratch = _scratch ??= await (await getTemporaryDirectory())
+        .createTemp('mixroom-gm-audition-');
+    final localBank = File(p.join(scratch.path, 'bank.sf3'));
+    if (!await localBank.exists()) {
+      final source = File(_bankPath);
+      if (await source.length() != _bankSize) {
+        throw const MidiFileException(
+          'The reference SoundFont has the wrong size.',
+        );
+      }
+      await source.openRead(0, _bankSize + 1).pipe(localBank.openWrite());
+      final digest = await crypto.sha256.bind(localBank.openRead()).single;
+      if (digest.toString() != _bankDigest) {
+        await localBank.delete();
+        throw const MidiFileException(
+          'The reference SoundFont checksum differs.',
+        );
+      }
+    }
+    if (_closed) return '';
+    final output = File(
+      p.join(scratch.path, fileTiming ? 'source.wav' : 'fit.wav'),
+    );
+    final player = _player ??= ja.AudioPlayer(
+      handleAudioSessionActivation: false,
+    );
+    await player.stop();
+    if (await output.exists()) await output.delete();
+    if (_closed) return '';
+    final bytes = await JuceAudioEngine.renderGeneralMidiPreview(
+      input: inputPath,
+      bank: localBank.path,
+      output: output.path,
+      projectBpm: fileTiming ? 0 : projectBpm,
+    );
+    if (_closed) return '';
+    if (bytes == null) {
+      throw const MidiFileException('MIDI audition is unavailable.');
+    }
+    final info = jsonDecode(utf8.decode(bytes)) as Map;
+    if (info['error'] case final String error) throw MidiFileException(error);
+    await player.setFilePath(output.path);
+    if (!_closed) unawaited(player.play().catchError((Object _) {}));
+    final skipped = info['skipped'] as int;
+    final unmatched = info['unmatchedNotes'] as int;
+    return skipped == 0 && unmatched == 0
+        ? 'Playing the source file with the reference bank.'
+        : 'Playing with ${skipped + unmatched} unsupported or unmatched events.';
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    try {
+      await _inFlight;
+    } catch (_) {
+      // Play handles errors in its own dialog.
+    }
+    try {
+      await _player?.dispose();
+    } catch (_) {
+      // Playback cleanup must not change the outcome of the import.
+    } finally {
+      final scratch = _scratch;
+      try {
+        if (scratch != null && await scratch.exists()) {
+          await scratch.delete(recursive: true);
+        }
+      } on FileSystemException {
+        // The temporary directory can be collected by the OS.
+      }
+    }
+  }
+}
+
 extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   bool get _canImportMidiFile =>
       _midiFilesSupported &&
@@ -54,6 +162,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   }) async {
     if (!_canImportMidiFile || _midiFileBusy) return;
     _midiFileBusy = true;
+    _GeneralMidiAudition? audition;
     try {
       final path =
           droppedPath ??
@@ -64,7 +173,13 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             ),
           ))?.files.singleOrNull?.path;
       if (path == null || !mounted || !_canImportMidiFile) return;
-      final preview = await readStandardMidiFile(path);
+      audition = _GeneralMidiAudition.enabled
+          ? _GeneralMidiAudition(path, _tempo)
+          : null;
+      final preview = await readStandardMidiFile(
+        path,
+        includePerformance: audition != null,
+      );
       if (!mounted || !_canImportMidiFile) return;
       final projectBeat =
           (droppedTimeMs ?? _globalAudioClock.inMicroseconds / 1000) *
@@ -83,12 +198,15 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         },
         preferredRowId: droppedRowId,
         chooseInstrument: _chooseMidiImportInstrument,
+        auditionOriginal: preview.performance == null ? null : audition?.play,
         canPrepareAiReference: _canPrepareMidiReference,
         canAdoptTempo:
             preview.bpm == _clampTempo(preview.bpm) &&
             !preview.hasMapChanges &&
             (preview.bpm - _tempo).abs() >= 0.0001,
       );
+      await audition?.close();
+      audition = null;
       if (plan == null || !mounted) return;
       await _applyMidiFileImport(preview, plan, instruments);
     } on MidiFileException catch (error) {
@@ -106,6 +224,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       if (mounted) _showSmallNotice('Could not open the MIDI file.');
     } finally {
       _midiFileBusy = false;
+      await audition?.close();
     }
   }
 

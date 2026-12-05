@@ -1,9 +1,18 @@
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
+#import <TargetConditionals.h>
 
 @interface JuceBridge : NSObject
 
-+ (NSData * _Nonnull)processStandardMidiFileObjC:(NSData * _Nonnull)data importing:(BOOL)importing;
++ (NSData * _Nonnull)processStandardMidiFileObjC:(NSData * _Nonnull)data
+                                      importing:(BOOL)importing
+                             includePerformance:(BOOL)includePerformance;
+#if defined(DEBUG) && TARGET_OS_OSX
++ (NSData * _Nonnull)renderGeneralMidiPreviewObjC:(NSString * _Nonnull)inputPath
+                                        bankPath:(NSString * _Nonnull)bankPath
+                                      outputPath:(NSString * _Nonnull)outputPath
+                                      projectBpm:(double)projectBpm;
+#endif
 
 + (void)initialiseEngineObjC;
 // "V2" denotes Mixroom's coordinator-owned, verified route lifecycle, not a

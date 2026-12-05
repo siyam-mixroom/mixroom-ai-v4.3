@@ -4380,8 +4380,9 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             result.error("invalid_midi_input", null, null)
           } else {
             val importing = call.argument<Boolean>("importing") == true
+            val includePerformance = call.argument<Boolean>("includePerformance") == true
             runMidiPreparationTask("processStandardMidiFile", result) {
-              JuceBridge.processStandardMidiFileJNI(bytes, importing)
+              JuceBridge.processStandardMidiFileJNI(bytes, importing, includePerformance)
             }
           }
         }

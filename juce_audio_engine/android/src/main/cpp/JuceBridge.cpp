@@ -1284,7 +1284,7 @@ void setJuceAndroidContext(JNIEnv *env, jobject context)
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_mixroom_juce_1audio_1engine_JuceBridge_processStandardMidiFileJNI(
-    JNIEnv* env, jclass, jbyteArray bytes, jboolean importing)
+    JNIEnv* env, jclass, jbyteArray bytes, jboolean importing, jboolean includePerformance)
 {
     if (bytes == nullptr) return nullptr;
     const auto count = env->GetArrayLength(bytes);
@@ -1294,7 +1294,7 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_processStandardMidiFileJNI(
         std::vector<jbyte> input(static_cast<size_t>(count));
         if (count > 0) env->GetByteArrayRegion(bytes, 0, count, input.data());
         if (env->ExceptionCheck()) return nullptr;
-        const auto output = mixroom::smf::process(input.data(), input.size(), importing);
+        const auto output = mixroom::smf::process(input.data(), input.size(), importing, includePerformance);
         const auto outputSize = static_cast<jsize>(output.getSize());
         auto result = env->NewByteArray(outputSize);
         if (result != nullptr)

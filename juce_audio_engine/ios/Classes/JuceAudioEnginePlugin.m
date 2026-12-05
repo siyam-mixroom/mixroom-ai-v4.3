@@ -8351,13 +8351,45 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         }
         NSData *input = bytes.data;
         const BOOL importing = [args[@"importing"] boolValue];
+        const BOOL includePerformance = [args[@"includePerformance"] boolValue];
         FlutterResult completion = [result copy];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSData *output = [JuceBridge processStandardMidiFileObjC:input importing:importing];
+            NSData *output = [JuceBridge processStandardMidiFileObjC:input
+                                                           importing:importing
+                                                  includePerformance:includePerformance];
             dispatch_async(dispatch_get_main_queue(), ^{
                 completion([FlutterStandardTypedData typedDataWithBytes:output]);
             });
         });
+#if defined(DEBUG) && TARGET_OS_OSX
+    } else if ([call.method isEqualToString:@"renderGeneralMidiPreview"]) {
+        NSString *input = args[@"input"];
+        NSString *bank = args[@"bank"];
+        NSString *output = args[@"output"];
+        NSNumber *projectBpm = args[@"projectBpm"];
+        if (![input isKindOfClass:[NSString class]] ||
+            ![bank isKindOfClass:[NSString class]] ||
+            ![output isKindOfClass:[NSString class]] ||
+            ![projectBpm isKindOfClass:[NSNumber class]]) {
+            result([FlutterError errorWithCode:@"invalid_midi_preview" message:nil details:nil]);
+            return;
+        }
+        FlutterResult completion = [result copy];
+        static dispatch_queue_t previewQueue;
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+            previewQueue = dispatch_queue_create("mixroom.general-midi-preview", DISPATCH_QUEUE_SERIAL);
+        });
+        dispatch_async(previewQueue, ^{
+            NSData *response = [JuceBridge renderGeneralMidiPreviewObjC:input
+                                                              bankPath:bank
+                                                            outputPath:output
+                                                            projectBpm:projectBpm.doubleValue];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion([FlutterStandardTypedData typedDataWithBytes:response]);
+            });
+        });
+#endif
     } else if ([call.method isEqualToString:@"supportsLiveMidiClipPlayback"]) {
         result(@([JuceBridge supportsLiveMidiClipPlaybackObjC]));
     } else if ([call.method isEqualToString:@"loadMidiClip"]) {

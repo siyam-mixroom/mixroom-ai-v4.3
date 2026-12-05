@@ -1382,8 +1382,12 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       const auto* import_value = FindValue(args, "importing");
       const auto* importing = import_value == nullptr ? nullptr
           : std::get_if<bool>(import_value);
-      RunRecordingTask(std::move(result), [input = *bytes, decode = importing && *importing] {
-        const auto output = mixroom::smf::process(input.data(), input.size(), decode);
+      const auto* performance_value = FindValue(args, "includePerformance");
+      const auto* performance = performance_value == nullptr ? nullptr
+          : std::get_if<bool>(performance_value);
+      RunRecordingTask(std::move(result), [input = *bytes, decode = importing && *importing,
+                                          includePerformance = performance && *performance] {
+        const auto output = mixroom::smf::process(input.data(), input.size(), decode, includePerformance);
         const auto* begin = static_cast<const uint8_t*>(output.getData());
         return flutter::EncodableValue(std::vector<uint8_t>(begin, begin + output.getSize()));
       });

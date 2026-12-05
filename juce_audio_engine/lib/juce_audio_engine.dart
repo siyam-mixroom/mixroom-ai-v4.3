@@ -414,9 +414,23 @@ class JuceAudioEngine {
   static Future<Uint8List?> processStandardMidiFile(
     Uint8List bytes, {
     required bool importing,
+    bool includePerformance = false,
   }) => _ch.invokeMethod<Uint8List>('processStandardMidiFile', {
     'bytes': bytes,
     'importing': importing,
+    if (includePerformance) 'includePerformance': true,
+  });
+
+  static Future<Uint8List?> renderGeneralMidiPreview({
+    required String input,
+    required String bank,
+    required String output,
+    required double projectBpm,
+  }) => _ch.invokeMethod<Uint8List>('renderGeneralMidiPreview', {
+    'input': input,
+    'bank': bank,
+    'output': output,
+    'projectBpm': projectBpm,
   });
 
   static const _eventCh = EventChannel('juce_audio_engine/events');

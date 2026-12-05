@@ -7,7 +7,7 @@ object JuceBridge {
         System.loadLibrary("juce_audio_engine")
     }
 
-    @JvmStatic external fun processStandardMidiFileJNI(bytes: ByteArray, importing: Boolean): ByteArray?
+    @JvmStatic external fun processStandardMidiFileJNI(bytes: ByteArray, importing: Boolean, includePerformance: Boolean): ByteArray?
 
     @JvmStatic external fun setAndroidContextJNI(context: Context)
     @JvmStatic external fun setFlutterAssetRootJNI(rootPath: String)

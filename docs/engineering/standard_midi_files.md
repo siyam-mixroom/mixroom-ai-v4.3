@@ -27,6 +27,25 @@ The backend command catalog includes `midi.import_file`, and the fake DAW implem
 
 ## Verification and rollback
 
+### General MIDI development audition
+
+macOS debug builds can show **Audition original MIDI** and **Audition at project tempo** in the import dialog. The audition renders the selected file through a pinned General MIDI reference bank in a native preparation worker. It plays a disposable WAV and leaves the project edit path on ordinary instrument lanes. A single source port and up to two minutes of content are supported. Program changes, standard percussion, starting and changing volume and pan, sustain, expression and pitch bend are audible in this path. The dialog counts unsupported device messages and controls, including modulation and extended banks.
+
+Set up the reference bank from the upstream distribution and verify the digest before passing its path to the debug build. The exact input is selected on the Mac and also checked before the editor worker loads it. [Sound bank provenance](../../juce_audio_engine/native/third_party/GENERAL_MIDI_PROVENANCE.md)
+
+```bash
+bank_dir=$(mktemp -d)
+curl --fail --location --output "$bank_dir/MuseScore_General.sf3" \
+  https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3
+shasum -a 256 "$bank_dir/MuseScore_General.sf3"
+# Expected 5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3
+flutter test -d macos \
+  --dart-define="MIXROOM_DEV_GM_BANK=$bank_dir/MuseScore_General.sf3" \
+  integration_test/general_midi_preview_macos_test.dart
+```
+
+Use the same Dart define with `flutter run -d macos` to test from the MIDI import dialog. App release builds continue to use the ordinary importer. Realtime GM timeline playback, editable performance persistence, and the mixed-version project rollout each require their own verification.
+
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
 
 ```sh

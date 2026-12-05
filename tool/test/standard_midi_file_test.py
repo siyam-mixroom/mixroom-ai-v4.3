@@ -19,10 +19,12 @@ HOST_SOURCE = """
 #include <iostream>
 #include <iterator>
 
-int main(int argc, char**)
+int main(int argc, char** argv)
 {
     const std::string input(std::istreambuf_iterator<char>(std::cin), {});
-    auto output = mixroom::smf::process(input.data(), input.size(), argc == 1);
+    const bool performance = argc == 2 && std::string(argv[1]) == "performance";
+    auto output = mixroom::smf::process(input.data(), input.size(), argc == 1 || performance,
+                                       performance);
     std::cout.write(static_cast<const char*>(output.getData()), output.getSize());
 }
 """
@@ -116,6 +118,9 @@ class StandardMidiFileTest(unittest.TestCase):
     def decode(self, data):
         return json.loads(subprocess.check_output([self.host], input=data))
 
+    def decode_performance(self, data):
+        return json.loads(subprocess.check_output([self.host, "performance"], input=data))
+
     def encode(self, data):
         return subprocess.check_output([self.host, "write"], input=json.dumps(data).encode())
 
@@ -205,6 +210,53 @@ class StandardMidiFileTest(unittest.TestCase):
                          {"volume": 0, "pan": 127, "events": 2})
         for name in ("Pizzicato", "Shared channel", "Late mix"):
             self.assertNotIn("initialMix", parts[name])
+
+    def test_performance_retains_channel_state_across_tracks_and_tempo_changes(self):
+        source = mido.MidiFile(type=1, ticks_per_beat=480)
+        conductor = source.add_track(name="Conductor")
+        conductor.extend([
+            mido.MetaMessage("set_tempo", tempo=500000),
+            mido.MetaMessage("time_signature", numerator=4, denominator=4),
+            mido.MetaMessage("marker", text="Variation", time=960),
+            mido.MetaMessage("set_tempo", tempo=1000000),
+            mido.MetaMessage("time_signature", numerator=3, denominator=4),
+        ])
+        setup = source.add_track(name="Part setup")
+        setup.extend([
+            mido.Message("sysex", data=[0x7e, 0x7f, 0x09, 0x01]),
+            mido.Message("control_change", control=0, value=0),
+            mido.Message("control_change", control=32, value=0),
+            mido.Message("program_change", program=9),
+            mido.Message("control_change", control=7, value=80),
+        ])
+        melody = source.add_track(name="Melody")
+        melody.extend([
+            mido.Message("note_on", note=76, velocity=90, time=480),
+            mido.Message("control_change", control=64, value=127),
+            mido.Message("pitchwheel", pitch=2048, time=240),
+            mido.Message("note_off", note=76, time=720),
+            mido.Message("control_change", control=64, value=0, time=480),
+        ])
+        encoded = midi_bytes(source)
+        self.assertNotIn("performance", self.decode(encoded))
+        result = self.decode_performance(encoded)
+        self.assertAlmostEqual(result["duration"], 3.0)
+        performance = result["performance"]
+        self.assertFalse(performance["limited"])
+        self.assertEqual(performance["tempos"], [[0, 500000], [960, 1000000]])
+        self.assertEqual(performance["meters"], [[0, 4, 4], [960, 3, 4]])
+        self.assertEqual(performance["markers"], [[960, 0, "Variation"]])
+        self.assertEqual(performance["unsupportedDeviceMessages"], 0)
+        expected = [[0, 1, 0, 0xf0, 0, 0]]
+        for index, track in enumerate(source.tracks):
+            tick = 0
+            for message in track:
+                tick += message.time
+                if message.is_meta or message.type == "sysex":
+                    continue
+                status, arg, *values = message.bytes()
+                expected.append([tick, index, 0, status, arg, values[0] if values else 0])
+        self.assertEqual(performance["events"], expected)
 
     def test_rejects_invalid_and_unsupported_files(self):
         fixture = midi_bytes(four_track_fixture())

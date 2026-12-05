@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/ai/ai_gain_units.dart';
+import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:path/path.dart' as p;
 
@@ -133,7 +134,8 @@ class MidiFilePreview {
       denominator = data['denominator'] as int,
       hasMapChanges = data['mapChanges'] as bool,
       incompleteNotes = data['unmatched'] as int,
-      ignoredEvents = data['ignored'] as int;
+      ignoredEvents = data['ignored'] as int,
+      performance = MidiPerformance.tryRead(data['performance']);
 
   final List<MidiFilePart> parts;
   final double durationSeconds;
@@ -143,12 +145,16 @@ class MidiFilePreview {
   final bool hasMapChanges;
   final int incompleteNotes;
   final int ignoredEvents;
+  final MidiPerformance? performance;
 
   int get musicalTrackCount =>
       parts.map((part) => part.sourceTrack).toSet().length;
 }
 
-Future<MidiFilePreview> readStandardMidiFile(String path) async {
+Future<MidiFilePreview> readStandardMidiFile(
+  String path, {
+  bool includePerformance = false,
+}) async {
   if (!isStandardMidiPath(path)) {
     throw const MidiFileException('Choose a .mid or .midi file.');
   }
@@ -169,6 +175,7 @@ Future<MidiFilePreview> readStandardMidiFile(String path) async {
   final output = await JuceAudioEngine.processStandardMidiFile(
     input,
     importing: true,
+    includePerformance: includePerformance,
   );
   return Isolate.run(() {
     final data = _decodeMidiResponse(output);

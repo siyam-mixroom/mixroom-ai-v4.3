@@ -23,6 +23,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
   required bool canAdoptTempo,
   bool canPrepareAiReference = false,
   Future<({String id, String name})?> Function()? chooseInstrument,
+  Future<String> Function(bool fileTiming)? auditionOriginal,
 }) {
   final parts = preview.parts;
   final selected = {for (var index = 0; index < parts.length; index++) index};
@@ -33,6 +34,8 @@ Future<MidiImportOptions?> showMidiImportOptions(
   var position = startBeat;
   var useSourceTempo = false;
   final overrides = <int, ({String id, String name})>{};
+  var auditionRunning = false;
+  var auditionMessage = '';
   return showEditorGlassDialog<MidiImportOptions>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -62,6 +65,21 @@ Future<MidiImportOptions?> showMidiImportOptions(
                   if (overrides[index] case final choice?) index: choice.id,
               },
             ));
+        Future<void> playAudition(bool fileTiming) async {
+          final play = auditionOriginal;
+          if (play == null || auditionRunning) return;
+          setState(() {
+            auditionRunning = true;
+            auditionMessage = local('Preparing MIDI audition');
+          });
+          final result = await play(fileTiming);
+          if (!context.mounted) return;
+          setState(() {
+            auditionRunning = false;
+            auditionMessage = local(result);
+          });
+        }
+
         return buildMidiFileDialog(
           title: local('Import MIDI file'),
           content: Column(
@@ -95,6 +113,25 @@ Future<MidiImportOptions?> showMidiImportOptions(
                 ),
               if (preview.incompleteNotes > 0)
                 Text(local('Unpaired and zero-length notes will be skipped.')),
+              if (auditionOriginal != null) ...[
+                Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: auditionRunning
+                          ? null
+                          : () => playAudition(true),
+                      child: Text(local('Audition original MIDI')),
+                    ),
+                    TextButton(
+                      onPressed: auditionRunning
+                          ? null
+                          : () => playAudition(false),
+                      child: Text(local('Audition at project tempo')),
+                    ),
+                  ],
+                ),
+                if (auditionMessage.isNotEmpty) Text(auditionMessage),
+              ],
               if (usedMixEvents > 0)
                 Text(
                   local(
