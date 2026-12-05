@@ -72,6 +72,20 @@ The missing-bank fixture passed at `6a5d3e3d`. With a deliberately absent SoundF
 
 The focused Flutter suite passed all 21 checks, and all nine independent JUCE codec tests passed. The broader Flutter run recorded 4,618 passing, 28 skipped and 28 failing. It included all 26 failures from the earlier merge-base run and two additional authentication restore cases. Both cases wait 10 ms for asynchronous restore. The unchanged authentication suite passed all 15 tests when run on its own on the candidate and on the merge base.
 
+## Batched SoundFont preparation
+
+Commit `5251d667` stages and verifies the reference bank once for the clips in an import, redo or reopen. The debug Mac worker shares decoded samples while giving each clip fresh synth state. Successful batches release the one retained bank and delete the staged copy. An idle timeout also releases the decoded bank if the caller disappears. [Editor preparation](../../../lib/screens/audio_editor_midi_files.dart) · [Native renderer](../../../juce_audio_engine/native/GeneralMidiPreview.cpp) · [Native worker fixture](../../../integration_test/general_midi_preview_macos_test.dart)
+
+The native worker fixture passed its release and cache identity checks. It matched the full WAV hash between the standalone preview, the first render in a batch, the reused render after a different tempo render and the fresh render after releasing the bank. Releasing a different bank path preserved the active batch.
+
+The six-clip native source-clock fixture reopened in 4.117 seconds at `c1a853e7`, compared with 24.641 seconds in the earlier debug run. Clip admission took 3.995 seconds, compared with 24.493 seconds in the baseline. It verified audio during seek and loop, a changed export waveform after a note edit, and the expected waveform after undo, redo and reopen. The fixture samples the live meter across callbacks to cover asynchronous audio recovery and checks that the export contains nonzero PCM. [Native editor fixture](../../../integration_test/midi_file_interchange_macos_test.dart)
+
+The Jingle Bells fixture at `c1a853e7` prepared all seven clips, retained the 2,407 editable notes and exported the complete 48 kHz, 24-bit WAV. The case took about 18 seconds when run after the source-clock case in the same app process. In the separate missing-bank run, all six editable clips reopened with their original clock and the fallback instruments exported audible audio.
+
+A standalone debug build of the same native renderer produced byte-identical WAVs for five synthetic coverage files with and without bank reuse. Each mode ran in a separate process on an Apple M5 Mac while Xcode was building the integration runner. Wall time was 32.58 seconds for independent loads and 5.19 seconds for one shared load. Peak resident memory was about 996 MiB and 536 MiB respectively. These observations measure the standalone renderer during concurrent build activity. Supported-device limits still require whole-app peak memory and audio callback measurements on supported targets.
+
+All 21 focused Flutter tests, 14 MIDI boundary checks and nine independent Mido/JUCE codec tests passed. Scoped Dart analysis matched the previous commit with zero errors, 51 existing warnings and 272 existing informational diagnostics. Documentation freshness and the static AI IP boundary check both passed.
+
 ## Outstanding implementation
 
 - Develop the shipping realtime synthesizer and validate audio callback budgets, voice recovery, mute and solo, and routing for channels shared by multiple playable clips. The prepared macOS pilot renders off the callback and shares PCM for timeline playback and audio export.
