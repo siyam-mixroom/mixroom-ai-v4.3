@@ -52,6 +52,10 @@ advisory diagnosis of legacy syncing; this increment does not rewrite Auto/Manua
 defaults, unassociated uploads, or other legacy behavior. Grouped/managed/pending
 publication paths retain their stronger no-fallback guards.
 
+### Experimental General MIDI projects
+
+The performance archive experiment is limited to a disposable debug integration library with no cloud project, publication, workspace or organization metadata. A supported mixed-version writer contract remains a release gate for storing these archives in normal projects. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture)
+
 ## Release provenance and limits
 
 The [official appcast](https://www.mixroom.ai/downloads/appcast.xml) identifies

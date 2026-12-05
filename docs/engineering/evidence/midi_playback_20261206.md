@@ -26,9 +26,39 @@ The versioned reader captures time-stamped channel, port, program, bank, pitch, 
 | Android and Windows | Target execution remains pending. Android needs SDK 36, NDK 28.2.13676358, Java 17 and an ADB-connected target. Windows needs a Windows x64 build and native runtime target. [Portable bridge smoke fixture](../../../integration_test/midi_codec_native_test.dart) |
 | Production promotion | Keep the importer PR in draft until the target and released-client compatibility gates pass. The development renderer is gated to macOS debug builds with an explicit reference-bank path. |
 
+## Isolated project save
+
+Runtime source `f2edeb80` uses the existing project snapshot and compound import transaction to round-trip one source archive per eligible import. The archive holds the decoded events, clock and bank digest. Clip bindings use the initial editable clip and note IDs. Whole-file imports to new lanes qualify in the opted-in fixture library. The existing editor continues to own playable note edits and exports. This step establishes persisted source and identity before the renderer consumes an edited performance. [Source archive model](../../../lib/helpers/midi_performance_import.dart) · [Editor integration](../../../lib/screens/audio_editor_midi_files.dart) · [Fixture](../../../integration_test/midi_file_interchange_macos_test.dart)
+
+A project-save test revoked write permission after writing the temporary snapshot and before replacement. The previous revision remained readable. After retry, corrupting the primary recovered the complete new revision with its notes and source events. [Failure injection](../../../test/midi_performance_test.dart)
+
+## Reference bank and renderer comparison
+
+The macOS arm64 offline run rendered the four [synthetic fixtures](../../../tool/generate_gm_reference_corpus.py) and the private Jingle Bells case with both banks in both engines. TinySoundFont used the existing developer renderer. FluidSynth 2.6.2 used the offline file driver. Both rendered 48 kHz stereo with a 256-voice cap and no global reverb or chorus. Peak resident memory is whole process RSS from `/usr/bin/time -l`. Other local tests ran concurrently, so wall time is observational.
+
+| Runtime | Bank | Peak RSS across the five renders | Wall time across the five renders |
+| --- | --- | ---: | ---: |
+| TinySoundFont | MuseScore General SF3 | 347.2–537.8 MiB | 1.96–8.74 s |
+| TinySoundFont | FluidR3 GM SF2 | 435.6–437.5 MiB | 0.30–2.27 s |
+| FluidSynth | MuseScore General SF3 | 245.3–245.7 MiB | 3.19–7.50 s |
+| FluidSynth | FluidR3 GM SF2 | 171.2–171.5 MiB | 0.47–4.86 s |
+
+All 20 renders succeeded. TinySoundFont reported zero skipped events across these fixtures. Across both engines and banks the first 20 seconds ranged from −35.09 to −24.09 LUFS with true peaks from −20.82 to −10.13 dBTP. The two FluidSynth Jingle Bells excerpts were level-matched with constant gain for private listening. Whole-process memory reinforces the need to measure bank sharing, peak app memory and audio callback performance on the target devices before selecting a shipping runtime. The measurements leave timbre preference, full controller fidelity, licensing clearance and interactive playback as separate acceptance checks.
+
+The MuseScore General SHA-256 was `5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3`. FluidR3 GM SHA-256 was `74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`. Both banks are supplied separately from the code. Reproduce the FluidSynth comparison with the catalogued bank at `$bank`.
+
+```sh
+backend/ai_agent/.venv/bin/python tool/generate_gm_reference_corpus.py /tmp/mixroom-gm-fixtures
+/usr/bin/time -l fluidsynth -ni -q -r 48000 -R 0 -C 0 -g 0.25118864 \
+  -o synth.polyphony=256 -O float -F /tmp/mixroom-gm-check.wav \
+  "$bank" /tmp/mixroom-gm-fixtures/orchestral.mid
+ffmpeg -hide_banner -nostats -i /tmp/mixroom-gm-check.wav -t 20 \
+  -af loudnorm=print_format=json -f null -
+```
+
 ## Outstanding implementation
 
 - Integrate the editable performance and controllers into the shared realtime JUCE transport, including seek, loops, mute and solo, channel-shared state, and live/offline export parity. The audition currently renders the source file. The imported clip uses the ordinary instrument lane.
 - Finish full controller and profile coverage. The reference audition counts unsupported controls and device messages. Approve the shipping bank and engine with platform performance and distribution evidence.
-- Persist the complete edited performance and bank identity, then exercise save, undo, reopen and bundle exchange with actual earlier app versions. Prove safe mixed-version publication and recovery before enabling faithful cloud sharing.
+- Build the effective edited performance from the archived source and current clip state. Verify event ownership across trim, split, duplicate and delete. Exercise bundle exchange with actual earlier app versions and prove safe mixed-version publication before enabling faithful sharing.
 - Add production rollout controls, canary telemetry, and rollback verification after the saved-project and device gates pass.

@@ -46,7 +46,22 @@ flutter test -d macos \
   integration_test/general_midi_preview_macos_test.dart
 ```
 
-Use the same Dart define with `flutter run -d macos` to test from the MIDI import dialog. App release builds continue to use the ordinary importer. Realtime GM timeline playback, editable performance persistence, and the mixed-version project rollout each require their own verification.
+Use the same Dart define with `flutter run -d macos` to audition from the MIDI import dialog. App release builds continue to use the ordinary importer.
+
+### Isolated performance save fixture
+
+Run the native interchange fixture with the same reference-bank define and the additional test switch.
+
+```sh
+flutter test -d macos \
+  --dart-define="MIXROOM_DEV_GM_BANK=$bank_dir/MuseScore_General.sf3" \
+  --dart-define=MIXROOM_TEST_MIDI_PERFORMANCE_SAVE=true \
+  integration_test/midi_file_interchange_macos_test.dart
+```
+
+The editor accepts new archives only in a debug project immediately inside the disposable library installed by the fixture, with no cloud project or workspace metadata. Full-file imports to new lanes can store one copy of the event stream linked to stable clip IDs and the original projected note IDs. Multiple clips can refer to the same source channel. The archive carries the source tempo map, selected timing mode and reference-bank digest. The fixture exercises both timing choices. A changing-tempo file includes sustain and a bend placed in a separate source track from the notes.
+
+The archive is source data. Timeline playback and edited MIDI export still use the ordinary note model, and the fixture gate keeps the format out of regular project libraries. The test does not authorize production sharing or enable the GM renderer for timeline playback.
 
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
 

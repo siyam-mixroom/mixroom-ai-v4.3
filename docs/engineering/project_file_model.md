@@ -20,6 +20,8 @@ should not drift.
 
 Imported MIDI uses the existing note and instrument identifiers and persists starting volume and pan as ordinary row mixer state. The import undo command records these initial values so a recreated lane restores its mix. [Standard MIDI files](standard_midi_files.md)
 
+A debug fixture library can exercise a versioned source MIDI archive in the same JSON write as the editable clips. The importer saves one shared source per import, linked by clip and original note IDs. Undo and redo apply the archive together with the imported clips. The fixture reader preserves an unrecognized archive as opaque data. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture)
+
 ## Client Entry Points
 
 - `lib/helpers/project_manager.dart`

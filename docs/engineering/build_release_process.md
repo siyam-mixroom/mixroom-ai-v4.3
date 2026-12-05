@@ -64,6 +64,8 @@ directory before deploying.
 
 For MIDI importer changes, verify bundled instrument resolution, starting mix, and save, reopen, undo and export on the candidate app through the local MIDI fixture. Use the same file-picker acceptance on targets that use native browsing. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback)
 
+The isolated General MIDI archive requires its own debug fixture. Use the synthetic reference corpus to reproduce the renderer measurements and require native device budgets and released-client writer compatibility before enabling the development workflow in a release. [General MIDI evidence](evidence/midi_playback_20261206.md)
+
 ## Platform Build Notes
 
 ### Android
