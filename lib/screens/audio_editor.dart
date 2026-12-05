@@ -77929,6 +77929,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _editorSessionReady &&
         !_isProjectLoading &&
         !_isLoadingNextScreen,
+    'midi_file_import_running': _midiImportApplying,
     if (_timelineMidiPerformanceImport != null)
       'prepared_midi_clips': <String, int>{
         for (final clip in _audioTracks)

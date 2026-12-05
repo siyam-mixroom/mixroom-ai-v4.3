@@ -375,12 +375,21 @@ void main() {
           );
           expect(sourceNoteCount, 2407);
           await tester.tap(find.text('Import').last);
-          await _waitFor(tester, () {
-            final state = controller.snapshot();
-            return (state['clips'] as List).length == 7 &&
-                state['undo_depth'] == (baseline['undo_depth'] as int) + 1;
-          }, timeout: preparationTimeout);
-          final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
+          await tester.runAsync(() async {
+            final deadline = DateTime.now().add(preparationTimeout);
+            while (DateTime.now().isBefore(deadline)) {
+              final state = controller.snapshot();
+              if (state['midi_file_import_running'] == false &&
+                  (state['clips'] as List).length == 7) {
+                return;
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 150));
+            }
+            fail('The private file import did not finish.');
+          });
+          final ready = controller.snapshot();
+          expect(ready['undo_depth'], (baseline['undo_depth'] as int) + 1);
+          final prepared = ready['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(7));
           final clips = (controller.snapshot()['clips'] as List).cast<Map>();
           expect(
@@ -391,15 +400,20 @@ void main() {
             sourceNoteCount,
           );
           final wav = File(p.join(directory.path, 'private-timeline.wav'));
-          final rendered = await JuceAudioEngine.exportMix(
-            wav.path,
-            sampleRate: 48000,
-            wavBitDepth: 24,
-            wavDithering: false,
-            clipSnapshotJson: controller.audioExportClipSnapshot(),
+          debugPrint('The private file has seven prepared MIDI clips.');
+          final rendered = await tester.runAsync(
+            () => JuceAudioEngine.exportMix(
+              wav.path,
+              sampleRate: 48000,
+              wavBitDepth: 24,
+              wavDithering: false,
+              clipSnapshotJson: controller.audioExportClipSnapshot(),
+              audibleClipIds: prepared.values.cast<int>().toList(),
+            ).timeout(const Duration(seconds: 90)),
           );
           expect(rendered, wav.path);
           expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          debugPrint('Exported the full private timeline to a WAV.');
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(() => controller.waitForEditorShutdown());
           return;
