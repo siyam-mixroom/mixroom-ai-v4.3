@@ -30,7 +30,11 @@ The versioned reader captures time-stamped channel, port, program, bank, pitch, 
 
 Runtime source `f2edeb80` uses the existing project snapshot and compound import transaction to round-trip one source archive per eligible import. The archive holds the decoded events, clock and bank digest. Clip bindings use the initial editable clip and note IDs. Whole-file imports to new lanes qualify in the opted-in fixture library. The existing editor continues to own playable note edits and exports. This step establishes persisted source and identity before the renderer consumes an edited performance. [Source archive model](../../../lib/helpers/midi_performance_import.dart) · [Editor integration](../../../lib/screens/audio_editor_midi_files.dart) · [Fixture](../../../integration_test/midi_file_interchange_macos_test.dart)
 
+All three native macOS interchange scenarios passed at `e34ade9d`. They covered an empty project and a mixed project at project tempo, then a source-clock file with a tempo change, sustain and pitch bend from a different source track. The fixture compared stored events to the input, checked the saved clip and note IDs, and undid and redid the import after reopening. The final export was the ordinary editable projection.
+
 A project-save test revoked write permission after writing the temporary snapshot and before replacement. The previous revision remained readable. After retry, corrupting the primary recovered the complete new revision with its notes and source events. [Failure injection](../../../test/midi_performance_test.dart)
+
+The repository-wide Flutter run recorded 4,619 passing, 28 skipped and 26 failing. The merge base `39254925` recorded 4,612 passing, 28 skipped and the same 26 failing test cases. The runtime code was identical to `f2edeb80`. The updated focused suite passed all 20 tests. The independent JUCE codec passed all nine tests. The new Dart model and fixtures reported no analysis issues. The editor and project manager reproduced the base's one warning and two informational diagnostics. Documentation freshness and the static AI IP boundary scan passed.
 
 ## Reference bank and renderer comparison
 
@@ -43,7 +47,7 @@ The macOS arm64 offline run rendered the four [synthetic fixtures](../../../tool
 | FluidSynth | MuseScore General SF3 | 245.3–245.7 MiB | 3.19–7.50 s |
 | FluidSynth | FluidR3 GM SF2 | 171.2–171.5 MiB | 0.47–4.86 s |
 
-All 20 renders succeeded. TinySoundFont reported zero skipped events across these fixtures. Across both engines and banks the first 20 seconds ranged from −35.09 to −24.09 LUFS with true peaks from −20.82 to −10.13 dBTP. The two FluidSynth Jingle Bells excerpts were level-matched with constant gain for private listening. Whole-process memory reinforces the need to measure bank sharing, peak app memory and audio callback performance on the target devices before selecting a shipping runtime. The measurements leave timbre preference, full controller fidelity, licensing clearance and interactive playback as separate acceptance checks.
+All 20 renders succeeded. TinySoundFont reported zero skipped events across these fixtures. Across both engines and banks the first 20 seconds ranged from −35.09 to −24.09 LUFS with true peaks from −20.82 to −10.13 dBTP. The two FluidSynth Jingle Bells excerpts were level-matched to −27.10 LUFS with constant gain for private listening. Whole-process memory reinforces the need to measure bank sharing, peak app memory and audio callback performance on the target devices before selecting a shipping runtime. The measurements leave timbre preference, full controller fidelity, licensing clearance and interactive playback as separate acceptance checks.
 
 The MuseScore General SHA-256 was `5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3`. FluidR3 GM SHA-256 was `74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`. Both banks are supplied separately from the code. Reproduce the FluidSynth comparison with the catalogued bank at `$bank`.
 

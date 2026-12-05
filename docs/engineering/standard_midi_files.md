@@ -59,7 +59,7 @@ flutter test -d macos \
   integration_test/midi_file_interchange_macos_test.dart
 ```
 
-The editor accepts new archives only in a debug project immediately inside the disposable library installed by the fixture, with no cloud project or workspace metadata. Full-file imports to new lanes can store one copy of the event stream linked to stable clip IDs and the original projected note IDs. Multiple clips can refer to the same source channel. The archive carries the source tempo map, selected timing mode and reference-bank digest. The fixture exercises both timing choices. A changing-tempo file includes sustain and a bend placed in a separate source track from the notes.
+The editor accepts new archives only in a debug project immediately inside the disposable library installed by the fixture, with no cloud project or workspace metadata. The full-file import shares one source archive across its new clips and links it to stable clip IDs and the original projected note IDs. The undo command also carries the archive for redo across reopen. Multiple clips can refer to the same source channel. The archive carries the source tempo map, selected timing mode and reference-bank digest. The fixture exercises both timing choices. A changing-tempo file includes sustain and a bend placed in a separate source track from the notes.
 
 The archive is source data. Timeline playback and edited MIDI export still use the ordinary note model, and the fixture gate keeps the format out of regular project libraries. The test does not authorize production sharing or enable the GM renderer for timeline playback.
 
