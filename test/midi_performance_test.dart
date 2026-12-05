@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
+import 'package:mixroom/helpers/midi_performance_timeline.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
+import 'package:mixroom/models/models.dart';
 
 void main() {
   Map<String, Object?> fixture() => {
@@ -229,6 +231,76 @@ void main() {
       final recovered = await persistence.loadProjectState(directory);
       expect(recovered.source, AudioProjectLoadSource.checkpointBackup);
       expect(recovered.projectState, withPerformance);
+    },
+  );
+
+  test(
+    'builds edited notes with the source controls at render-frame timing',
+    () {
+      const binding = (
+        clipId: 'bells',
+        track: 2,
+        channel: 1,
+        program: 9,
+        originalNoteIds: ['original'],
+        fallbackInstrumentId: 'glockenspiel',
+        rowOwnsVolume: true,
+        rowOwnsPan: true,
+      );
+      final archive = MidiPerformanceImport(
+        id: 'fixture',
+        bankSha256: 'a' * 64,
+        keepFileTiming: true,
+        projectionBpm: 120,
+        performance: MidiPerformance.tryRead({
+          ...fixture(),
+          'events': [
+            [0, 1, 0, 0xb0, 7, 90],
+            [0, 1, 0, 0xb0, 10, 52],
+            [0, 1, 0, 0xc0, 9, 0],
+            [480, 2, 0, 0x90, 76, 90],
+            [720, 1, 0, 0xb0, 64, 127],
+            [1440, 2, 0, 0x80, 76, 0],
+          ],
+        })!,
+        clips: [binding],
+      );
+      final note = MidiNote(
+        id: 'original',
+        pitch: 84,
+        startBeat: 1,
+        lengthBeats: 1,
+        velocity: 1,
+      );
+      final edited = buildMidiPerformanceTimelineSource(
+        archive: archive,
+        binding: binding,
+        notes: [note],
+        sourceTempoBpm: 120,
+      )!;
+      expect(edited.sublist(8, 14), [0, 0, 0, 1, 0x5d, 0xc0]);
+      expect(edited.sublist(22), [
+        0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20,
+        0, 0xb0, 7, 127, // Row gain owns the static MIDI volume.
+        0, 0xb0, 10, 64, // Row pan owns the static MIDI pan.
+        0, 0xc0, 9, // Program change came from a separate SMF track.
+        0x81, 0xbb, 0x40, 0x90, 84, 127, // Edited onset at frame 24,000.
+        0xdd, 0x60, 0xb0, 64, 127, // Sustain 12,000 frames later.
+        0xdd, 0x60, 0x80, 84, 0, // Note release at frame 48,000.
+        0x85, 0xee, 0x00, 0xff, 0x2f, 0, // Source end at frame 144,000.
+      ]);
+      expect(
+        buildMidiPerformanceTimelineSource(
+          archive: archive,
+          binding: binding,
+          notes: [
+            note,
+            note.copy(newId: 'overlap'),
+          ],
+          sourceTempoBpm: 120,
+        ),
+        isNull,
+      );
     },
   );
 

@@ -4359,6 +4359,20 @@ class AudioEditorEvaluationController {
   void Function(String? clipId, bool reconciliation)? _selectClipForInspector;
   VoidCallback? _closeClipInspector;
   Future<void> Function(String clipId)? _deleteClip;
+  Future<void> Function(String clipId, int pitch)? _repitchMidiNote;
+  String Function()? _audioExportClipSnapshot;
+
+  Future<void> repitchMidiNote(String clipId, int pitch) async {
+    final callback = _repitchMidiNote;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    await callback(clipId, pitch);
+  }
+
+  String audioExportClipSnapshot() {
+    final callback = _audioExportClipSnapshot;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    return callback();
+  }
   Future<void> Function(String, int, String?, DawPerformanceSpan)?
   _performanceAction;
 
@@ -4476,6 +4490,8 @@ class AudioEditorEvaluationController {
     selectClipForInspector,
     required VoidCallback closeClipInspector,
     required Future<void> Function(String clipId) deleteClip,
+    required Future<void> Function(String clipId, int pitch) repitchMidiNote,
+    required String Function() audioExportClipSnapshot,
     required Future<void> Function(String, int, String?, DawPerformanceSpan)
     performanceAction,
   }) {
@@ -4501,6 +4517,8 @@ class AudioEditorEvaluationController {
     _selectClipForInspector = selectClipForInspector;
     _closeClipInspector = closeClipInspector;
     _deleteClip = deleteClip;
+    _repitchMidiNote = repitchMidiNote;
+    _audioExportClipSnapshot = audioExportClipSnapshot;
     _performanceAction = performanceAction;
   }
 
@@ -4527,6 +4545,8 @@ class AudioEditorEvaluationController {
     _selectClipForInspector = null;
     _closeClipInspector = null;
     _deleteClip = null;
+    _repitchMidiNote = null;
+    _audioExportClipSnapshot = null;
   }
 }
 
@@ -12782,6 +12802,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       },
       closeClipInspector: _closeTabletAudioClipOptions,
+      repitchMidiNote: (clipId, pitch) async {
+        final index = _clipIndexForPersistentId(clipId);
+        if (!_isValidClipIndex(index)) throw StateError('missing_midi_clip');
+        final clip = _audioTracks[index];
+        final notes = copyMidiNotesForEditing(clip.midiNotes);
+        notes.first.pitch = pitch;
+        _activeMidiClipEngineId = clip.engineClipId;
+        await _commitMidiClipFromPianoRoll(
+          notes: notes,
+          instrumentParams: clip.instrumentParams,
+          instrumentId: clip.instrumentId,
+          instrumentName: clip.instrumentName,
+        );
+      },
+      audioExportClipSnapshot: _buildNativeExportClipSnapshotJson,
       deleteClip: (clipId) async {
         final clipIndex = _clipIndexForPersistentId(clipId);
         if (_isValidClipIndex(clipIndex)) {
@@ -34997,7 +35032,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentId,
       instrumentParams,
     );
-    Future<bool> load([String? preparedAudioPath]) async {
+    Future<bool> load({
+      String? preparedAudioPath,
+      List<MidiNote>? preparedNotes,
+    }) async {
       final loadRequestId = ++_nextMidiClipLoadRequestId;
       final loaded = await runTimedNativeOperation<bool>(
         'MIDI instrument load $liveInstrumentId '
@@ -35008,7 +35046,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             rowId,
             instrumentId: liveInstrumentId,
             instrumentName: instrumentName,
-            notes: _midiNotesToEnginePayload(midiNotes),
+            notes: _midiNotesToEnginePayload(preparedNotes ?? midiNotes),
             params: normalizedParams,
             sourceTempoBpm: sourceTempoBpm,
             startSec: startSec,
@@ -35034,7 +35072,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return loaded ?? false;
     }
 
-    if (!_trackBelongsToTimelineMidiImport(persistentClipId)) return load();
+    if (!_trackBelongsToTimelineMidiImport(persistentClipId)) {
+      final loaded = await load();
+      if (loaded) _preparedMidiTimelineClips.remove(engineClipId);
+      return loaded;
+    }
+    final preparedNotes = copyMidiNotesForEditing(midiNotes);
     final request = Object();
     _preparedMidiTimelineRequests[engineClipId] = request;
     final currentClip = _audioTracks
@@ -35043,18 +35086,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool current() =>
         mounted &&
         identical(_preparedMidiTimelineRequests[engineClipId], request) &&
-        (currentClip == null || _audioTracks.contains(currentClip));
+        (currentClip == null ||
+            (_audioTracks.contains(currentClip) &&
+                _midiNotesEqual(currentClip.midiNotes, preparedNotes)));
     try {
       final scratch = await _prepareMidiPerformanceTimelineAudio(
         clipId: persistentClipId,
         instrumentId: instrumentId,
-        notes: midiNotes,
+        notes: preparedNotes,
         sourceTempoBpm: sourceTempoBpm,
       );
       if (scratch != null) {
         try {
           if (!current()) return false;
-          if (await load(p.join(scratch.path, 'performance.wav'))) {
+          if (await load(
+            preparedAudioPath: p.join(scratch.path, 'performance.wav'),
+            preparedNotes: preparedNotes,
+          )) {
             if (!current()) return false;
             _preparedMidiTimelineClips[engineClipId] = persistentClipId!;
             return true;
@@ -35484,7 +35532,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!clip.isMidi || notes.isEmpty) return clip.trimEnd;
     final materialDuration = _estimatedMidiMaterialDuration(
       notes,
-      sourceTempoBpm: _clampTempo(_tempo),
+      sourceTempoBpm: _trackBelongsToTimelineMidiImport(clip.clipId)
+          ? _resolvedClipSourceTempoBpm(clip)
+          : _clampTempo(_tempo),
       minimumDuration: Duration.zero,
     );
     final desiredTrimEnd = clip.trimStart + materialDuration;
@@ -35515,9 +35565,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentName: instrumentName,
       instrumentParams: instrumentParams,
     );
-    clip.sourceTempoBpm = _clampTempo(_tempo);
-    clip.stretchToProjectTempo = true;
-    clip.tempoStretchPreservePitch = true;
+    if (!_trackBelongsToTimelineMidiImport(clip.clipId)) {
+      clip.sourceTempoBpm = _clampTempo(_tempo);
+      clip.stretchToProjectTempo = true;
+      clip.tempoStretchPreservePitch = true;
+    }
     _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
   }
 
@@ -77877,6 +77929,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _editorSessionReady &&
         !_isProjectLoading &&
         !_isLoadingNextScreen,
+    if (_timelineMidiPerformanceImport != null)
+      'prepared_midi_clips': <String, int>{
+        for (final clip in _audioTracks)
+          if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId)
+            clip.clipId: clip.engineClipId,
+      },
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
@@ -94629,11 +94687,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               target.hostedInstrumentStateBase64 = hostedInstrumentStateBase64
                   .trim();
               Future<void> refresh;
-              if (applyingInstrumentChange) {
+              if (applyingInstrumentChange ||
+                  _trackBelongsToTimelineMidiImport(target.clipId)) {
                 refresh = _refreshMidiClipEngineNow(
                   target,
-                  failureNotice:
-                      'Could not switch instrument for this MIDI clip.',
+                  failureNotice: applyingInstrumentChange
+                      ? 'Could not switch instrument for this MIDI clip.'
+                      : 'Could not refresh General MIDI playback.',
                 ).then<void>((_) {});
               } else {
                 _scheduleMidiClipEngineRefresh(target);

@@ -1,3 +1,5 @@
+import 'package:crypto/crypto.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -137,6 +139,8 @@ Future<void> _waitFor(WidgetTester tester, bool Function() predicate) async {
 
 void main() {
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
+  const testTimeline = bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE');
+  const privateMidi = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_MIDI');
   const testPerformance = bool.fromEnvironment(
     'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
   );
@@ -149,9 +153,12 @@ void main() {
     'mixed_small_selected_row',
     if (testReference) 'reference_import',
     if (testPerformance) 'performance_source_clock',
+    if (testTimeline && testPerformance && privateMidi.isNotEmpty)
+      'private_general_midi',
   ]) {
     final reference = fixtureName == 'reference_import';
     final sourceClock = fixtureName == 'performance_source_clock';
+    final privateSource = fixtureName == 'private_general_midi';
     testWidgets(
       reference
           ? 'import as AI reference stages the selected MIDI and sends nothing'
@@ -175,7 +182,9 @@ void main() {
         ProjectManager.setRootDirectoryForTesting(directory);
         addTearDown(() => ProjectManager.setRootDirectoryForTesting(null));
         final fixture = await createDevelopmentEvalFixture(
-          reference || sourceClock ? 'empty_one_row' : fixtureName,
+          reference || sourceClock || privateSource
+              ? 'empty_one_row'
+              : fixtureName,
         );
         addTearDown(() => fixture.directory.delete(recursive: true));
         final sourceProject = await ProjectManager.readProjectJson(
@@ -238,9 +247,13 @@ void main() {
           ),
           reference ? const {} : const {5: (4, 105, 64), 6: (5, 68, 38)},
         );
-        await input.writeAsBytes(
-          sourceClock ? _withTimedSetup(fixtureMidi) : fixtureMidi,
-        );
+        if (privateSource) {
+          await File(privateMidi).copy(input.path);
+        } else {
+          await input.writeAsBytes(
+            sourceClock ? _withTimedSetup(fixtureMidi) : fixtureMidi,
+          );
+        }
 
         Future<AudioEditorEvaluationController> openProject() async {
           final controller = AudioEditorEvaluationController();
@@ -336,11 +349,49 @@ void main() {
           );
           return;
         }
-        if (sourceClock) {
+        if (sourceClock || privateSource) {
           final timing = find.text('Keep file note timing');
           await tester.ensureVisible(timing);
           await tester.tap(timing);
           await tester.pump();
+        }
+        if (privateSource) {
+          final source = await readStandardMidiFile(input.path);
+          expect(source.parts, hasLength(7));
+          final sourceNoteCount = source.parts.fold(
+            0,
+            (count, part) => count + part.notes.length,
+          );
+          expect(sourceNoteCount, 2407);
+          await tester.tap(find.text('Import').last);
+          await _waitFor(tester, () {
+            final state = controller.snapshot();
+            return (state['clips'] as List).length == 7 &&
+                state['undo_depth'] == (baseline['undo_depth'] as int) + 1;
+          });
+          final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
+          expect(prepared, hasLength(7));
+          final clips = (controller.snapshot()['clips'] as List).cast<Map>();
+          expect(
+            clips.fold<int>(
+              0,
+              (count, clip) => count + (clip['midi_notes'] as List).length,
+            ),
+            sourceNoteCount,
+          );
+          final wav = File(p.join(directory.path, 'private-timeline.wav'));
+          final rendered = await JuceAudioEngine.exportMix(
+            wav.path,
+            sampleRate: 48000,
+            wavBitDepth: 24,
+            wavDithering: false,
+            clipSnapshotJson: controller.audioExportClipSnapshot(),
+          );
+          expect(rendered, wav.path);
+          expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() => controller.waitForEditorShutdown());
+          return;
         }
         await tester.ensureVisible(find.byType(TextFormField).last);
         await tester.enterText(find.byType(TextFormField).last, '4');
@@ -564,6 +615,75 @@ void main() {
           expect(note.midiProgram, program);
         }
         expect(reopened.snapshot()['clips'], beforeExport['clips']);
+        if (testTimeline && sourceClock) {
+          final clipId = newClips[4]['clip_id'] as String;
+          final prepared = reopened.snapshot()['prepared_midi_clips'] as Map;
+          expect(prepared, hasLength(parts.length));
+          final engineId = prepared[clipId] as int;
+
+          Future<Digest> exportAudio(
+            AudioEditorEvaluationController editor,
+            String name,
+          ) async {
+            final wav = File(p.join(directory.path, '$name.wav'));
+            final rendered = await JuceAudioEngine.exportMix(
+              wav.path,
+              sampleRate: 48000,
+              wavBitDepth: 24,
+              wavDithering: false,
+              clipSnapshotJson: editor.audioExportClipSnapshot(),
+              audibleClipIds: [engineId],
+            );
+            expect(rendered, wav.path);
+            final bytes = await wav.readAsBytes();
+            expect(bytes.length, greaterThan(48000));
+            return sha256.convert(bytes);
+          }
+
+          final originalAudio = await exportAudio(reopened, 'reference-audio');
+          final loopStart = expectedOffset / 1000 + .18;
+          final loopEnd = loopStart + .22;
+          await reopened.transportControl('play');
+          await JuceAudioEngine.setMasterMeterEnabled(true);
+          await JuceAudioEngine.setLoopRegion(
+            enabled: true,
+            startSeconds: loopStart,
+            endSeconds: loopEnd,
+          );
+          await JuceAudioEngine.seekTransport(loopStart + .01);
+          await tester.pump(const Duration(milliseconds: 520));
+          expect(
+            await JuceAudioEngine.getCurrentPosition(0),
+            inInclusiveRange(loopStart - .03, loopEnd + .03),
+          );
+          expect(
+            (await JuceAudioEngine.getMasterMeterValues()).take(2),
+            anyElement(greaterThan(.001)),
+          );
+          await reopened.transportControl('pause');
+          await JuceAudioEngine.setLoopRegion(
+            enabled: false,
+            startSeconds: 0,
+            endSeconds: 0,
+          );
+
+          await reopened.repitchMidiNote(clipId, 88);
+          expect(reopened.snapshot()['prepared_midi_clips'], prepared);
+          final modifiedAudio = await exportAudio(reopened, 'repitched-audio');
+          expect(modifiedAudio, isNot(originalAudio));
+          await reopened.undo();
+          expect(await exportAudio(reopened, 'undo-audio'), originalAudio);
+          await reopened.redo();
+          expect(await exportAudio(reopened, 'redo-audio'), modifiedAudio);
+          await waitForSave(
+            (state) => (state['tracks'] as List).cast<Map>().any(
+              (track) =>
+                  track['clipId'] == clipId &&
+                  (track['midiNotes'] as List).cast<Map>().single['pitch'] ==
+                      88,
+            ),
+          );
+        }
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(() => reopened.waitForEditorShutdown());
       },

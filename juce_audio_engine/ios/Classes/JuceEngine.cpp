@@ -7942,10 +7942,11 @@ bool mergeExportClipSnapshotsIntoProject(std::vector<ExportClipSnapshot> &projec
                     std::equal(live.midiNotes.begin(), live.midiNotes.end(),
                                overrideClip.midiNotes.begin(), [](const auto &a, const auto &b)
                                {
+                                   constexpr double precision = 1.0e-9;
                                    return a.pitch == b.pitch &&
-                                          a.startBeat == b.startBeat &&
-                                          a.lengthBeats == b.lengthBeats &&
-                                          a.velocity == b.velocity;
+                                          std::abs(a.startBeat - b.startBeat) <= precision &&
+                                          std::abs(a.lengthBeats - b.lengthBeats) <= precision &&
+                                          std::abs(a.velocity - b.velocity) <= precision;
                                });
                 if (!sameNotes || live.midiInstrumentId != overrideClip.midiInstrumentId ||
                     live.midiSourceTempoBpm != overrideClip.midiSourceTempoBpm)
