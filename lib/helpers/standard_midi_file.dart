@@ -63,6 +63,16 @@ class MidiInitialMix {
 }
 
 class MidiFilePart {
+  MidiFilePart._({
+    required this.name,
+    required this.sourceTrack,
+    required this.channel,
+    required this.program,
+    required this.endBeat,
+    required this.initialMix,
+    required this.notes,
+  });
+
   MidiFilePart.fromJson(Map<String, dynamic> data, int ppq)
     : name = data['name'] as String,
       sourceTrack = data['track'] as int,
@@ -117,6 +127,43 @@ class MidiFilePart {
             'sfz.vsco.violin_ens_pizz',
           _ => null,
         };
+
+  /// Project the original clock into ordinary editor beats at import.
+  /// The returned notes keep their original channel and program. Export can
+  /// use its normal high resolution for the projected beats.
+  MidiFilePart preserveTiming(MidiPerformance performance, double projectBpm) {
+    if (performance.conflictingMetadata ||
+        !projectBpm.isFinite ||
+        projectBpm <= 0) {
+      throw const MidiFileException('The source MIDI timing is unavailable.');
+    }
+    double projectBeat(double sourceBeat) =>
+        performance.secondsAtTick((sourceBeat * performance.ppq).round()) *
+        projectBpm /
+        60;
+    return MidiFilePart._(
+      name: name,
+      sourceTrack: sourceTrack,
+      channel: channel,
+      program: program,
+      endBeat: projectBeat(endBeat),
+      initialMix: initialMix,
+      notes: List.unmodifiable([
+        for (final note in notes)
+          MidiNote(
+            id: note.id,
+            pitch: note.pitch,
+            startBeat: projectBeat(note.startBeat),
+            lengthBeats:
+                projectBeat(note.startBeat + note.lengthBeats) -
+                projectBeat(note.startBeat),
+            velocity: note.velocity,
+            midiChannel: note.midiChannel,
+            midiProgram: note.midiProgram,
+          ),
+      ]),
+    );
+  }
 }
 
 class MidiFilePreview {

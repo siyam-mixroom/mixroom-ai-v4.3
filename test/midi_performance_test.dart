@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
+import 'package:mixroom/helpers/standard_midi_file.dart';
 
 void main() {
   Map<String, Object?> fixture() => {
@@ -42,6 +43,30 @@ void main() {
     expect(performance.secondsAtTick(1920, projectBpm: 120), 2);
     expect(performance.toJson(), data);
   });
+
+  test(
+    'projects source-clock notes into an editable lane without changing BPM',
+    () {
+      final performance = MidiPerformance.tryRead(fixture())!;
+      final part = MidiFilePart.fromJson({
+        'name': 'Bell lead',
+        'track': 2,
+        'channel': 1,
+        'program': 9,
+        'end': 1920,
+        'notes': [
+          [76, 480, 960, 90],
+        ],
+      }, 480);
+      final placed = part.preserveTiming(performance, 120);
+      expect(part.endBeat, 4);
+      expect(placed.endBeat, 6);
+      expect(placed.notes.single.startBeat, 1);
+      expect(placed.notes.single.lengthBeats, 3);
+      expect(placed.notes.single.midiProgram, 9);
+      expect(placed.notes.single.velocity, 90 / 127);
+    },
+  );
 
   test('invalid or future performance data leaves the fallback available', () {
     expect(MidiPerformance.tryRead({...fixture(), 'version': 999}), isNull);

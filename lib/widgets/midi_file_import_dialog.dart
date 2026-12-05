@@ -8,6 +8,7 @@ typedef MidiImportOptions = ({
   int? destinationRowId,
   double startBeat,
   bool adoptTempo,
+  bool keepFileTiming,
   bool prepareAiReference,
   Map<int, String> instrumentOverrides,
 });
@@ -33,6 +34,8 @@ Future<MidiImportOptions?> showMidiImportOptions(
       : null;
   var position = startBeat;
   var useSourceTempo = false;
+  var keepFileTiming = false;
+  final supportsFileTiming = preview.performance?.conflictingMetadata == false;
   final overrides = <int, ({String id, String name})>{};
   var auditionRunning = false;
   var auditionMessage = '';
@@ -59,6 +62,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
               destinationRowId: destination,
               startBeat: position,
               adoptTempo: useSourceTempo,
+              keepFileTiming: keepFileTiming,
               prepareAiReference: prepareAiReference,
               instrumentOverrides: {
                 for (final index in selected)
@@ -105,7 +109,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
                   'Mixroom preserves note timing in beats and keeps the project time signature.',
                 ),
               ),
-              if (preview.hasMapChanges)
+              if (preview.hasMapChanges && !keepFileTiming)
                 Text(
                   local(
                     'Tempo and time-signature changes in this file will be skipped.',
@@ -235,7 +239,22 @@ Future<MidiImportOptions?> showMidiImportOptions(
                       double.tryParse(value.replaceAll(',', '.')) ?? double.nan;
                 }),
               ),
-              if (canAdoptTempo)
+              if (supportsFileTiming)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: keepFileTiming,
+                  title: Text(local('Keep file note timing')),
+                  subtitle: Text(
+                    local(
+                      'Place the notes at their original times and keep the project tempo.',
+                    ),
+                  ),
+                  onChanged: (value) => setState(() {
+                    keepFileTiming = value == true;
+                    if (keepFileTiming) useSourceTempo = false;
+                  }),
+                ),
+              if (canAdoptTempo && !keepFileTiming)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   value: useSourceTempo,
@@ -243,7 +262,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
                   onChanged: (value) =>
                       setState(() => useSourceTempo = value == true),
                 )
-              else
+              else if (!keepFileTiming)
                 Text(local('Keep the current project tempo')),
             ],
           ),

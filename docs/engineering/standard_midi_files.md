@@ -31,6 +31,8 @@ The backend command catalog includes `midi.import_file`, and the fake DAW implem
 
 macOS debug builds can show **Audition original MIDI** and **Audition at project tempo** in the import dialog. The audition renders the selected file through a pinned General MIDI reference bank in a native preparation worker. It plays a disposable WAV and leaves the project edit path on ordinary instrument lanes. A single source port and up to two minutes of content are supported. Program changes, standard percussion, starting and changing volume and pan, sustain, expression and pitch bend are audible in this path. The dialog counts unsupported device messages and controls, including modulation and extended banks.
 
+The same debug workflow offers **Keep file note timing**. It projects the file's tempo map into editable note positions at the current project BPM and time-locks the new clips. The ordinary MIDI export writes the projected timing in the project grid. The audition uses the original timed controllers and notes from the selected file.
+
 Set up the reference bank from the upstream distribution and verify the digest before passing its path to the debug build. The exact input is selected on the Mac and also checked before the editor worker loads it. [Sound bank provenance](../../juce_audio_engine/native/third_party/GENERAL_MIDI_PROVENANCE.md)
 
 ```bash

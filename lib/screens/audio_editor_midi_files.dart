@@ -288,6 +288,16 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     final previousTempo = _tempo;
     final tempo = options.adoptTempo ? preview.bpm : previousTempo;
     final startMs = options.startBeat * 60000 / tempo;
+    final performance = preview.performance;
+    if (options.keepFileTiming && (performance == null || options.adoptTempo)) {
+      throw const MidiFileException('The source MIDI timing is unavailable.');
+    }
+    final placedParts = {
+      for (final index in selected)
+        index: options.keepFileTiming
+            ? preview.parts[index].preserveTiming(performance!, tempo)
+            : preview.parts[index],
+    };
 
     void validate() {
       if (!mounted || !_canImportMidiFile || _tempo != previousTempo) {
@@ -297,7 +307,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       }
       if (selected.any(
         (i) =>
-            (options.startBeat + preview.parts[i].endBeat) * 60 / tempo > 28800,
+            (options.startBeat + placedParts[i]!.endBeat) * 60 / tempo > 28800,
       )) {
         throw const MidiFileException(
           'The MIDI extends past the supported arrangement length.',
@@ -327,7 +337,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             'Choose a compatible instrument track.',
           );
         }
-        final part = preview.parts[selected.single];
+        final part = placedParts[selected.single]!;
         // Compare in beats so a requested tempo change does not change the result.
         final endBeat = options.startBeat + part.endBeat;
         if (_audioTracks.any(
@@ -370,7 +380,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                 if (!mounted || !_allowProjectMutation()) {
                   throw const ProjectAccessDenied();
                 }
-                final part = preview.parts[index];
+                final part = placedParts[index]!;
                 var rowId = targetId;
                 if (rowId == null) {
                   final instrument =
@@ -434,6 +444,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                         row: row,
                         timeMs: timeMs,
                         trimEndRequested: trimEndRequested,
+                        stretchToProjectTempo: !options.keepFileTiming,
                         label: part.name,
                         strictInstrumentLane: true,
                         notifyUi: false,
@@ -504,6 +515,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                   clip.engineClipId >= 0 &&
                   clip.rowId == rowId &&
                   clip.instrumentId == instrument &&
+                  clip.stretchToProjectTempo == !options.keepFileTiming &&
                   clip.label == part.name &&
                   clip.trimEnd == trim &&
                   (clip.offset - startMs / 1000).abs() < 1e-8 &&
