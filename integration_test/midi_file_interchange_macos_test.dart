@@ -141,10 +141,22 @@ void main() {
           'mixroom-midi-qa',
         );
         addTearDown(() => directory.delete(recursive: true));
+        ProjectManager.setRootDirectoryForTesting(directory);
+        addTearDown(() => ProjectManager.setRootDirectoryForTesting(null));
         final fixture = await createDevelopmentEvalFixture(
           reference ? 'empty_one_row' : fixtureName,
         );
         addTearDown(() => fixture.directory.delete(recursive: true));
+        final sourceProject = await ProjectManager.readProjectJson(
+          fixture.directory,
+        );
+        // This test drives nested project actions. Keep the independent pet
+        // overlay out of the fixture so its anchor layout cannot race them.
+        sourceProject['ui'] = {
+          ...?sourceProject['ui'] as Map?,
+          'aiCompanion': {'enabled': false},
+        };
+        await ProjectManager.writeProjectJson(fixture.directory, sourceProject);
         final previousPicker = FilePicker.platform;
         final picker = _MidiTestPicker();
         FilePicker.platform = picker;
@@ -342,7 +354,7 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         final saved = await ProjectManager.readProjectJson(fixture.directory);
         expect(saved.toString(), contains('midiChannel: 10'));
-        final rowStates = (saved!['rowStates'] as List).cast<Map>();
+        final rowStates = (saved['rowStates'] as List).cast<Map>();
         final bells = rowStates.singleWhere(
           (row) => row['rowId'] == newClips[4]['row_id'],
         );
@@ -354,7 +366,7 @@ void main() {
         expect(plucks['gain'], closeTo(1.638, .002));
         expect(plucks['pan'], .296875);
         await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(seconds: 1));
+        await tester.runAsync(() => controller.waitForEditorShutdown());
         final reopened = await openProject();
         expect(
           (reopened.snapshot()['clips'] as List).length,
@@ -409,6 +421,7 @@ void main() {
         }
         expect(reopened.snapshot()['clips'], beforeExport['clips']);
         await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => reopened.waitForEditorShutdown());
       },
       skip: !Platform.isMacOS,
     );
