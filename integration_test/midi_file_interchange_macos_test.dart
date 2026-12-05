@@ -364,7 +364,7 @@ void main() {
         if (sourceClock) {
           expect(performance!.ppq, 9600);
           expect(performance.tempos.last, (
-            tick: 120,
+            tick: 2400,
             microsecondsPerQuarter: 1000000,
           ));
           expect(
