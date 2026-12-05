@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,42 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
+
+Uint8List _withStartingMix(
+  Uint8List encoded,
+  Map<int, (int channel, int volume, int pan)> mixByTrack,
+) {
+  final output = BytesBuilder(copy: false)..add(encoded.sublist(0, 14));
+  final input = ByteData.sublistView(encoded);
+  var offset = 14;
+  for (var index = 0; offset < encoded.length; index++) {
+    final length = input.getUint32(offset + 4);
+    final end = offset + 8 + length;
+    final mix = mixByTrack[index];
+    if (mix == null) {
+      output.add(encoded.sublist(offset, end));
+    } else {
+      final (channel, volume, pan) = mix;
+      final updatedLength = ByteData(4)..setUint32(0, length + 8);
+      output
+        ..add(encoded.sublist(offset, offset + 4))
+        ..add(updatedLength.buffer.asUint8List())
+        ..add([
+          0,
+          0xb0 | (channel - 1),
+          7,
+          volume,
+          0,
+          0xb0 | (channel - 1),
+          10,
+          pan,
+        ])
+        ..add(encoded.sublist(offset + 8, end));
+    }
+    offset = end;
+  }
+  return output.takeBytes();
+}
 
 class _MidiTestPicker extends FilePicker {
   String? input;
@@ -113,44 +150,51 @@ void main() {
         FilePicker.platform = picker;
         addTearDown(() => FilePicker.platform = previousPicker);
 
-        const parts = [
+        final parts = [
           ('Piano', 1, 0, 60),
           ('Bass', 2, 34, 36),
           ('Drums', 10, 0, 38),
           ('Strings', 3, 48, 69),
+          if (!reference) ...[
+            ('Bell lead', 4, 9, 76),
+            ('Plucked strings', 5, 45, 79),
+          ],
         ];
         final input = File(p.join(directory.path, 'quartet.mid'));
         await input.writeAsBytes(
-          await buildStandardMidiFile(
-            [
-              for (final (name, channel, program, pitch) in parts)
-                MidiExportTrack(
-                  name: name,
-                  defaultChannel: channel,
-                  clips: [
-                    MidiExportClip(
-                      offsetBeat: 0,
-                      trimStartBeat: 0,
-                      trimEndBeat: 4,
-                      notes: [
-                        MidiNote(
-                          id: name,
-                          pitch: pitch,
-                          startBeat: .125,
-                          lengthBeats: .75,
-                          velocity: 73 / 127,
-                          midiChannel: channel,
-                          midiProgram: program,
-                          midiFilePpq: 480,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-            ],
-            bpm: 121,
-            numerator: 7,
-            denominator: 8,
+          _withStartingMix(
+            await buildStandardMidiFile(
+              [
+                for (final (name, channel, program, pitch) in parts)
+                  MidiExportTrack(
+                    name: name,
+                    defaultChannel: channel,
+                    clips: [
+                      MidiExportClip(
+                        offsetBeat: 0,
+                        trimStartBeat: 0,
+                        trimEndBeat: 4,
+                        notes: [
+                          MidiNote(
+                            id: name,
+                            pitch: pitch,
+                            startBeat: .125,
+                            lengthBeats: .75,
+                            velocity: 73 / 127,
+                            midiChannel: channel,
+                            midiProgram: program,
+                            midiFilePpq: 480,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+              ],
+              bpm: 121,
+              numerator: 7,
+              denominator: 8,
+            ),
+            reference ? const {} : const {5: (4, 105, 64), 6: (5, 68, 38)},
           ),
         );
 
@@ -255,7 +299,7 @@ void main() {
           tester,
           () =>
               (controller.snapshot()['clips'] as List).length ==
-                  existing.length + 4 &&
+                  existing.length + parts.length &&
               controller.snapshot()['undo_depth'] ==
                   (baseline['undo_depth'] as int) + 1,
         );
@@ -282,6 +326,8 @@ void main() {
             },
           ]);
         }
+        expect(newClips[4]['instrument_id'], 'sfz.vsco.glockenspiel');
+        expect(newClips[5]['instrument_id'], 'sfz.vsco.violin_ens_pizz');
 
         await controller.transportControl('play');
         final start = await JuceAudioEngine.getCurrentPosition(0);
@@ -296,12 +342,23 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         final saved = await ProjectManager.readProjectJson(fixture.directory);
         expect(saved.toString(), contains('midiChannel: 10'));
+        final rowStates = (saved!['rowStates'] as List).cast<Map>();
+        final bells = rowStates.singleWhere(
+          (row) => row['rowId'] == newClips[4]['row_id'],
+        );
+        final plucks = rowStates.singleWhere(
+          (row) => row['rowId'] == newClips[5]['row_id'],
+        );
+        expect(bells['gain'], closeTo(1.890, .002));
+        expect(bells['pan'], .5);
+        expect(plucks['gain'], closeTo(1.638, .002));
+        expect(plucks['pan'], .296875);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(seconds: 1));
         final reopened = await openProject();
         expect(
           (reopened.snapshot()['clips'] as List).length,
-          existing.length + 4,
+          existing.length + parts.length,
         );
 
         final settings = find.byWidgetPredicate(

@@ -55,6 +55,37 @@ void main() {
   });
 
   test(
+    'selects the bundled bell and plucked strings within their sample ranges',
+    () {
+      MidiFilePart part(int program, int pitch, {int channel = 1}) =>
+          MidiFilePart.fromJson({
+            'name': 'Part',
+            'track': 0,
+            'channel': channel,
+            'program': program,
+            'end': 480,
+            'initialMix': {'volume': 68, 'pan': 38, 'events': 2},
+            'notes': [
+              [pitch, 0, 120, 100],
+            ],
+          }, 480);
+
+      expect(part(9, 76).exactBundledInstrument, 'sfz.vsco.glockenspiel');
+      expect(part(45, 79).exactBundledInstrument, 'sfz.vsco.violin_ens_pizz');
+      expect(part(9, 46).exactBundledInstrument, isNull);
+      expect(part(45, 79, channel: 10).exactBundledInstrument, isNull);
+      expect(part(45, 79).initialMix?.gainUi, closeTo(1.638, .002));
+      expect(part(45, 79).initialMix?.panUi, .296875);
+      const muted = MidiInitialMix(volume: 0, pan: 127, events: 2);
+      expect(muted.gainUi, 0);
+      expect(muted.panUi, 1);
+      const left = MidiInitialMix(volume: 127, pan: 0, events: 2);
+      expect(left.gainUi, 2);
+      expect(left.panUi, 0);
+    },
+  );
+
+  test(
     'reads a selected MIDI file and preserves source metadata in project JSON',
     () async {
       final input = Uint8List.fromList([77, 84, 104, 100]);

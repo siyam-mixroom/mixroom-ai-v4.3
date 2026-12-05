@@ -86,6 +86,34 @@ struct PendingNote
     int start, velocity, program;
 };
 
+struct StaticMixControl
+{
+    int value = -1;
+    int count = 0;
+    std::pair<int, int> lastEvent{-1, -1};
+    bool varies = false;
+
+    void add(int nextValue, int tick, int order)
+    {
+        varies |= value >= 0 && value != nextValue;
+        value = nextValue;
+        ++count;
+        lastEvent = std::max(lastEvent, std::make_pair(tick, order));
+    }
+
+    bool appliesBefore(std::pair<int, int> firstNote) const
+    {
+        return count > 0 && !varies && lastEvent < firstNote;
+    }
+};
+
+struct StaticChannelMix
+{
+    StaticMixControl volume, pan;
+    std::pair<int, int> firstNote{maxTick + 1, 0};
+    int lanes = 0;
+};
+
 inline juce::var decode(const void* bytes, size_t size)
 {
     require(size <= maxBytes, "MIDI files are limited to 8 MiB.");
@@ -106,6 +134,8 @@ inline juce::var decode(const void* bytes, size_t size)
     juce::Array<juce::var> lanes;
     std::map<int, int> tempos;
     std::map<int, std::pair<int, int>> meters;
+    std::array<StaticChannelMix, 16> channelMix{};
+    bool unsupportedMixRouting = false;
     bool conflictingMetadata = false;
     for (uint32_t index = 0; index < trackCount; ++index)
     {
@@ -166,6 +196,10 @@ inline juce::var decode(const void* bytes, size_t size)
                 }
                 else
                 {
+                    // Port routing and device-specific setup can change the
+                    // meaning of channel controls. Leave those files to a
+                    // renderer that understands the complete performance.
+                    unsupportedMixRouting |= type == 0x21 || status != 0xff;
                     ++ignored;
                 }
                 continue;
@@ -181,11 +215,13 @@ inline juce::var decode(const void* bytes, size_t size)
                                        static_cast<uint8_t>(data2)};
             const juce::MidiMessage event(message, kind == 0xc0 || kind == 0xd0 ? 2 : 3);
             const int channel = event.getChannel();
+            auto& mix = channelMix[static_cast<size_t>(channel - 1)];
             if (event.isProgramChange())
                 programs[channel - 1] = event.getProgramChangeNumber();
             else if (event.isNoteOn())
             {
                 require(++noteCount <= maxNotes, "MIDI files are limited to 50,000 notes.");
+                mix.firstNote = std::min(mix.firstNote, std::make_pair(tick, events));
                 active[{channel, event.getNoteNumber()}].push_back(
                     {tick, event.getVelocity(), programs[channel - 1]});
             }
@@ -210,7 +246,23 @@ inline juce::var decode(const void* bytes, size_t size)
                     event.getNoteNumber(), note.start, tick - note.start, note.velocity}));
             }
             else
+            {
+                if (event.isController())
+                {
+                    switch (event.getControllerNumber())
+                    {
+                        case 7: mix.volume.add(event.getControllerValue(), tick, events); break;
+                        case 10: mix.pan.add(event.getControllerValue(), tick, events); break;
+                        case 39: mix.volume.varies = true; break;
+                        case 42: mix.pan.varies = true; break;
+                        case 121:
+                            mix.volume.varies = true;
+                            mix.pan.varies = true;
+                            break;
+                    }
+                }
                 ++ignored;
+            }
         }
 
         require(ended);
@@ -225,6 +277,7 @@ inline juce::var decode(const void* bytes, size_t size)
         {
             require(lanes.size() < maxTracks, "The MIDI file contains more than 128 playable parts.");
             const auto [channel, program] = part;
+            ++channelMix[static_cast<size_t>(channel - 1)].lanes;
             const auto label = groups.size() == 1 ? name :
                 name + " (Ch " + juce::String(channel) +
                 (program < 0 ? juce::String() : ", Program " + juce::String(program + 1)) + ")";
@@ -237,6 +290,24 @@ inline juce::var decode(const void* bytes, size_t size)
     }
     require(file.size() == 0);
     require(!lanes.isEmpty(), "This MIDI file has no complete, playable notes.");
+
+    if (!unsupportedMixRouting)
+    {
+        for (auto& lane : lanes)
+        {
+            const auto channel = static_cast<int>(lane.getProperty("channel", 0));
+            const auto& mix = channelMix[static_cast<size_t>(channel - 1)];
+            if (mix.lanes != 1) continue;
+            const bool volume = mix.volume.appliesBefore(mix.firstNote);
+            const bool pan = mix.pan.appliesBefore(mix.firstNote);
+            if (!volume && !pan) continue;
+            lane.getDynamicObject()->setProperty("initialMix", object({
+                {"volume", volume ? mix.volume.value : -1},
+                {"pan", pan ? mix.pan.value : -1},
+                {"events", (volume ? mix.volume.count : 0) + (pan ? mix.pan.count : 0)},
+            }));
+        }
+    }
 
     int previousTick = 0;
     int tempo = 500000;

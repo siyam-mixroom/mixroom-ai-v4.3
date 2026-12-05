@@ -177,6 +177,35 @@ class StandardMidiFileTest(unittest.TestCase):
         self.assertEqual(preview["ignored"], 2)
         self.assertAlmostEqual(preview["duration"], source.length)
 
+    def test_christmas_parts_preserve_only_unambiguous_starting_mix(self):
+        midi = mido.MidiFile(type=1, ticks_per_beat=480)
+        for name, channel, program, pitch, volume, pan in (
+            ("Bell lead", 0, 9, 76, 105, 64),
+            ("Pizzicato", 1, 45, 72, 68, 38),
+            ("Shared channel", 1, 45, 79, 68, 38),
+            ("Late mix", 2, 32, 36, 95, 64),
+            ("Muted celesta", 3, 8, 84, 0, 127),
+        ):
+            lane = midi.add_track(name=name)
+            lane.append(mido.Message("program_change", channel=channel, program=program))
+            lane.append(mido.Message("control_change", channel=channel, control=7, value=volume))
+            if name != "Late mix":
+                lane.append(mido.Message("control_change", channel=channel, control=10, value=pan))
+            lane.append(mido.Message("note_on", channel=channel, note=pitch, velocity=76))
+            if name == "Late mix":
+                lane.append(mido.Message("control_change", channel=channel, control=10, value=pan))
+                lane.append(mido.Message("control_change", channel=channel, control=7, value=82, time=1))
+            lane.append(mido.Message("note_off", channel=channel, note=pitch, time=240))
+        parts = {part["name"]: part for part in self.decode(midi_bytes(midi))["parts"]}
+        self.assertEqual(parts["Bell lead"]["program"], 9)
+        self.assertEqual(parts["Pizzicato"]["program"], 45)
+        self.assertEqual(parts["Bell lead"]["initialMix"],
+                         {"volume": 105, "pan": 64, "events": 2})
+        self.assertEqual(parts["Muted celesta"]["initialMix"],
+                         {"volume": 0, "pan": 127, "events": 2})
+        for name in ("Pizzicato", "Shared channel", "Late mix"):
+            self.assertNotIn("initialMix", parts[name])
+
     def test_rejects_invalid_and_unsupported_files(self):
         fixture = midi_bytes(four_track_fixture())
         for data in [

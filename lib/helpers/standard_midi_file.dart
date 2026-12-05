@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:juce_audio_engine/juce_audio_engine.dart';
+import 'package:mixroom/ai/ai_gain_units.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:path/path.dart' as p;
 
@@ -22,6 +23,44 @@ class MidiFileException implements Exception {
   final String message;
 }
 
+class MidiInitialMix {
+  const MidiInitialMix({
+    required this.volume,
+    required this.pan,
+    required this.events,
+  });
+
+  final int? volume;
+  final int? pan;
+  final int events;
+
+  static MidiInitialMix? fromJson(Object? json) {
+    if (json is! Map) return null;
+    int? controller(Object? value) =>
+        value is int && value >= 0 && value <= 127 ? value : null;
+    final volume = controller(json['volume']);
+    final pan = controller(json['pan']);
+    final events = json['events'];
+    if (events is! int || events <= 0 || (volume == null && pan == null)) {
+      return null;
+    }
+    return MidiInitialMix(volume: volume, pan: pan, events: events);
+  }
+
+  double? get gainUi {
+    final value = volume;
+    if (value == null) return null;
+    if (value == 0) return 0;
+    return rowGainDbToUi(40 * math.log(value / 127) / math.ln10);
+  }
+
+  double? get panUi {
+    final value = pan;
+    if (value == null) return null;
+    return 0.5 + (value - 64) / (value <= 64 ? 128 : 126);
+  }
+}
+
 class MidiFilePart {
   MidiFilePart.fromJson(Map<String, dynamic> data, int ppq)
     : name = data['name'] as String,
@@ -29,6 +68,7 @@ class MidiFilePart {
       channel = data['channel'] as int,
       program = (data['program'] as int) < 0 ? null : data['program'] as int,
       endBeat = (data['end'] as int) / ppq,
+      initialMix = MidiInitialMix.fromJson(data['initialMix']),
       notes = List.unmodifiable([
         for (final (index, List<dynamic> note)
             in (data['notes'] as List).indexed)
@@ -51,7 +91,31 @@ class MidiFilePart {
   final int channel;
   final int? program;
   final double endBeat;
+  final MidiInitialMix? initialMix;
   final List<MidiNote> notes;
+
+  String get requestedSound => channel == 10
+      ? 'General MIDI drums'
+      : switch (program) {
+          0 => 'Acoustic Grand Piano',
+          8 => 'Celesta',
+          9 => 'Glockenspiel',
+          32 => 'Acoustic Bass',
+          45 => 'Pizzicato Strings',
+          48 => 'String Ensemble',
+          final int value => 'GM program ${value + 1}',
+          null => 'Default General MIDI piano',
+        };
+
+  String? get exactBundledInstrument => channel == 10
+      ? null
+      : switch (program) {
+          9 when notes.every((note) => note.pitch >= 67 && note.pitch <= 96) =>
+            'sfz.vsco.glockenspiel',
+          45 when notes.every((note) => note.pitch >= 55 && note.pitch <= 86) =>
+            'sfz.vsco.violin_ens_pizz',
+          _ => null,
+        };
 }
 
 class MidiFilePreview {
