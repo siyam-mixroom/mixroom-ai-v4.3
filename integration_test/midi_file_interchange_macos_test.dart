@@ -83,6 +83,23 @@ Uint8List _withTimedSetup(Uint8List source) {
       .takeBytes();
 }
 
+bool _wavHasSignal(Uint8List bytes) {
+  final data = ByteData.sublistView(bytes);
+  var offset = 12;
+  while (offset + 8 <= bytes.length) {
+    final size = data.getUint32(offset + 4, Endian.little);
+    final start = offset + 8;
+    final end = start + size;
+    if (end > bytes.length) return false;
+    if (data.getUint32(offset) == 0x64617461) {
+      // data
+      return bytes.getRange(start, end).any((sample) => sample != 0);
+    }
+    offset = end + (size.isOdd ? 1 : 0);
+  }
+  return false;
+}
+
 class _MidiTestPicker extends FilePicker {
   String? input;
   String? output;
@@ -512,8 +529,38 @@ void main() {
 
         if (testTimeline && expectFallback) {
           expect(imported['prepared_midi_clips'], isEmpty);
+          await waitForSave(
+            (state) => state[MidiPerformanceImport.projectKey] is List,
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => controller.waitForEditorShutdown().timeout(
+              const Duration(seconds: 20),
+            ),
+          );
+          final restored = await openProject();
+          expect(restored.snapshot()['prepared_midi_clips'], isEmpty);
+          expect(restored.snapshot()['clips'], imported['clips']);
+          final wav = File(p.join(directory.path, 'fallback.wav'));
+          final result = await tester.runAsync(
+            () => JuceAudioEngine.exportMix(
+              wav.path,
+              sampleRate: 48000,
+              wavDithering: false,
+              clipSnapshotJson: restored.audioExportClipSnapshot(),
+            ).timeout(const Duration(seconds: 30)),
+          );
+          expect(result, wav.path);
+          expect(_wavHasSignal(await wav.readAsBytes()), isTrue);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => restored.waitForEditorShutdown().timeout(
+              const Duration(seconds: 20),
+            ),
+          );
+          return;
         }
-        if (testTimeline && sourceClock && !expectFallback) {
+        if (testTimeline && sourceClock) {
           final clipId = newClips[4]['clip_id'] as String;
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(parts.length));
@@ -693,9 +740,6 @@ void main() {
           expect(savedAgain[MidiPerformanceImport.projectKey], archived);
         }
 
-        if (testTimeline && expectFallback) {
-          expect(reopened.snapshot()['prepared_midi_clips'], isEmpty);
-        }
         final settings = find.byWidgetPredicate(
           (widget) =>
               widget is Semantics &&

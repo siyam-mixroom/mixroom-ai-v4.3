@@ -289,8 +289,9 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     } catch (_) {
       return null;
     } finally {
-      if (!success && scratch != null)
+      if (!success && scratch != null) {
         await _discardMidiPerformanceAudio(scratch);
+      }
     }
   }
 
