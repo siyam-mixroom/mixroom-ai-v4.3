@@ -170,10 +170,12 @@ Uint8List? buildMidiPerformanceTimelineSource({
 
 bool _supportedControl(MidiPerformanceEvent event) => switch (event.data1) {
   0 || 32 => event.data2 == 0,
+  1 ||
   6 ||
   7 ||
   10 ||
   11 ||
+  33 ||
   38 ||
   39 ||
   42 ||

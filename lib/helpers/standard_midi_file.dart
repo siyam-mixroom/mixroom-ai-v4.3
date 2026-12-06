@@ -11,6 +11,7 @@ import 'package:mixroom/models/models.dart';
 import 'package:path/path.dart' as p;
 
 const midiFileExtensions = ['mid', 'midi'];
+const maxArchivedMidiSourceBytes = 64 * 1024;
 const _maxBytes = 8 * 1024 * 1024;
 const _maxNotes = 50000;
 const _maxTick = 0x0fffffff;
@@ -167,7 +168,7 @@ class MidiFilePart {
 }
 
 class MidiFilePreview {
-  MidiFilePreview.fromJson(Map<String, dynamic> data)
+  MidiFilePreview.fromJson(Map<String, dynamic> data, {this.originalSmfBase64})
     : parts = List.unmodifiable([
         for (final part in data['parts'] as List)
           MidiFilePart.fromJson(
@@ -193,6 +194,7 @@ class MidiFilePreview {
   final int incompleteNotes;
   final int ignoredEvents;
   final MidiPerformance? performance;
+  final String? originalSmfBase64;
 
   int get musicalTrackCount =>
       parts.map((part) => part.sourceTrack).toSet().length;
@@ -201,6 +203,7 @@ class MidiFilePreview {
 Future<MidiFilePreview> readStandardMidiFile(
   String path, {
   bool includePerformance = false,
+  bool includeOriginal = false,
 }) async {
   if (!isStandardMidiPath(path)) {
     throw const MidiFileException('Choose a .mid or .midi file.');
@@ -226,7 +229,13 @@ Future<MidiFilePreview> readStandardMidiFile(
   );
   return Isolate.run(() {
     final data = _decodeMidiResponse(output);
-    return MidiFilePreview.fromJson(data);
+    return MidiFilePreview.fromJson(
+      data,
+      originalSmfBase64:
+          includeOriginal && input.length <= maxArchivedMidiSourceBytes
+          ? base64Encode(input)
+          : null,
+    );
   });
 }
 

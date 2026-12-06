@@ -102,7 +102,7 @@ inline bool applyGmMessage(tsf* synth, int status, int data1, int data2)
             switch (data1)
             {
                 case 0: case 32: return data2 == 0;
-                case 6: case 7: case 10: case 11: case 38: case 39: case 42:
+                case 1: case 6: case 7: case 10: case 11: case 33: case 38: case 39: case 42:
                 case 43: case 64: case 100: case 101: case 120: case 123:
                     return tsf_channel_midi_control(synth, channel, data1, data2) != 0;
                 case 121:
