@@ -354,6 +354,11 @@ void main() {
                 (clips.first['midi_notes'] as List).first['pitch'] as int;
             final editedPitch = sourcePitch == 127 ? 126 : sourcePitch + 1;
             if (!privateSource) {
+              await controller.midiFixture('change_midi_fixture_tempo');
+              expect(controller.snapshot()['tempo_bpm'], 90);
+              await controller.undo();
+              expect(controller.snapshot()['tempo_bpm'], imported['tempo_bpm']);
+
               await controller.repitchMidiNote(clipId, editedPitch);
               if (!expectFallback) {
                 expect(
@@ -384,6 +389,67 @@ void main() {
                 sourcePitch,
               );
               await controller.redo();
+              if (!expectFallback) {
+                final edit = await controller.midiFixture(
+                  'edit_midi_arrangement_for_verification',
+                );
+                expect(edit?['startMs'], 200);
+                expect(edit?['trimStartUs'], 25125);
+                expect(edit?['duplicated'], isTrue);
+                final transformed = controller.snapshot();
+                expect(
+                  transformed['realtime_midi_clips'],
+                  hasLength(clips.length + 2),
+                );
+                await controller.midiFixture('save');
+                final edited = await ProjectManager.readProjectJson(
+                  fixture.directory,
+                );
+                final aliases = (edited['tracks'] as List).cast<Map>().where(
+                  (clip) => clip['midiPerformanceSourceClipId'] == clipId,
+                );
+                expect(aliases, hasLength(2));
+                for (var i = 0; i < 4; i++) {
+                  await controller.undo();
+                }
+                expect(controller.snapshot()['clips'], hasLength(clips.length));
+                debugPrint(
+                  'General MIDI editor verified tempo, move, fractional trim, split, duplicate and undo.',
+                );
+
+                await JuceAudioEngine.setMasterMeterEnabled(true);
+                try {
+                  await controller.transportControl('play');
+                  await JuceAudioEngine.setLoopRegion(
+                    enabled: true,
+                    startSeconds: .1,
+                    endSeconds: .35,
+                  );
+                  await JuceAudioEngine.seekTransport(.15);
+                  var heardSignal = false;
+                  for (var i = 0; i < 20; i++) {
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 25),
+                    );
+                    final meter = await JuceAudioEngine.getMasterMeterValues();
+                    heardSignal =
+                        heardSignal || meter.take(2).any((peak) => peak > .001);
+                  }
+                  expect(heardSignal, isTrue);
+                  expect(
+                    await JuceAudioEngine.getCurrentPosition(0),
+                    inInclusiveRange(.07, .38),
+                  );
+                } finally {
+                  await controller.transportControl('pause');
+                  await JuceAudioEngine.setLoopRegion(
+                    enabled: false,
+                    startSeconds: 0,
+                    endSeconds: 0,
+                  );
+                  await JuceAudioEngine.setMasterMeterEnabled(false);
+                }
+              }
             }
             await controller.midiFixture('save');
             final saved = await ProjectManager.readProjectJson(

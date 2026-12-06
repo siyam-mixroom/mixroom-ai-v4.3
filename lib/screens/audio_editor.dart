@@ -12769,6 +12769,33 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             null,
           );
           await File(path).writeAsBytes(bytes, flush: true);
+        } else if (action == 'edit_midi_arrangement_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            _isValidClipIndex(_timelinePrimarySelectedClipIndex)) {
+          final index = _timelinePrimarySelectedClipIndex;
+          final clip = _audioTracks[index];
+          final startMs = clip.offset * 1000.0 + 200;
+          await _handleMoveClips([
+            TimelineClipMoveRequest(
+              clipIndex: index,
+              newStartMs: startMs,
+              newRowIndex: clip.rowIndex,
+            ),
+          ]);
+          final oldStartMs = clipTrimMilliseconds(clip.trimStart, isMidi: true);
+          final oldEndMs = clipTrimMilliseconds(clip.trimEnd, isMidi: true);
+          await _commitTimelineClipTrim(
+            index, oldStartMs + 25.125, oldEndMs - 15, oldStartMs, oldEndMs, startMs,
+          );
+          await _handleCutClipAt(index, startMs + _clipTimelineDurationMs(clip) / 2);
+          final duplicated = await _handleStepDuplicateClips(
+            [index], startMs + oldEndMs + 200,
+          );
+          return {
+            'startMs': clip.offset * 1000,
+            'trimStartUs': clip.trimStart.inMicroseconds,
+            'duplicated': duplicated,
+          };
         } else if (action == 'export_general_midi' &&
             _inMidiPerformanceTestLibrary) {
           unawaited(_exportMidiFile());
@@ -93266,11 +93293,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       TrimClipAction(
         tracks: _audioTracks,
         originalIndex: index,
-        oldTrimStart: Duration(milliseconds: oldTrimStartMs.round()),
-        oldTrimEnd: Duration(milliseconds: oldTrimEndMs.round()),
+        oldTrimStart: clipTrimFromMilliseconds(oldTrimStartMs, isMidi: clip.isMidi),
+        oldTrimEnd: clipTrimFromMilliseconds(oldTrimEndMs, isMidi: clip.isMidi),
         oldOffset: oldOffsetMs / 1000.0,
-        newTrimStart: Duration(milliseconds: newTrimStartMs.round()),
-        newTrimEnd: Duration(milliseconds: newTrimEndMs.round()),
+        newTrimStart: clipTrimFromMilliseconds(newTrimStartMs, isMidi: clip.isMidi),
+        newTrimEnd: clipTrimFromMilliseconds(newTrimEndMs, isMidi: clip.isMidi),
         newOffset: newStartMs != null ? newStartMs / 1000.0 : null,
         onChange: () {
           final idx = _audioTracks.indexWhere(

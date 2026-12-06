@@ -55,6 +55,7 @@ jobs:
         env:
           MIXROOM_MIDI_EXPORT_EVIDENCE: ${{ runner.temp }}/midi-readback
         run: |
+          mkdir -p "$MIXROOM_MIDI_EXPORT_EVIDENCE"
           flutter test --no-pub test/midi_performance_test.dart \
             test/standard_midi_file_test.dart test/midi_file_import_dialog_test.dart \
             test/midi_file_undo_test.dart test/midi_performance_export_test.dart \
