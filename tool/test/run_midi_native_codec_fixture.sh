@@ -9,9 +9,15 @@ fi
 platform="$1"
 device="$2"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-codec.XXXXXX")"
+if [[ "$platform" == windows ]]; then
+  # A short path keeps the vendored JUCE include paths within MSVC limits.
+  temp_root="$(cygpath -u "${RUNNER_TEMP:-${TEMP:?Set a Windows temp directory}}")"
+  scratch="$(mktemp -d "$temp_root/m.XXXXXX")"
+else
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-codec.XXXXXX")"
+fi
 trap 'rm -rf -- "$scratch"' EXIT
-app="$scratch/midi_bridge_fixture"
+app="$scratch/a"
 flutter_bin="${FLUTTER:-flutter}"
 "$flutter_bin" create --platforms="$platform" --org com.mixroom.fixture \
   --project-name midi_bridge_fixture --no-pub "$app"
