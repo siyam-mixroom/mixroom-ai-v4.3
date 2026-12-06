@@ -86,9 +86,19 @@ A standalone debug build of the same native renderer produced byte-identical WAV
 
 All 21 focused Flutter tests, 14 MIDI boundary checks and nine independent Mido/JUCE codec tests passed. Scoped Dart analysis matched the previous commit with zero errors, 51 existing warnings and 272 existing informational diagnostics. Documentation freshness and the static AI IP boundary check both passed.
 
+## Stacked pilot review
+
+The General MIDI pilot targets the importer branch at `a1408066079e6221a5991cf9a8b2a0daa6337a89`. An archived source-clock clip keeps its audible duration when the project BPM changes. Its placement continues to follow the project beat grid. The ordinary SMF export converts its source beat positions to project beats. The separate **Source controls** export uses the edited notes with the original supported channel controls and clamps events to the right edge of the clip. [Clock and export behavior](../standard_midi_files.md#edited-clip-export-with-source-controls)
+
+The native macOS source-clock fixture passed at `11108462`. It exercised the loop on the initial playback route, changed the project to 90 BPM, and confirmed that the native and editor clip durations were preserved. The **Source controls** save flow wrote the edited pitch, original volume, sustain and an independently timed pitch bend from the conductor track. Audio checks passed after undo, redo and reopen. Reopen with six prepared clips took 4.614 seconds in that run. The Jingle Bells fixture passed against the same runtime code at `e5ae0cbc` with all seven clips, all 2,407 editable notes and a complete native WAV export.
+
+The full Flutter comparison ran 4,613 passing, 28 skipped and 26 failing cases at the PR base. The candidate ran 4,620 passing, 28 skipped and 27 failing cases. It reproduced all 26 base failures. Its additional startup contract test still looked for the previous restoration method signature. Commit `e0edfab5` updated the test to check both the scoped entry point and the restoration ordering. The focused rerun passed all 35 checks, including the startup assertions and the new export case. All nine independent Mido/JUCE codec cases passed.
+
+Native iOS, Android and Windows release validation remains open. The Mac has an Android SDK 36 install, the required NDK and an emulator definition. The configured Java 17 runtime is missing, and no ADB target was connected for this review. The iOS simulator still requires a trusted ONNX Runtime CocoaPods distribution as described above. Validation on the weakest supported devices remains a release requirement.
+
 ## Outstanding implementation
 
 - Develop the shipping realtime synthesizer and validate audio callback budgets, voice recovery, mute and solo, and routing for channels shared by multiple playable clips. The prepared macOS pilot renders off the callback and shares PCM for timeline playback and audio export.
 - Finish full controller and profile coverage. The reference audition counts unsupported controls and device messages. Approve the shipping bank and engine with platform performance and distribution evidence.
-- Complete event ownership across trim, split, duplicate and delete, and retain controller data in edited Standard MIDI export. Exercise bundle exchange with actual earlier app versions and prove safe mixed-version publication before enabling faithful sharing.
+- Complete event ownership across left trim, split, duplicate and delete. Extend controller-preserving export beyond the isolated single-clip case to shared channels and track and project scope. Exercise bundle exchange with actual earlier app versions and prove safe mixed-version publication before enabling faithful sharing.
 - Add production rollout controls, canary telemetry, and rollback verification after the saved-project and device gates pass.
