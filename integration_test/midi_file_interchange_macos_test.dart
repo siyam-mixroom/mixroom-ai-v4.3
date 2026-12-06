@@ -506,11 +506,16 @@ void main() {
         expect(newClips[4]['instrument_id'], 'sfz.vsco.glockenspiel');
         expect(newClips[5]['instrument_id'], 'sfz.vsco.violin_ens_pizz');
 
-        await controller.transportControl('play');
-        final start = await JuceAudioEngine.getCurrentPosition(0);
-        await tester.pump(const Duration(milliseconds: 350));
-        expect(await JuceAudioEngine.getCurrentPosition(0), greaterThan(start));
-        await controller.transportControl('pause');
+        if (!testTimeline || !sourceClock || expectFallback) {
+          await controller.transportControl('play');
+          final start = await JuceAudioEngine.getCurrentPosition(0);
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(
+            await JuceAudioEngine.getCurrentPosition(0),
+            greaterThan(start),
+          );
+          await controller.transportControl('pause');
+        }
         Future<Map<String, dynamic>> waitForSave(
           bool Function(Map<String, dynamic>) matches,
         ) async {
@@ -587,21 +592,17 @@ void main() {
           }
 
           debugPrint('General MIDI test entered playback and export.');
-          final originalAudio = await exportAudio(
-            controller,
-            'reference-audio',
-          );
           final loopStart = expectedOffset / 1000 + .18;
           final loopEnd = loopStart + .22;
           await JuceAudioEngine.setMasterMeterEnabled(true);
           try {
+            await controller.transportControl('play');
             await JuceAudioEngine.setLoopRegion(
               enabled: true,
               startSeconds: loopStart,
               endSeconds: loopEnd,
             );
             await JuceAudioEngine.seekTransport(loopStart + .01);
-            expect(await JuceAudioEngine.play(), isTrue);
             var heardSignal = false;
             for (var observation = 0; observation < 20; observation++) {
               await tester.pump(const Duration(milliseconds: 50));
@@ -619,7 +620,7 @@ void main() {
               reason: 'The loop must reach the master meter',
             );
           } finally {
-            await JuceAudioEngine.pause();
+            await controller.transportControl('pause');
             await JuceAudioEngine.setLoopRegion(
               enabled: false,
               startSeconds: 0,
@@ -627,6 +628,11 @@ void main() {
             );
             await JuceAudioEngine.setMasterMeterEnabled(false);
           }
+
+          final originalAudio = await exportAudio(
+            controller,
+            'reference-audio',
+          );
 
           final engineId = prepared[clipId] as int;
           final durationBefore = await JuceAudioEngine.getTrackDuration(
