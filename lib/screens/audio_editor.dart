@@ -12782,10 +12782,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               newRowIndex: clip.rowIndex,
             ),
           ]);
-          final oldStartMs = clipTrimMilliseconds(clip.trimStart, isMidi: true);
-          final oldEndMs = clipTrimMilliseconds(clip.trimEnd, isMidi: true);
+          final oldStartMs = clipTrimMilliseconds(clip.trimStart, isMidi: true).toDouble();
+          final oldEndMs = clipTrimMilliseconds(clip.trimEnd, isMidi: true).toDouble();
           await _commitTimelineClipTrim(
-            index, oldStartMs + 25.125, oldEndMs - 15, oldStartMs, oldEndMs, startMs,
+            index,
+            oldStartMs + 25.125,
+            oldEndMs - 15,
+            oldStartMs,
+            oldEndMs,
+            startMs,
           );
           await _handleCutClipAt(index, startMs + _clipTimelineDurationMs(clip) / 2);
           final duplicated = await _handleStepDuplicateClips(
