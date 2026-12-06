@@ -3,6 +3,7 @@ import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/helpers/midi_performance_export.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
+import 'package:mixroom/helpers/midi_project_safety.dart';
 import 'package:mixroom/helpers/midi_performance_timeline.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/widgets/midi_file_import_dialog.dart';
@@ -4778,6 +4779,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool get _canMutateProject =>
       mounted &&
       _projectAccessPolicy.canEdit &&
+      !_midiPerformanceWriteBlocked &&
       !(_isSharedEditor && _usingCompatibilityAudio);
   SharedCloudCacheRecord? _editorCacheRecord;
   Future<void>? _editorDraftPreservation;
@@ -4946,6 +4948,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _isViewOnly || (_isSharedEditor && _usingCompatibilityAudio);
   void _requireProjectSourceWrite() {
     _projectAccessPolicy.requireSourceWrite();
+    if (_midiPerformanceWriteBlocked) {
+      throw const ProjectAccessDenied(
+        'This MIDI performance opens for listening. Export an independent compatible copy to edit it.',
+      );
+    }
     if (_isSharedEditor && _usingCompatibilityAudio) {
       throw const ProjectAccessDenied(
         'Save an independent rendered copy to edit this project.',
@@ -5136,6 +5143,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         projectDir: _projectDir,
         audioMode: BundleAudioMode.preserveAsIs,
         independent: true,
+        midiMode: MidiProjectBundleMode.preserve,
         requireCurrentCompatibility: false,
         outputDirectory: operation,
         commentsSnapshot: _comments?.isCloud == true && _comments!.ready
@@ -9079,6 +9087,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final _realtimeMidiTimelineClips = <int, String>{};
   Object? _unrecognizedMidiPerformanceImports;
   bool _inMidiPerformanceTestLibrary = false;
+  bool _midiPerformanceWriteBlocked = false;
+  bool _localMidiPerformanceProject = false;
+  int? _midiPerformanceRevision;
   final SfzDefinitionLoader _sfzDefinitionLoader = SfzDefinitionLoader();
   static final Set<int> _allMidiPitches = Set<int>.unmodifiable(<int>{
     for (var pitch = 0; pitch <= 127; pitch++) pitch,
@@ -23268,11 +23279,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _refreshHostedInstrumentStatesForPersistence(captureAll: false);
     final json = await _buildProjectJsonSnapshot();
     _attachPersistedUndoHistoryToProjectJson(json);
-    await _projectPersistence.saveProjectState(
-      projectDir: _projectDir,
-      projectState: json,
-      mode: AudioProjectSaveMode.autosave,
-    );
+    await _saveProjectSnapshot(json, AudioProjectSaveMode.autosave);
     final agentJournal = _aiAgentJournal;
     if (agentJournal != null && mounted) {
       await _acknowledgeSavedAiAgentCompletions(agentJournal, json);
@@ -23291,6 +23298,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     await _persistUndoHistory();
     await _refreshEditorDeviceDraftStatus();
+  }
+
+  Future<void> _saveProjectSnapshot(
+    Map<String, dynamic> json,
+    AudioProjectSaveMode mode,
+  ) async {
+    if (_midiPerformanceRevision != null || MidiProjectSafety.protects(json)) {
+      json[MidiProjectSafety.revisionKey] = _midiPerformanceRevision;
+      // An explicit null archive means the user undid the last import.
+      json.putIfAbsent(MidiPerformanceImport.projectKey, () => null);
+    }
+    try {
+      await _projectPersistence.saveProjectState(
+        projectDir: _projectDir,
+        projectState: json,
+        mode: mode,
+      );
+    } finally {
+      // A primary commit remains current even if its recovery copy failed.
+      final saved = json[MidiProjectSafety.revisionKey] as int?;
+      if (saved != null && saved > (_midiPerformanceRevision ?? 0)) {
+        _midiPerformanceRevision = saved;
+      }
+    }
   }
 
   void _attachPersistedUndoHistoryToProjectJson(Map<String, dynamic> json) {
@@ -23313,7 +23344,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       var history = ProjectUndoHistorySnapshot.fromJsonValue(
         projectJson['undoHistory'],
       );
-      if (history.isEmpty) {
+      if (history.isEmpty && !MidiProjectSafety.protects(projectJson)) {
         history = await _projectUndoHistoryStore.load(_projectDir);
       }
       _undoManager.restoreCommandHistory(
@@ -23328,7 +23359,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _persistUndoHistory() async {
-    if (!_allowProjectMutation()) return;
+    if (!_allowProjectMutation() ||
+        _midiPerformanceRevision != null ||
+        _midiPerformanceImports.isNotEmpty) {
+      return;
+    }
     try {
       await _projectUndoHistoryStore.save(
         projectDir: _projectDir,
@@ -23347,8 +23382,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   ) {
     final command = record.command;
     if (command == null) return null;
-    return _editorUndoActionFromPersistedCommand(
+    final expanded = MidiImportUndoPayload.unpack(
       command,
+      byteLimit: _kMaxPersistedUndoCommandJsonBytes,
+    );
+    if (expanded == null) return null;
+    return _editorUndoActionFromPersistedCommand(
+      expanded,
       fallbackDescription: record.description,
     );
   }
@@ -23384,7 +23424,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           atomicRedo: _commandBool(command, 'atomicRedo') ?? false,
         );
       case 'testMidiPerformanceImport':
-        if (!_inMidiPerformanceTestLibrary) return null;
+        if (!_localMidiPerformanceProject || _midiPerformanceWriteBlocked) {
+          return null;
+        }
         final entry = MidiPerformanceImport.tryRead(command['entry']);
         return entry == null ? null : _midiPerformanceImportAction(entry);
       case 'clipPresenceAdd':
@@ -25268,11 +25310,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _refreshHostedInstrumentStatesForPersistence();
       final json = await _buildProjectJsonSnapshot();
       _attachPersistedUndoHistoryToProjectJson(json);
-      await _projectPersistence.saveProjectState(
-        projectDir: _projectDir,
-        projectState: json,
-        mode: AudioProjectSaveMode.checkpoint,
-      );
+      await _saveProjectSnapshot(json, AudioProjectSaveMode.checkpoint);
       _projectAutosaveCoordinator.clearDirty();
       if (!localOnly) {
         await _requestCloudAutoSyncNow('save');
@@ -102998,10 +103036,11 @@ class EditorUndoManager extends ChangeNotifier {
     var command = action.toPersistedUndoCommand();
     if (command != null) {
       try {
-        final sizeBytes = utf8.encode(jsonEncode(command)).length;
-        if (sizeBytes > _kMaxPersistedUndoCommandJsonBytes) {
-          command = null;
-        }
+        command = MidiImportUndoPayload.pack(
+          command,
+          utf8.encode(jsonEncode(command)),
+          byteLimit: _kMaxPersistedUndoCommandJsonBytes,
+        );
       } on JsonUnsupportedObjectError {
         // Keep in-memory undo even when a command cannot be persisted.
         command = null;

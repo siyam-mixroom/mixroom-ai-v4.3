@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:mixroom/helpers/project_file_operations.dart';
+import 'package:mixroom/helpers/midi_project_safety.dart';
+import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/cloud_publication_provenance.dart';
 
 enum AudioProjectSaveMode { autosave, checkpoint }
@@ -116,24 +118,43 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     requireWrite?.call();
     final state = Map<String, dynamic>.from(projectState);
     final primary = File(p.join(projectDir.path, 'project.json'));
+    Map? current;
     if (await primary.exists()) {
-      dynamic current;
       try {
-        current = jsonDecode(await primary.readAsString());
+        final raw = jsonDecode(await primary.readAsString());
+        if (raw is Map) current = raw;
       } on FormatException {
-        // Existing recovery can replace a damaged primary from a valid backup.
-      }
-      if (current is Map) {
-        // Editor snapshots must not discard the directory's library membership,
-        // including local-only work that has never reached the cloud.
-        final owner = current['libraryAccountId'] ?? current['cloudAccountId'];
-        if (owner is String && owner.isNotEmpty) {
-          state['libraryAccountId'] = owner;
-        }
-        preserveCloudPublication(state, current);
+        // A valid backup can supply the committed MIDI revision below.
       }
     }
-    final target = File(p.join(projectDir.path, 'project.json'));
+    if (current == null) {
+      final snapshots = await _listRecoverySnapshots(projectDir);
+      if (snapshots.isNotEmpty) {
+        try {
+          final recovered = (await loadProjectState(projectDir)).projectState;
+          if (MidiProjectSafety.protects(recovered)) current = recovered;
+        } on FormatException {
+          // There is no valid JSON recovery candidate.
+        }
+      }
+    }
+    if (current != null) {
+      // Editor snapshots must not discard the directory's library membership,
+      // including local-only work that has never reached the cloud.
+      final owner = current['libraryAccountId'] ?? current['cloudAccountId'];
+      if (owner is String && owner.isNotEmpty) {
+        state['libraryAccountId'] = owner;
+      }
+      preserveCloudPublication(state, current);
+    }
+    final revision = MidiProjectSafety.advanceEditorRevision(state, current);
+    if (revision != null) {
+      state[MidiProjectSafety.revisionKey] = revision;
+      if (state[MidiPerformanceImport.projectKey] == null) {
+        state.remove(MidiPerformanceImport.projectKey);
+      }
+    }
+    final target = primary;
     final temp = File('${target.path}.tmp');
     final encoded = await compute<Map<String, dynamic>, String>(
       _encodeProjectState,
@@ -147,6 +168,7 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     requireWrite?.call();
     await temp.writeAsString(encoded, flush: true);
     await ProjectFileOperations.replaceFile(temp, target, requireWrite: requireWrite);
+    if (revision != null) projectState[MidiProjectSafety.revisionKey] = revision;
     await _writeRecoverySnapshot(
       projectDir: projectDir,
       encodedProjectState: encoded,

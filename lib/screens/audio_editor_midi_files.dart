@@ -229,17 +229,28 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   void _restoreMidiPerformanceImports(Map<String, dynamic> project) {
     _midiPerformanceImports.clear();
     _unrecognizedMidiPerformanceImports = null;
-    _inMidiPerformanceTestLibrary =
-        kDebugMode &&
+    _localMidiPerformanceProject =
         !_usingCompatibilityAudio &&
-        ProjectManager.isInTestLibrary(_projectDir) &&
+        !SharedCloudCachePaths.isManaged(_projectDir) &&
         [
           'cloudProjectId',
+          'cloud_project_id',
+          'cloudGroupId',
           'cloudPublicationId',
           'cloudWorkspaceId',
           'cloudOrganizationId',
         ].every((field) => (project[field]?.toString().trim() ?? '').isEmpty);
-    if (!_inMidiPerformanceTestLibrary) return;
+    _inMidiPerformanceTestLibrary =
+        kDebugMode &&
+        _localMidiPerformanceProject &&
+        ProjectManager.isInTestLibrary(_projectDir);
+    final revision = project[MidiProjectSafety.revisionKey];
+    _midiPerformanceRevision = revision is int && revision > 0
+        ? revision
+        : null;
+    _midiPerformanceWriteBlocked =
+        (revision != null && _midiPerformanceRevision == null) ||
+        (!_localMidiPerformanceProject && MidiProjectSafety.protects(project));
     final stored = project[MidiPerformanceImport.projectKey];
     if (stored == null) return;
     if (stored is List && stored.length <= MidiPerformanceImport.maxImports) {
@@ -262,6 +273,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     // MIDI projection. Mixing revisions or rewriting an unreadable entry is unsafe.
     _midiPerformanceImports.clear();
     _unrecognizedMidiPerformanceImports = stored;
+    _midiPerformanceWriteBlocked = true;
   }
 
   List<Map<String, Object?>>? _encodeMidiPerformanceImports() =>
@@ -281,7 +293,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     MidiPerformanceImport entry,
   ) => _MidiPerformanceImportAction(entry, (entry) async {
     _requireProjectSourceWrite();
-    if (!_inMidiPerformanceTestLibrary ||
+    if (!_localMidiPerformanceProject ||
         _unrecognizedMidiPerformanceImports != null ||
         _midiPerformanceImports.containsKey(entry.id) ||
         !_hasMidiPerformanceImportCapacity(entry.performance) ||
@@ -312,8 +324,15 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   }, _midiPerformanceImports.remove);
 
   bool get _usesRealtimeMidiPerformance =>
-      const bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME') &&
-      _GeneralMidiAudition.enabled;
+      Platform.isMacOS &&
+      _localMidiPerformanceProject &&
+      ((_inMidiPerformanceTestLibrary &&
+              const bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME') &&
+              _GeneralMidiAudition.enabled) ||
+          _midiPerformanceImports.values.any(
+            (entry) =>
+                _GeneralMidiAudition.approvedBank(entry.bankSha256) != null,
+          ));
 
   bool get _midiTimelinePreparationEnabled =>
       _GeneralMidiAudition.enabled &&
@@ -347,16 +366,24 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           : clip.clipId);
 
   bool _midiClipKeepsFileTiming(AudioTrack clip) =>
-      _inMidiPerformanceTestLibrary &&
       _archivedMidiPerformanceForClip(
-            clip.midiPerformanceSourceClipId ?? clip.clipId,
-          )?.keepFileTiming ==
-          true;
+        clip.midiPerformanceSourceClipId ?? clip.clipId,
+      )?.keepFileTiming ==
+      true;
 
   MidiPerformanceImport? _timelineMidiPerformanceForClip(String? clipId) {
-    if (clipId == null ||
-        !_midiTimelinePreparationEnabled ||
-        !_inMidiPerformanceTestLibrary) {
+    if (clipId == null || !_localMidiPerformanceProject) return null;
+    final archive = _archivedMidiPerformanceForClip(clipId);
+    if (Platform.isMacOS && archive != null) {
+      final approved = _GeneralMidiAudition.approvedBank(archive.bankSha256);
+      if (approved != null &&
+          (archive.bankId == null ||
+              (approved.id == archive.bankId &&
+                  approved.version == archive.bankVersion))) {
+        return archive;
+      }
+    }
+    if (!_midiTimelinePreparationEnabled || !_inMidiPerformanceTestLibrary) {
       return null;
     }
     if (!_usesRealtimeMidiPerformance) {
@@ -365,7 +392,6 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           ? pilot
           : null;
     }
-    final archive = _archivedMidiPerformanceForClip(clipId);
     return archive?.bankSha256 == _GeneralMidiAudition._bankDigest
         ? archive
         : null;
@@ -1018,7 +1044,6 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   }
 
   bool _canExportMidiClipPerformance(AudioTrack clip) =>
-      _inMidiPerformanceTestLibrary &&
       clip.isMidi &&
       clip.midiNotes.isNotEmpty &&
       _archivedMidiPerformanceForClip(
