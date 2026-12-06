@@ -10,6 +10,7 @@
 #include "../../native/MacIndependentMonitorBuffer.h"
 #include "../../native/SampledPitchSemantics.h"
 #include "../../native/TimelineMidiBoundary.h"
+#include "../../native/GeneralMidiRuntime.h"
 
 #include <array>
 #include <atomic>
@@ -6381,7 +6382,10 @@ public:
         double lengthSec,
         double inFileOffsetSec,
         std::int64_t loadRequestId,
-        const juce::File &preparedAudioFile = {});
+        const juce::File &preparedAudioFile = {},
+        const juce::MemoryBlock &generalMidi = {},
+        const juce::File &generalMidiBank = {},
+        const juce::String &generalMidiBankKey = {});
     bool installPreparedMidiClipLoad(
         const PreparedMidiClipLoadPtr &preparedLoad);
     bool cancelMidiClipLoad(int clipId, std::int64_t loadRequestId);
@@ -7084,6 +7088,7 @@ private:
         // authoritative source state used to rebuild fresh player nodes
         juce::String sourceFilePath;
         std::shared_ptr<DecodedClipAudioAsset> preparedMidiAudio;
+        mixroom::midi::ClipSchedulePtr generalMidi;
         juce::String midiInstrumentId;
         juce::String midiInstrumentName;
         juce::Array<TimelineMidiNote> midiNotes;

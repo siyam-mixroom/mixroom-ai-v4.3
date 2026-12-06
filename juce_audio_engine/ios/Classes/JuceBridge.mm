@@ -5958,6 +5958,9 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
          inFileOffsetSec:(double)inFileOffsetSec
            loadRequestId:(int64_t)loadRequestId
       preparedAudioPath:(NSString *)preparedAudioPath
+             generalMidi:(NSData *)generalMidi
+         generalMidiBank:(NSString *)generalMidiBank
+      generalMidiBankKey:(NSString *)generalMidiBankKey
 {
     const juce::String iid =
         instrumentId != nil ? juceStringFromNSString(instrumentId)
@@ -5984,7 +5987,12 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
             (std::int64_t)loadRequestId,
             preparedAudioPath == nil
                 ? juce::File{}
-                : juce::File(juceStringFromNSString(preparedAudioPath)));
+                : juce::File(juceStringFromNSString(preparedAudioPath)),
+            juce::MemoryBlock(generalMidi.bytes, generalMidi.length),
+            generalMidiBank == nil
+                ? juce::File{}
+                : juce::File(juceStringFromNSString(generalMidiBank)),
+            juceStringFromNSString(generalMidiBankKey));
         if (prepared == nullptr)
             return NO;
 

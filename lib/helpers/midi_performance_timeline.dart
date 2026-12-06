@@ -14,9 +14,10 @@ Uint8List? buildMidiPerformanceTimelineSource({
   required List<MidiNote> notes,
   required double sourceTempoBpm,
   Duration? clipExportDuration,
+  bool realtime = false,
 }) {
   const rate = 48000;
-  const maxFrames = 120 * rate;
+  final maxFrames = (realtime ? 30 * 60 : 120) * rate;
   final exportFrames = clipExportDuration == null
       ? null
       : (clipExportDuration.inMicroseconds * rate / 1000000).round();
@@ -28,8 +29,11 @@ Uint8List? buildMidiPerformanceTimelineSource({
       sourceTempoBpm <= 0 ||
       (exportFrames != null &&
           (exportFrames <= 0 || exportFrames > maxFrames)) ||
-      archive.clips.where((clip) => clip.channel == binding.channel).length !=
-          1) {
+      (!realtime &&
+          archive.clips
+                  .where((clip) => clip.channel == binding.channel)
+                  .length !=
+              1)) {
     return null;
   }
   final channel = binding.channel - 1;
@@ -142,7 +146,7 @@ Uint8List? buildMidiPerformanceTimelineSource({
   var previousFrame = 0;
   for (final event in events) {
     final kind = event.bytes[0] & 0xf0;
-    if (kind == 0x90 && !keysDown.add(event.bytes[1])) return null;
+    if (!realtime && kind == 0x90 && !keysDown.add(event.bytes[1])) return null;
     if (kind == 0x80) keysDown.remove(event.bytes[1]);
 
     _writeVariableLength(track, event.frame - previousFrame);

@@ -265,7 +265,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       throw StateError('midi_performance_import_conflict');
     }
     _midiPerformanceImports[entry.id] = entry;
-    if (_timelineMidiPerformanceImport == entry) {
+    if (_usesRealtimeMidiPerformance ||
+        _timelineMidiPerformanceImport == entry) {
       await _MidiTimelineBankBatch.run(() async {
         for (final binding in entry.clips) {
           final clip = _audioTracks.firstWhere(
@@ -282,9 +283,14 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     }
   }, _midiPerformanceImports.remove);
 
-  bool get _midiTimelinePreparationEnabled =>
-      const bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE') &&
+  bool get _usesRealtimeMidiPerformance =>
+      const bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME') &&
       _GeneralMidiAudition.enabled;
+
+  bool get _midiTimelinePreparationEnabled =>
+      _GeneralMidiAudition.enabled &&
+      (_usesRealtimeMidiPerformance ||
+          const bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE'));
 
   MidiPerformanceImport? get _timelineMidiPerformanceImport {
     if (!_midiTimelinePreparationEnabled || !_inMidiPerformanceTestLibrary) {
@@ -307,12 +313,78 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _inMidiPerformanceTestLibrary &&
       _archivedMidiPerformanceForClip(clipId)?.keepFileTiming == true;
 
+  MidiPerformanceImport? _timelineMidiPerformanceForClip(String? clipId) {
+    if (clipId == null ||
+        !_midiTimelinePreparationEnabled ||
+        !_inMidiPerformanceTestLibrary) {
+      return null;
+    }
+    if (!_usesRealtimeMidiPerformance) {
+      final pilot = _timelineMidiPerformanceImport;
+      return pilot?.clips.any((binding) => binding.clipId == clipId) == true
+          ? pilot
+          : null;
+    }
+    final archive = _archivedMidiPerformanceForClip(clipId);
+    return archive?.bankSha256 == _GeneralMidiAudition._bankDigest
+        ? archive
+        : null;
+  }
+
   bool _trackBelongsToTimelineMidiImport(String? clipId) =>
-      clipId != null &&
-      _timelineMidiPerformanceImport?.clips.any(
-            (binding) => binding.clipId == clipId,
-          ) ==
-          true;
+      _timelineMidiPerformanceForClip(clipId) != null;
+
+  Future<bool> _prepareAndLoadRealtimeMidi({
+    required String clipId,
+    required String instrumentId,
+    required List<MidiNote> notes,
+    required double sourceTempoBpm,
+    required Future<bool> Function(
+      ({Uint8List events, String bankPath, String bankKey}),
+    )
+    install,
+  }) async {
+    final archive = _timelineMidiPerformanceForClip(clipId);
+    final binding = archive?.clips
+        .where((clip) => clip.clipId == clipId)
+        .firstOrNull;
+    if (archive == null ||
+        binding == null ||
+        instrumentId != binding.fallbackInstrumentId ||
+        notes.isEmpty) {
+      return false;
+    }
+    Directory? scratch;
+    try {
+      final events = await Isolate.run(
+        () => buildMidiPerformanceTimelineSource(
+          archive: archive,
+          binding: binding,
+          notes: notes,
+          sourceTempoBpm: sourceTempoBpm,
+          realtime: true,
+        ),
+      );
+      if (events == null) return false;
+      final batch = _MidiTimelineBankBatch.current;
+      final File bank;
+      if (batch != null) {
+        bank = await batch.bank;
+      } else {
+        scratch = await Directory.systemTemp.createTemp('mixroom-gm-verify-');
+        bank = await _GeneralMidiAudition.prepareBank(scratch);
+      }
+      return await install((
+        events: events,
+        bankPath: bank.path,
+        bankKey: archive.bankSha256,
+      ));
+    } catch (_) {
+      return false;
+    } finally {
+      if (scratch != null) await _discardMidiPerformanceAudio(scratch);
+    }
+  }
 
   Future<Directory?> _prepareMidiPerformanceTimelineAudio({
     required String? clipId,

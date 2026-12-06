@@ -9074,6 +9074,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final _midiPerformanceImports = <String, MidiPerformanceImport>{};
   final _preparedMidiTimelineRequests = <int, Object>{};
   final _preparedMidiTimelineClips = <int, String>{};
+  final _realtimeMidiTimelineClips = <int, String>{};
   Object? _unrecognizedMidiPerformanceImports;
   bool _inMidiPerformanceTestLibrary = false;
   final SfzDefinitionLoader _sfzDefinitionLoader = SfzDefinitionLoader();
@@ -35056,6 +35057,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Future<bool> load({
       String? preparedAudioPath,
       List<MidiNote>? preparedNotes,
+      ({Uint8List events, String bankPath, String bankKey})? generalMidi,
     }) async {
       final loadRequestId = ++_nextMidiClipLoadRequestId;
       final loaded = await runTimedNativeOperation<bool>(
@@ -35075,6 +35077,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             inFileOffsetSec: math.max(0.0, inFileOffsetSec),
             loadRequestId: loadRequestId,
             preparedAudioPath: preparedAudioPath,
+            generalMidi: generalMidi,
           ),
         ),
         timeout: _kProjectPluginInstanceRestoreTimeout,
@@ -35095,7 +35098,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (!_trackBelongsToTimelineMidiImport(persistentClipId)) {
       final loaded = await load();
-      if (loaded) _preparedMidiTimelineClips.remove(engineClipId);
+      if (loaded) {
+        _preparedMidiTimelineClips.remove(engineClipId);
+        _realtimeMidiTimelineClips.remove(engineClipId);
+      }
       return loaded;
     }
     final preparedNotes = copyMidiNotesForEditing(midiNotes);
@@ -35111,7 +35117,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             (_audioTracks.contains(currentClip) &&
                 _midiNotesEqual(currentClip.midiNotes, preparedNotes)));
     try {
-      final scratch = await _prepareMidiPerformanceTimelineAudio(
+      if (_usesRealtimeMidiPerformance) {
+        final installed = await _prepareAndLoadRealtimeMidi(
+          clipId: persistentClipId!,
+          instrumentId: instrumentId,
+          notes: preparedNotes,
+          sourceTempoBpm: sourceTempoBpm,
+          install: (sequence) async => current() && await load(
+            generalMidi: sequence,
+            preparedNotes: preparedNotes,
+          ),
+        );
+        if (!current()) return false;
+        if (installed) {
+          _preparedMidiTimelineClips[engineClipId] = persistentClipId;
+          _realtimeMidiTimelineClips[engineClipId] = persistentClipId;
+          return true;
+        }
+      }
+      final scratch = _usesRealtimeMidiPerformance ? null : await _prepareMidiPerformanceTimelineAudio(
         clipId: persistentClipId,
         instrumentId: instrumentId,
         notes: preparedNotes,
@@ -35135,7 +35159,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!current()) return false;
       final loaded = await load();
       if (!current()) return false;
-      if (loaded) _preparedMidiTimelineClips.remove(engineClipId);
+      if (loaded) {
+        _preparedMidiTimelineClips.remove(engineClipId);
+        _realtimeMidiTimelineClips.remove(engineClipId);
+      }
       return loaded;
     } finally {
       if (identical(_preparedMidiTimelineRequests[engineClipId], request)) {
@@ -77958,6 +77985,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId)
             clip.clipId: clip.engineClipId,
       },
+    'realtime_midi_clips': <String, int>{
+      for (final clip in _audioTracks)
+        if (_realtimeMidiTimelineClips[clip.engineClipId] == clip.clipId)
+          clip.clipId: clip.engineClipId,
+    },
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
@@ -94521,8 +94553,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _pluginUnavailable(clip.instrumentId))
       return false;
 
-    // The preparation pilot only replaces the timeline source.
-    if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) return false;
 
     final pending = _midiClipEngineRefreshChains[clip.engineClipId];
     if (pending != null) {
@@ -94532,6 +94562,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (!mounted || !_audioTracks.contains(clip)) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
+
+    if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) {
+      if (_realtimeMidiTimelineClips[clip.engineClipId] != clip.clipId) return false;
+      return await _prepareLiveMidiPreviewRoute() &&
+          mounted && _audioTracks.contains(clip) &&
+          await _setLiveMidiInputTargetClipIfNeeded(
+            clip.engineClipId,
+            clearPendingEvents: false,
+            force: true,
+          );
+    }
 
     return ensureMidiPreviewReady(
       prepareRoute: _prepareLiveMidiPreviewRoute,

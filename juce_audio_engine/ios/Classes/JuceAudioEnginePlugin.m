@@ -8446,7 +8446,22 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         double inFileOffsetSec = [args[@"inFileOffsetSec"] doubleValue];
         int64_t loadRequestId = [args[@"loadRequestId"] longLongValue];
         NSString *preparedAudioPath = nil;
+        NSData *generalMidi = nil;
+        NSString *generalMidiBank = nil;
+        NSString *generalMidiBankKey = nil;
 #if defined(DEBUG) && TARGET_OS_OSX
+        if ([args[@"generalMidi"] isKindOfClass:[FlutterStandardTypedData class]] &&
+            [args[@"generalMidiBank"] isKindOfClass:[NSString class]] &&
+            [args[@"generalMidiBankKey"] isKindOfClass:[NSString class]]) {
+            generalMidi = [args[@"generalMidi"] data];
+            generalMidiBank = args[@"generalMidiBank"];
+            generalMidiBankKey = args[@"generalMidiBankKey"];
+            if (generalMidi.length == 0 || generalMidi.length > 8 * 1024 * 1024 ||
+                generalMidiBankKey.length != 64) {
+                result(@(NO));
+                return;
+            }
+        }
         if ([args[@"preparedAudioPath"] isKindOfClass:[NSString class]]) {
             preparedAudioPath = [args[@"preparedAudioPath"] copy];
         }
@@ -8480,7 +8495,10 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                                          lengthSec:lengthSec
                                    inFileOffsetSec:inFileOffsetSec
                                      loadRequestId:loadRequestId
-                                preparedAudioPath:preparedAudioPath];
+                                preparedAudioPath:preparedAudioPath
+                                       generalMidi:generalMidi
+                                   generalMidiBank:generalMidiBank
+                                generalMidiBankKey:generalMidiBankKey];
             dispatch_async(dispatch_get_main_queue(), ^{
                 loadResult(@(ok));
             });

@@ -285,7 +285,8 @@ class RecordingCaptureResult {
       actualSampleRate: (map['actualSampleRate'] as num?)?.toDouble() ?? 0.0,
       channelCount: (map['channelCount'] as num?)?.toInt() ?? 0,
       timelineStartMs: (map['timelineStartMs'] as num?)?.toDouble(),
-      recordingLatencyMs: (map['recordingLatencyMs'] as num?)?.toDouble() ?? 0.0,
+      recordingLatencyMs:
+          (map['recordingLatencyMs'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
@@ -415,11 +416,12 @@ class JuceAudioEngine {
     Uint8List bytes, {
     required bool importing,
     bool includePerformance = false,
-  }) => _ch.invokeMethod<Uint8List>('processStandardMidiFile', {
-    'bytes': bytes,
-    'importing': importing,
-    if (includePerformance) 'includePerformance': true,
-  });
+  }) =>
+      _ch.invokeMethod<Uint8List>('processStandardMidiFile', {
+        'bytes': bytes,
+        'importing': importing,
+        if (includePerformance) 'includePerformance': true,
+      });
 
   static Future<Uint8List?> renderGeneralMidiPreview({
     required String input,
@@ -427,13 +429,14 @@ class JuceAudioEngine {
     required String output,
     required double projectBpm,
     bool reuseBank = false,
-  }) => _ch.invokeMethod<Uint8List>('renderGeneralMidiPreview', {
-    'input': input,
-    'bank': bank,
-    'output': output,
-    'projectBpm': projectBpm,
-    if (reuseBank) 'reuseBank': true,
-  });
+  }) =>
+      _ch.invokeMethod<Uint8List>('renderGeneralMidiPreview', {
+        'input': input,
+        'bank': bank,
+        'output': output,
+        'projectBpm': projectBpm,
+        if (reuseBank) 'reuseBank': true,
+      });
 
   static Future<void> releaseGeneralMidiPreviewBank(String bank) =>
       _ch.invokeMethod<void>('releaseGeneralMidiPreviewBank', {'bank': bank});
@@ -1760,6 +1763,7 @@ class JuceAudioEngine {
     double inFileOffsetSec = 0.0,
     int loadRequestId = 0,
     String? preparedAudioPath,
+    ({Uint8List events, String bankPath, String bankKey})? generalMidi,
   }) async {
     try {
       final ok = await _ch.invokeMethod<bool>('loadMidiClip', {
@@ -1776,6 +1780,11 @@ class JuceAudioEngine {
         'inFileOffsetSec': inFileOffsetSec,
         'loadRequestId': loadRequestId,
         if (preparedAudioPath != null) 'preparedAudioPath': preparedAudioPath,
+        if (generalMidi != null) ...{
+          'generalMidi': generalMidi.events,
+          'generalMidiBank': generalMidi.bankPath,
+          'generalMidiBankKey': generalMidi.bankKey,
+        },
       });
       return ok ?? false;
     } on PlatformException catch (e) {
@@ -3078,9 +3087,11 @@ class JuceAudioEngine {
     }
   }
 
-  static Future<List<String>> getMasterEffectIds({bool modelIdentity = false}) async {
+  static Future<List<String>> getMasterEffectIds(
+      {bool modelIdentity = false}) async {
     try {
-      final list = await _ch.invokeListMethod<String>('getMasterEffectIds', {if (modelIdentity) 'modelIdentity': true});
+      final list = await _ch.invokeListMethod<String>(
+          'getMasterEffectIds', {if (modelIdentity) 'modelIdentity': true});
       return list ?? <String>[];
     } on MissingPluginException catch (e) {
       _logError('getMasterEffectIds', e);
@@ -3865,9 +3876,10 @@ class JuceAudioEngine {
 
   static Future<void> releasePreparedRecording(
     PreparedRecordingSession session,
-  ) => _ch.invokeMethod<void>('releasePreparedRecording', {
-    'token': session.token,
-  });
+  ) =>
+      _ch.invokeMethod<void>('releasePreparedRecording', {
+        'token': session.token,
+      });
 
   static Future<Map<String, dynamic>> getPreparedRecordingTiming() async =>
       Map<String, dynamic>.from(
