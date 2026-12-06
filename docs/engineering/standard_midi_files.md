@@ -46,7 +46,7 @@ flutter test -d macos \
   integration_test/general_midi_preview_macos_test.dart
 ```
 
-Use the same Dart define with `flutter run -d macos` to audition from the MIDI import dialog. App release builds continue to use the ordinary importer.
+Use the same Dart define with `flutter run -d macos` to audition from the MIDI import dialog. Production creation requires an approved bank and the live General MIDI flag. The current release bank list is empty.
 
 ### Isolated performance save fixture
 
@@ -101,3 +101,8 @@ For manual QA on a supported native build:
 5. Test picker cancellation, malformed input, an inaccessible export destination, a file with changing tempo or meter, and selecting the source tempo in a project with audio. Run the picker and export workflow on Windows, iOS, and Android and confirm the mobile save flow.
 
 Roll back by reverting the MIDI interchange commits in reverse order. Projects keep their imported MIDI clips as ordinary Mixroom tracks and notes. Builds predating this feature ignore the added note metadata and may discard it if they rewrite the project.
+
+
+### Real-time General MIDI rollout candidate
+
+Add `MIXROOM_TEST_GM_REALTIME=true` to the isolated test app to render MIDI in the native timeline and offline graphs. The native preparation worker verifies the bank, shares decoded samples and schedules the current notes and source controls. Playback instances keep independent voices and row mixing. Read the implementation status for platform evidence, acceptance gates, and the isolated launch command. [General MIDI implementation status](midi-production/IMPLEMENTATION_STATUS.md)

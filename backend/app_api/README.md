@@ -95,6 +95,8 @@ python3 scripts/seed_catalog_mappings.py --apply --stage prod
 ```
 
 - Print or apply remote feature flags:
+ 
+The feature flag endpoint and script update only the specified keys. An interrupted or concurrent apply retries against the current DynamoDB payload. General MIDI creation defaults off. Existing clients continue to read the same flag response shape.
 
 ```bash
 python3 scripts/set_feature_flags.py \

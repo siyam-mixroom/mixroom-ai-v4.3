@@ -1,14 +1,14 @@
 # General MIDI production implementation
 
-[Importer PR #17](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/17) is independently releasable at `a1408066079e6221a5991cf9a8b2a0daa6337a89`. [Pilot PR #18](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/18) is the stack base at `9379823356bde9d64c549a8ddd8d4e6384f377bd`. GitHub reported successful existing CI for both drafts. The macOS pilot and full Flutter baseline are being reproduced locally.
+[Importer PR #17](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/17) is independently releasable at `a1408066079e6221a5991cf9a8b2a0daa6337a89`. [Pilot PR #18](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/18) is the stack base at `9379823356bde9d64c549a8ddd8d4e6384f377bd`. GitHub reported successful existing CI for both drafts. The verified pilot is the baseline for this stack.
 
 | Priority | Branch | Depends on | Status and acceptance |
 | --- | --- | --- | --- |
 | 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | [Draft #19](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/19) at `ce95d10f`. Native candidate verified. Device and release gates remain open. |
 | 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | [Draft #20](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/20) at `33ca2d27`. Core editing and export verified. Live editor acceptance remains open. |
 | 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | [Draft #21](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/21) at `0c559bcf`. Provider tested. A reviewed bank artifact is required before production distribution. |
-| 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | Safety implementation at `aff09116`. Local data-path fixtures passed. Released-client compatibility remains open. |
-| 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | Pending. Verify CI, target toolchains, default-off creation and preservation during rollback. |
+| 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | [Draft #22](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/22) at `604ddaab`. Safety implementation at `aff09116`. Local data-path fixtures passed. Released-client compatibility remains open. |
+| 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | Default-off flag, conditional writer, and verification workflow at `04a4f4cc`. Production acceptance remains open. |
 
 ## Shared contract
 
@@ -63,3 +63,46 @@ The project writer compares the loaded MIDI revision under the existing project-
 The cloud bundle entry point rejects canonical advanced projects while released-client compatibility is unproven. In-place bundle replacement checks the local revision again under the write lock. An explicit independent compatible copy retains ordinary MIDI notes and its Mixroom instruments. A portable performance copy retains the archive. Thirty-seven focused tests covered concurrent revision conflicts, preservation of a future archive, permissions before rename, a stranded recovery file, 5,000-note undo payloads, compatible bundle import, and the ordinary bundle and recovery suites.
 
 The project-file lock is process-local. An older installed binary can still discard unknown fields if it directly opens the same on-disk project. Older-client native round trips and same-library concurrent application instances require separate acceptance before production creation can be enabled.
+
+
+## Priority 5 rollout and platform verification
+
+The server updates only the supplied override keys. A conditional write compares the observed payload before committing, then retries from a consistent read when another writer wins. The CLI defaults to displaying a patch. In Flutter an expired, cached, missing or unsuccessful configuration cannot grant a new General MIDI import. An eligible customer must opt into General MIDI instruments in the import dialog. A verified shipping bank, macOS support and local project write access are also required. Existing archives continue to load when creation is disabled. Preparation telemetry has a fixed outcome category and duration, with no MIDI contents or project metadata.
+
+The conditional update, expiry, offline and out-of-order response tests use simulated tables and HTTP clients. The macOS host and Android emulator tests use local synthetic fixtures. The Android app build reached AGP using Temurin 17 and SDK API 36. It stopped on the existing `better_player 0.0.84` plugin namespace. The disposable Android app with Mixroom's native JUCE plugin successfully installed on API 36 and returned ordinary and timed MIDI imports.
+
+The full iOS app requires a trusted `onnxruntime-c` and `onnxruntime-objc` 1.22.0 source. With Xcode 27.2 and CocoaPods 1.17.0, the CocoaPods download failed TLS hostname validation. The vendor DNS destination returned HTTP 404 over verified TLS for both exact archives. The simulator and physical iOS runs remain blocked. Windows application verification requires the Windows runner with Visual Studio 2022 C++ desktop tools and Flutter 3.47.4. The checked-in workflow can build it and run the codec integration case on dispatch.
+
+### Local engineering and staged rollout
+
+1. Use the disposable macOS library and pinned local reference bank for listening and the native fixture. Record import and reopen times, first sound and edit-to-sound latency, memory, and callback p50, p95, p99 and maximum.
+2. Confirm internal signed macOS playback with a reviewed exact bank and the app's normal import flow. Test soft fallback and restoration with a saved project. Record the comparison on the same input and settings as the pilot.
+3. Repeat the native device matrix with playback, seek, loop, edit, export, restart, empty and large projects and a 30-minute stress run. Require p99 below 70% of each device's audio deadline, zero observed dropouts and stuck notes, and bounded memory growth. The host renderer timings are a separate measurement.
+4. Test a limited cohort before the general release. Use a dedicated internal configuration or an approved cohort policy. The existing default flag payload is global. Require older-client/cloud writer compatibility evidence and approval of the exact bank and notices before opening a production cohort.
+5. For rollback, patch `general_midi_creation_enabled` to false through the conditional writer and keep the archive reader, approved historical bank descriptors, and compatible copy capabilities available. Validate an existing saved project after the rollback and keep the original canonical files.
+
+There is no approved distribution asset in the manifest. Released older-client/cloud exchange, device sessions, a whole-app 30-minute callback study and full editor transformation coverage remain release gates.
+
+### Isolated macOS launch
+
+Use Flutter 3.47.4 and a worktree with an isolated macOS bundle identifier. Set `MIXROOM_DYLIB_FALLBACK_DIR` to the bundled FFmpeg frameworks from a working local Mixroom build. Set `bank` to the verified reference SF3, then run the test editor. Reuse the same scratch library for reopen or missing-bank checks.
+
+```sh
+library="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-test.XXXXXX")"
+touch "$library/.mixroom-midi-test"
+flutter run -d macos --debug -t integration_test/general_midi_test_app.dart \
+  --dart-define="MIXROOM_MANUAL_MIDI_LIBRARY=$library" \
+  --dart-define="MIXROOM_DEV_GM_BANK=$bank" \
+  --dart-define=MIXROOM_TEST_GM_REALTIME=true \
+  --dart-define=MIXROOM_TEST_MIDI_PERFORMANCE_SAVE=true
+```
+
+In the isolated editor, add a MIDI file, audition it, keep file note timing and import the parts onto new rows. Play and edit a note, then adjust BPM, clip placement and the row mixer. Use Project Settings to export a MIDI project with source controls. Save and reopen the scratch project. For fallback, relaunch with the same library and a missing reference path. Repeat with the original verified path to restore GM playback.
+
+Run the dedicated native codec harness with Java 17, Android SDK 36, platform tools including ADB, and a running API 36 emulator. The harness uses the checkout's native plugin. The same script selects a booted Apple simulator after its ONNX prereqs are installed.
+
+```sh
+tool/test/run_midi_native_codec_fixture.sh android emulator-5520
+tool/test/run_midi_native_codec_fixture.sh ios "$simulator"
+tool/test/run_general_midi_runtime.sh
+```
