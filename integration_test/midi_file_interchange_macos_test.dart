@@ -564,26 +564,6 @@ void main() {
           final clipId = newClips[4]['clip_id'] as String;
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(parts.length));
-          final engineId = prepared[clipId] as int;
-          final durationBefore = await JuceAudioEngine.getTrackDuration(
-            engineId,
-          );
-          await controller.midiFixture('change_midi_fixture_tempo');
-          final afterTempo = controller.snapshot();
-          expect(afterTempo['tempo_bpm'], 90);
-          final afterClip = (afterTempo['clips'] as List)
-              .cast<Map>()
-              .singleWhere((clip) => clip['clip_id'] == clipId);
-          expect(afterClip['length_ms'], newClips[4]['length_ms']);
-          expect(afterClip['start_ms'], closeTo(4 * 60000 / 90, .001));
-          expect(
-            await JuceAudioEngine.getTrackDuration(engineId),
-            closeTo(durationBefore, .001),
-          );
-          await controller.undo();
-          expect(controller.snapshot()['tempo_bpm'], bpm);
-          expect(controller.snapshot()['clips'], imported['clips']);
-
           Future<Digest> exportAudio(
             AudioEditorEvaluationController editor,
             String name,
@@ -615,13 +595,13 @@ void main() {
           final loopEnd = loopStart + .22;
           await JuceAudioEngine.setMasterMeterEnabled(true);
           try {
-            await controller.transportControl('play');
             await JuceAudioEngine.setLoopRegion(
               enabled: true,
               startSeconds: loopStart,
               endSeconds: loopEnd,
             );
             await JuceAudioEngine.seekTransport(loopStart + .01);
+            expect(await JuceAudioEngine.play(), isTrue);
             var heardSignal = false;
             for (var observation = 0; observation < 20; observation++) {
               await tester.pump(const Duration(milliseconds: 50));
@@ -639,7 +619,7 @@ void main() {
               reason: 'The loop must reach the master meter',
             );
           } finally {
-            await controller.transportControl('pause');
+            await JuceAudioEngine.pause();
             await JuceAudioEngine.setLoopRegion(
               enabled: false,
               startSeconds: 0,
@@ -647,6 +627,26 @@ void main() {
             );
             await JuceAudioEngine.setMasterMeterEnabled(false);
           }
+
+          final engineId = prepared[clipId] as int;
+          final durationBefore = await JuceAudioEngine.getTrackDuration(
+            engineId,
+          );
+          await controller.midiFixture('change_midi_fixture_tempo');
+          final afterTempo = controller.snapshot();
+          expect(afterTempo['tempo_bpm'], 90);
+          final afterClip = (afterTempo['clips'] as List)
+              .cast<Map>()
+              .singleWhere((clip) => clip['clip_id'] == clipId);
+          expect(afterClip['length_ms'], newClips[4]['length_ms']);
+          expect(afterClip['start_ms'], closeTo(4 * 60000 / 90, .001));
+          expect(
+            await JuceAudioEngine.getTrackDuration(engineId),
+            closeTo(durationBefore, .001),
+          );
+          await controller.undo();
+          expect(controller.snapshot()['tempo_bpm'], bpm);
+          expect(controller.snapshot()['clips'], imported['clips']);
 
           await controller.repitchMidiNote(clipId, 88);
           expect(controller.snapshot()['prepared_midi_clips'], prepared);
