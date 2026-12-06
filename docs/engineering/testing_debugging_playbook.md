@@ -32,7 +32,7 @@ Its deployed-source upgrade probe uses synthetic records and loopback storage;
 this is backend compatibility evidence, not released-client execution. Reuse
 unchanged native/Auto evidence while no production scheduling code changes.
 
-Use the native MIDI interchange fixture to verify a multipart file with exact glockenspiel and pizzicato patches and unambiguous starting mix. Verify both project export and saved lane values after undo and redo. The isolated macOS performance fixture also exercises source timing after a project BPM change and reads back the edited clip export with its source controls. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback)
+Use the native MIDI interchange fixture to verify a multipart file with exact glockenspiel and pizzicato patches and unambiguous starting mix. Verify both project export and saved lane values after undo and redo. The isolated macOS performance fixture also exercises source timing after a project BPM change and reads back the edited clip export with its source controls. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback) The bank provider tests exercise checksum and size rejection, concurrent installs, offline reads and recovery from interrupted streams.
 
 Set `MIXROOM_MIDI_EXPORT_EVIDENCE` to a disposable directory when running `test/midi_performance_export_test.dart`, then pass the directory to `tool/test/verify_edited_midi_export.py`.
 

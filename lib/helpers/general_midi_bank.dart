@@ -75,11 +75,9 @@ class GeneralMidiBankStore {
     final key = '${bank.sha256Digest}.${bank.format.name}';
     return _pending.putIfAbsent(
       key,
-      () => _install(
-        bank,
-        key,
-        openSource,
-      ).whenComplete(() => _pending.remove(key)),
+      () => _install(bank, key, openSource).whenComplete(() {
+        _pending.remove(key);
+      }),
     );
   }
 

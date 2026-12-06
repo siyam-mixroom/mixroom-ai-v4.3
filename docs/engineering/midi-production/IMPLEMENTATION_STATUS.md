@@ -5,8 +5,8 @@
 | Priority | Branch | Depends on | Status and acceptance |
 | --- | --- | --- | --- |
 | 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | [Draft #19](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/19) at `ce95d10f`. Native candidate verified. Device and release gates remain open. |
-| 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | Core editing and export implemented at `de3940d9`. Live editor acceptance remains open. |
-| 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | Pending. Verify installation and recovery. Distribution approval remains required for any bundled or hosted bank. |
+| 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | [Draft #20](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/20) at `33ca2d27`. Core editing and export verified. Live editor acceptance remains open. |
+| 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | Provider implemented at `96959a73`. A reviewed bank artifact is required before production distribution. |
 | 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | Pending. Verify save, restart, recovery, device-local copies and released-client compatibility. |
 | 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | Pending. Verify CI, target toolchains, default-off creation and preservation during rollback. |
 
@@ -45,3 +45,12 @@ flutter test -d macos   --dart-define="MIXROOM_DEV_GM_BANK=$bank"   integration_
 Clip aliases are carried through the current non-destructive cut, paste, row duplication, delete restoration and undo payload paths. The runtime uses the visible clip geometry to seek within an immutable source lane. Source-clock MIDI export uses the original tempo and meter where a common clock can represent the selection. Multi-clock export uses elapsed time on the project tempo. The edited output assigns independent channels and preserves source setup, pitch bend, sustain and note edits. Captured originals are bounded to 64 KiB. Archive events that cannot be interpreted safely remain in the archive.
 
 Thirty-eight focused tests passed. Independent Mido readback checked the edited pitch and velocity, left-trimmed channel setup, sustain and bend values, source meter and tempo changes, and two imports remapped to distinct output channels. The synth scope includes GM1 modulation via the current vibrato oscillator. Runtime and export preserve supported controls within the tested boundaries. Full same-tick source ordering after arbitrary edits, independent percussion ports, exact sustained sample phase and the native edit-through-reopen journey remain release gates.
+
+
+## Priority 3 bank installation evidence
+
+The async provider verifies expected length, SHA-256 and the RIFF SoundFont container before atomically renaming a staged file into content-addressed storage. The native renderer verifies the melodic program list and standard percussion keys on decode. An installed bank is reusable offline. Concurrent requests for one digest within a provider share a future. New digests have independent paths, and a decoded bank stays alive through its native leases.
+
+The native runtime passed the original sine-wave fixture for all 128 programs and standard percussion keys. This checks dispatch and sample coverage. The separate reference-bank run checks real samples. The 39.9 MB MuseScore SF3 improved storage cost relative to an uncompressed bank and measured about 453 MiB host peak RSS in the shared-runtime stress test. This memory measurement still requires target-device acceptance.
+
+The exact MuseScore SF3 redistribution and attribution decision remains open. The release descriptor list is empty. A reviewed bundled asset can be loaded through the signed application bundle. On-demand delivery and asset eviction are deferred until measured package size or resource constraints require them. [MuseScore General notices](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General_License.md)
