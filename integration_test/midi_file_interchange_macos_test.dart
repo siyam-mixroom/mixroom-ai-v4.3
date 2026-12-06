@@ -393,6 +393,49 @@ void main() {
               );
               await controller.redo();
               if (!expectFallback) {
+                Future<Digest> mixerRender(String name) async {
+                  final output = File(
+                    p.join(directory.path, 'editor-mixer-$name.wav'),
+                  );
+                  expect(
+                    await JuceAudioEngine.exportMix(
+                      output.path,
+                      sampleRate: 48000,
+                      wavBitDepth: 24,
+                      wavDithering: false,
+                      clipSnapshotJson: controller.audioExportClipSnapshot(),
+                    ),
+                    output.path,
+                  );
+                  final bytes = await output.readAsBytes();
+                  expect(_wavHasSignal(bytes), isTrue);
+                  return sha256.convert(bytes);
+                }
+
+                final neutral = await mixerRender('neutral');
+                final mixed = await controller.midiFixture(
+                  'verify_midi_row_gain_and_pan',
+                );
+                expect(mixed?['gain'], 1.25);
+                expect(mixed?['pan'], .2);
+                expect(await mixerRender('gain-pan'), isNot(neutral));
+                await controller.undo();
+                await controller.undo();
+                final muted = await controller.midiFixture(
+                  'verify_midi_row_mute',
+                );
+                expect(muted?['muted'], isTrue);
+                final withoutRow = await mixerRender('muted');
+                expect(withoutRow, isNot(neutral));
+                await controller.undo();
+                final soloed = await controller.midiFixture(
+                  'verify_midi_row_solo',
+                );
+                expect(soloed?['soloed'], isTrue);
+                expect(await mixerRender('solo'), isNot(withoutRow));
+                await controller.undo();
+                expect(await mixerRender('restored'), neutral);
+
                 final edit = await controller.midiFixture(
                   'edit_midi_arrangement_for_verification',
                 );

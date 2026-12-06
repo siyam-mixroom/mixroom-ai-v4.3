@@ -12769,6 +12769,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             null,
           );
           await File(path).writeAsBytes(bytes, flush: true);
+        } else if (_inMidiPerformanceTestLibrary &&
+            _isValidRowIndex(_selectedRow) &&
+            action.startsWith('verify_midi_row_')) {
+          final row = _selectedRow;
+          switch (action) {
+            case 'verify_midi_row_gain_and_pan':
+              await _commitRowGainFromUi(row, _rowGain[row], 1.25);
+              await _commitRowPanFromUi(row, _rowPan[row], .2);
+            case 'verify_midi_row_mute':
+              await _setRowMutedFromUi(row, !_rowMuted[row]);
+            case 'verify_midi_row_solo':
+              await _setRowSoloedFromUi(row, !_rowSoloed[row]);
+          }
+          return {
+            'gain': _rowGain[row],
+            'pan': _rowPan[row],
+            'muted': _rowMuted[row],
+            'soloed': _rowSoloed[row],
+          };
         } else if (action == 'edit_midi_arrangement_for_verification' &&
             _inMidiPerformanceTestLibrary &&
             _isValidClipIndex(_timelinePrimarySelectedClipIndex)) {
