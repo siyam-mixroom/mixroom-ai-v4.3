@@ -2,8 +2,8 @@
 # A disposable application with the repository's Flutter MIDI codec and JUCE plugin.
 set -euo pipefail
 
-if [[ $# -ne 2 || ! "$1" =~ ^(android|ios|macos)$ ]]; then
-  echo "Usage: $0 android|ios|macos <Flutter device ID>" >&2
+if [[ $# -ne 2 || ! "$1" =~ ^(android|ios|macos|windows)$ ]]; then
+  echo "Usage: $0 android|ios|macos|windows <Flutter device ID>" >&2
   exit 64
 fi
 platform="$1"
@@ -24,7 +24,15 @@ done
 sed 's/package:mixroom\//package:midi_bridge_fixture\//g' \
   "$repo/integration_test/midi_codec_native_test.dart" > "$app/integration_test/midi_codec_native_test.dart"
 
-cat > "$app/pubspec.yaml" <<'EOF'
+plugin_path=juce_audio_engine
+if [[ "$platform" == windows ]]; then
+  plugin_path="$(cygpath -m "$repo/juce_audio_engine")"
+  plugin_path="${plugin_path//\'/\'\'}"
+else
+  ln -s "$repo/juce_audio_engine" "$app/juce_audio_engine"
+fi
+
+cat > "$app/pubspec.yaml" <<EOF
 name: midi_bridge_fixture
 publish_to: none
 environment:
@@ -33,14 +41,13 @@ dependencies:
   flutter:
     sdk: flutter
   juce_audio_engine:
-    path: juce_audio_engine
+    path: '$plugin_path'
 dev_dependencies:
   flutter_test:
     sdk: flutter
   integration_test:
     sdk: flutter
 EOF
-ln -s "$repo/juce_audio_engine" "$app/juce_audio_engine"
 
 if [[ "$platform" == android ]]; then
   gradle="$app/android/app/build.gradle.kts"
