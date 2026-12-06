@@ -4339,11 +4339,11 @@ class AudioEditorEvaluationController {
     }
   }
 
-  Future<Map<String, Object?>?> Function(String)? _midiFixture;
-  Future<Map<String, Object?>?> midiFixture(String action) async {
+  Future<Map<String, Object?>?> Function(String, {String? path})? _midiFixture;
+  Future<Map<String, Object?>?> midiFixture(String action, {String? path}) async {
     final callback = _midiFixture;
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
-    return callback(action);
+    return callback(action, path: path);
   }
 
   Future<void> Function(String prompt)? _submit;
@@ -4476,7 +4476,7 @@ class AudioEditorEvaluationController {
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
-    required Future<Map<String, Object?>?> Function(String) midiFixture,
+    required Future<Map<String, Object?>?> Function(String, {String? path}) midiFixture,
     required Future<void> Function(String prompt) sendChatInput,
     required VoidCallback stopChat,
     required VoidCallback freezeSourceWrites,
@@ -12735,12 +12735,40 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       removeSampleFolder: _removeSampleBrowserRoot,
       performanceAction: _runPerformanceTestAction,
       submit: _submitChatPrompt,
-      midiFixture: (action) async {
+      midiFixture: (action, {path}) async {
         if (action == 'save') {
           await _performAutosaveWrite();
         } else if (action == 'change_midi_fixture_tempo' &&
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
+        } else if (action == 'import_midi_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null) {
+          final preview = await readStandardMidiFile(
+            path,
+            includePerformance: true,
+            includeOriginal: true,
+          );
+          await _applyMidiFileImport(preview, (
+            partIndices: [for (var i = 0; i < preview.parts.length; i++) i],
+            destinationRowId: null,
+            startBeat: 0,
+            adoptTempo: false,
+            keepFileTiming: true,
+            prepareAiReference: false,
+            useGeneralMidiPlayback: false,
+            instrumentOverrides: const <int, String>{},
+          ), preview.parts.map(_midiImportInstrument).toList());
+        } else if (action == 'write_midi_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null &&
+            ProjectManager.isInTestLibrary(File(path).parent)) {
+          final bytes = await _buildEditedMidiExport(
+            _MidiExportScope.projectPerformance,
+            null,
+            null,
+          );
+          await File(path).writeAsBytes(bytes, flush: true);
         } else if (action == 'export_general_midi' &&
             _inMidiPerformanceTestLibrary) {
           unawaited(_exportMidiFile());

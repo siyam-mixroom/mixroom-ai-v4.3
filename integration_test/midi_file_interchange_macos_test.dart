@@ -162,6 +162,7 @@ void main() {
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
   const testTimeline = bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE');
   const testRealtime = bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME');
+  const directEditor = bool.fromEnvironment('MIXROOM_TEST_GM_DIRECT_EDITOR');
   const expectFallback = bool.fromEnvironment(
     'MIXROOM_TEST_GM_EXPECT_FALLBACK',
   );
@@ -293,19 +294,161 @@ void main() {
               ),
             ),
           );
-          await _waitFor(
-            tester,
-            () =>
-                controller.isAttached &&
-                controller.snapshot()['project_ready'] == true,
-            timeout: testTimeline
-                ? preparationTimeout
-                : const Duration(seconds: 40),
-          );
+          bool ready() =>
+              controller.isAttached &&
+              controller.snapshot()['project_ready'] == true;
+          if (directEditor) {
+            await tester.runAsync(() async {
+              final deadline = DateTime.now().add(preparationTimeout);
+              while (!ready() && DateTime.now().isBefore(deadline)) {
+                await Future<void>.delayed(const Duration(milliseconds: 80));
+              }
+              expect(ready(), isTrue);
+            });
+          } else {
+            await _waitFor(
+              tester,
+              () =>
+                  controller.isAttached &&
+                  controller.snapshot()['project_ready'] == true,
+              timeout: testTimeline
+                  ? preparationTimeout
+                  : const Duration(seconds: 40),
+            );
+          }
           return controller;
         }
 
         final controller = await openProject();
+        if (directEditor) {
+          final evidence = await tester.runAsync(() async {
+            final parsed = await readStandardMidiFile(input.path);
+            expect(controller.snapshot()['clips'], isEmpty);
+            final importing = Stopwatch()..start();
+            await controller
+                .midiFixture('import_midi_for_verification', path: input.path)
+                .timeout(preparationTimeout);
+            final imported = controller.snapshot();
+            final prepared = (imported['realtime_midi_clips'] as Map)
+                .cast<String, int>();
+            expect(
+              prepared,
+              hasLength(expectFallback ? 0 : parsed.parts.length),
+            );
+            final clips = (imported['clips'] as List).cast<Map>();
+            expect(clips, hasLength(parsed.parts.length));
+            final notes = clips
+                .expand((clip) => clip['midi_notes'] as List)
+                .length;
+            expect(notes, parsed.parts.expand((part) => part.notes).length);
+            if (privateSource) {
+              expect(clips, hasLength(7));
+              expect(notes, 2407);
+            }
+            debugPrint(
+              'General MIDI editor imported ${clips.length} clips and $notes notes in ${importing.elapsedMilliseconds} ms.',
+            );
+
+            final clipId = clips.first['clip_id'] as String;
+            final sourcePitch =
+                (clips.first['midi_notes'] as List).first['pitch'] as int;
+            final editedPitch = sourcePitch == 127 ? 126 : sourcePitch + 1;
+            if (!privateSource) {
+              await controller.repitchMidiNote(clipId, editedPitch);
+              if (!expectFallback) {
+                expect(
+                  (await controller.midiFixture(
+                    'audition_general_midi',
+                  ))?['played'],
+                  isTrue,
+                );
+              }
+              final output = File(
+                p.join(fixture.directory.path, 'editor-edited.mid'),
+              );
+              await controller.midiFixture(
+                'write_midi_for_verification',
+                path: output.path,
+              );
+              final exported = await readStandardMidiFile(
+                output.path,
+                includePerformance: true,
+              );
+              expect(exported.parts, hasLength(parsed.parts.length));
+              expect(exported.parts.first.notes.first.pitch, editedPitch);
+              await controller.undo();
+              expect(
+                (controller.snapshot()['clips'] as List)
+                    .first['midi_notes']
+                    .first['pitch'],
+                sourcePitch,
+              );
+              await controller.redo();
+            }
+            await controller.midiFixture('save');
+            final saved = await ProjectManager.readProjectJson(
+              fixture.directory,
+            );
+            expect(saved[MidiPerformanceImport.projectKey], hasLength(1));
+
+            final wav = File(p.join(directory.path, 'editor-performance.wav'));
+            expect(
+              await JuceAudioEngine.exportMix(
+                wav.path,
+                sampleRate: 48000,
+                wavBitDepth: 24,
+                wavDithering: false,
+                clipSnapshotJson: controller.audioExportClipSnapshot(),
+              ).timeout(const Duration(seconds: 90)),
+              wav.path,
+            );
+            final output = await wav.readAsBytes();
+            expect(_wavHasSignal(output), isTrue);
+            debugPrint(
+              'General MIDI editor exported its mix and saved the archive.',
+            );
+            return sha256.convert(output);
+          });
+          expect(evidence, isNotNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => controller.waitForEditorShutdown().timeout(
+              const Duration(seconds: 25),
+            ),
+          );
+          final reopening = Stopwatch()..start();
+          final reopened = await openProject();
+          await tester.runAsync(() async {
+            final after = reopened.snapshot();
+            expect(after['clips'], isNotEmpty);
+            expect(
+              after['realtime_midi_clips'],
+              hasLength(expectFallback ? 0 : (after['clips'] as List).length),
+            );
+            final output = File(p.join(directory.path, 'editor-reopened.wav'));
+            expect(
+              await JuceAudioEngine.exportMix(
+                output.path,
+                sampleRate: 48000,
+                wavBitDepth: 24,
+                wavDithering: false,
+                clipSnapshotJson: reopened.audioExportClipSnapshot(),
+              ).timeout(const Duration(seconds: 90)),
+              output.path,
+            );
+            expect(sha256.convert(await output.readAsBytes()), evidence);
+            debugPrint(
+              'General MIDI editor reopened and reproduced its saved mix after ${reopening.elapsedMilliseconds} ms.',
+            );
+          });
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => reopened.waitForEditorShutdown().timeout(
+              const Duration(seconds: 25),
+            ),
+          );
+          return;
+        }
         final baseline = controller.snapshot();
         final existing = baseline['clips'] as List;
         final add = find.bySemanticsLabel('Add');
