@@ -163,6 +163,9 @@ void main() {
   const testTimeline = bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE');
   const testRealtime = bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME');
   const directEditor = bool.fromEnvironment('MIXROOM_TEST_GM_DIRECT_EDITOR');
+  const bankSwitchDirectory = String.fromEnvironment(
+    'MIXROOM_TEST_GM_BANK_SWITCH',
+  );
   const expectFallback = bool.fromEnvironment(
     'MIXROOM_TEST_GM_EXPECT_FALLBACK',
   );
@@ -417,6 +420,28 @@ void main() {
                   'General MIDI editor verified tempo, move, fractional trim, split, duplicate and undo.',
                 );
 
+                final stems = <Digest>{};
+                for (final id in prepared.values) {
+                  final stem = File(
+                    p.join(directory.path, 'editor-stem-$id.wav'),
+                  );
+                  expect(
+                    await JuceAudioEngine.exportMix(
+                      stem.path,
+                      sampleRate: 48000,
+                      wavBitDepth: 24,
+                      wavDithering: false,
+                      clipSnapshotJson: controller.audioExportClipSnapshot(),
+                      audibleClipIds: [id],
+                    ),
+                    stem.path,
+                  );
+                  final samples = await stem.readAsBytes();
+                  expect(_wavHasSignal(samples), isTrue);
+                  stems.add(sha256.convert(samples));
+                }
+                expect(stems, hasLength(prepared.length));
+
                 await JuceAudioEngine.setMasterMeterEnabled(true);
                 try {
                   await controller.transportControl('play');
@@ -507,12 +532,100 @@ void main() {
               'General MIDI editor reopened and reproduced its saved mix after ${reopening.elapsedMilliseconds} ms.',
             );
           });
+          final reopenedSnapshot = reopened.snapshot();
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(
             () => reopened.waitForEditorShutdown().timeout(
               const Duration(seconds: 25),
             ),
           );
+          if (bankSwitchDirectory.isNotEmpty) {
+            expect(expectFallback, isFalse);
+            final bank = Link(p.join(bankSwitchDirectory, 'reference.sf3'));
+            expect(
+              const String.fromEnvironment('MIXROOM_DEV_GM_BANK'),
+              bank.path,
+            );
+            expect(
+              await File(p.join(bankSwitchDirectory, '.mixroom-midi-test'))
+                  .exists(),
+              isTrue,
+            );
+            expect(await bank.exists(), isTrue);
+            final savedBefore = await ProjectManager.readProjectJson(
+              fixture.directory,
+            );
+            final offline = await bank.rename('${bank.path}.offline');
+            try {
+              final fallback = await openProject();
+              expect(fallback.snapshot()['realtime_midi_clips'], isEmpty);
+              expect(fallback.snapshot()['clips'], reopenedSnapshot['clips']);
+              await tester.runAsync(() async {
+                final wav = File(
+                  p.join(directory.path, 'editor-missing-bank.wav'),
+                );
+                expect(
+                  await JuceAudioEngine.exportMix(
+                    wav.path,
+                    sampleRate: 48000,
+                    wavBitDepth: 24,
+                    wavDithering: false,
+                    clipSnapshotJson: fallback.audioExportClipSnapshot(),
+                  ),
+                  wav.path,
+                );
+                final bytes = await wav.readAsBytes();
+                expect(_wavHasSignal(bytes), isTrue);
+                expect(sha256.convert(bytes), isNot(evidence));
+                await fallback.midiFixture('save');
+                final preserved = await ProjectManager.readProjectJson(
+                  fixture.directory,
+                );
+                expect(
+                  preserved[MidiPerformanceImport.projectKey],
+                  savedBefore[MidiPerformanceImport.projectKey],
+                );
+              });
+              await tester.pumpWidget(const SizedBox.shrink());
+              await tester.runAsync(
+                () => fallback.waitForEditorShutdown().timeout(
+                  const Duration(seconds: 25),
+                ),
+              );
+            } finally {
+              await offline.rename(bank.path);
+            }
+            final restored = await openProject();
+            expect(
+              restored.snapshot()['realtime_midi_clips'],
+              hasLength((restored.snapshot()['clips'] as List).length),
+            );
+            await tester.runAsync(() async {
+              final wav = File(
+                p.join(directory.path, 'editor-restored-bank.wav'),
+              );
+              expect(
+                await JuceAudioEngine.exportMix(
+                  wav.path,
+                  sampleRate: 48000,
+                  wavBitDepth: 24,
+                  wavDithering: false,
+                  clipSnapshotJson: restored.audioExportClipSnapshot(),
+                ),
+                wav.path,
+              );
+              expect(sha256.convert(await wav.readAsBytes()), evidence);
+            });
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(
+              () => restored.waitForEditorShutdown().timeout(
+                const Duration(seconds: 25),
+              ),
+            );
+            debugPrint(
+              'General MIDI editor preserved the archive during fallback and restored the same mix.',
+            );
+          }
           return;
         }
         final baseline = controller.snapshot();
