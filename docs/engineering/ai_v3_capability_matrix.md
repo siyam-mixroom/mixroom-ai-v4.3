@@ -96,6 +96,8 @@ prompt sent to V1.
 
 Instrument selection and starting mixer values for imported Standard MIDI files belong to the local editor import UI. Import as AI reference still requires an explicit single-part selection. Preparing a General MIDI audition or exporting its controllers uses the local debug editor. [Standard MIDI files](standard_midi_files.md)
 
+The General MIDI editor pilot supports live audition and isolated WAV export through the native timeline processor when its local debug gate and verified bank are available.
+
 ## Direct DAW capability matrix
 
 All operations below are individual machine-readable entries with inputs,

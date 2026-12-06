@@ -8,6 +8,8 @@ boundaries, backend contracts, or top-level product surfaces change.
 
 The editor imports locally selected MIDI through a native codec and commits the resolved instrument lanes and starting mix together. Finder drop and the file picker share the same preview and import workflow. A disposable debug project can retain a decoded MIDI performance alongside the editable clips and prepare audio locally. [Standard MIDI files](standard_midi_files.md)
 
+Native General MIDI preparation in the opt-in macOS editor passes a timed clip schedule through the existing JUCE loader. The same native clip admission and retirement rules apply to the schedule and its bank lease.
+
 ## Shape Of The App
 
 Mixroom is a Flutter app with native audio processing. The Flutter layer owns

@@ -4,7 +4,7 @@
 
 | Priority | Branch | Depends on | Status and acceptance |
 | --- | --- | --- | --- |
-| 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | In development. Verify native playback, scheduling, export, clock discontinuities, voice lifetime and resource budgets. |
+| 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | Native candidate verified against `df738452`. Device and release gates remain open. |
 | 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | Pending. Verify stable clip bindings, source ownership, boundary state and independent export readback. |
 | 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | Pending. Verify installation and recovery. Distribution approval remains required for any bundled or hosted bank. |
 | 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | Pending. Verify save, restart, recovery, device-local copies and released-client compatibility. |
@@ -21,3 +21,21 @@ A verified bank is identified by its logical version and content digest. A nativ
 ## Release status
 
 Development and verification begin with disposable local projects. The existing importer remains the compatible playback path. Approval requires the target-device matrix, a reviewed bank artifact, released-client writer compatibility and a measured stress run.
+
+## Priority 1 runtime evidence
+
+The native worker prepares an elapsed-time sequence and validates its event density before graph admission. The callback reads immutable events and restores channel state from the nearest checkpoint. Source program and control events can feed independently routed clips sharing a channel. Each graph instance has independent 64-voice timeline and 16-voice audition pools. The admission budget is 32 resident GM lanes, one decoded bank, 512 events per source second, at most 64 held notes and a 30-minute source window. These are development limits pending dense-session and device measurements.
+
+Seek and loop restore held melodic notes by reattacking their stored presets with the effective controls. Sample phase and existing release tails are a fidelity limit at a discontinuity. The allocator and controller setup run on the preparation worker. Clock, gain, mute, pan and panic commands reuse the existing graph and routing. The native runtime preserves the compatible Mixroom instrument when admission fails.
+
+The Mac arm64 host test rendered the 128 melodic programs and 47 standard drum keys and exercised a source over 200 seconds, overlapping notes, sustain on seek, sample-rate change and audition panic. With the 39.9 MB MuseScore SF3, cold preparation took 1,914 ms, warm schedule preparation 0.032 ms and peak RSS about 453 MiB. A 16-layer synthetic loop using 512-frame blocks measured p50 0.071 ms, p95 0.075 ms, p99 0.288 ms and a maximum of 9.60 ms against a 10.67 ms deadline. The concurrent focused run is a host-processing comparison. Whole-app callback overhead and a 30-minute audible stress session remain unmeasured.
+
+The actual macOS debug app passed `integration_test/general_midi_runtime_macos_test.dart` at `df738452`. The row admitted a verified GM schedule, audition reached the master meter after 23 ms, a pitch revision changed the output hash, and a rejected bank replacement preserved the installed export hash. The timed native repro at the pilot SHA reached playback and an edit, then timed out waiting for the source-control export choice. Its later GUI run and the candidate GUI run were stopped after the test windows stalled. The recorded earlier pilot reopen was 4.614 seconds. The native candidate check supplies a separate regression result from that benchmark.
+
+TinySoundFont keeps the existing small native dependency and provides shared presets and preallocated voices. The local reference comparison found better SF3 process memory in FluidSynth and broader documented controller support. FluidSynth is an independent reference pending a reviewed packaging and license decision. [TinySoundFont](https://github.com/schellingb/TinySoundFont) · [FluidSynth capabilities](https://www.fluidsynth.org/wiki/FluidFeatures/) · [FluidSynth licensing](https://www.fluidsynth.org/wiki/LicensingFAQ/)
+
+Reproduce the app smoke test with Flutter 3.47.4 and an absolute path to the verified reference bank.
+
+```sh
+flutter test -d macos   --dart-define="MIXROOM_DEV_GM_BANK=$bank"   integration_test/general_midi_runtime_macos_test.dart
+```

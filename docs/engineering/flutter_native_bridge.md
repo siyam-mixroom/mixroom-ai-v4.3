@@ -41,6 +41,8 @@ the DAW; see [Audio engine architecture](audio_engine_architecture.md).
 
 The Standard MIDI decoder returns optional starting mixer values on parts with an unambiguous source channel. Flutter consumes this metadata during the ordinary import transaction. The optional performance decode returns a versioned event stream. On macOS debug builds the General MIDI preview and bank-release commands share a serialized preparation queue. [Standard MIDI files](standard_midi_files.md)
 
+The opted-in macOS native loader accepts General MIDI schedule bytes, a verified bank path and its content key in the existing cancellable MIDI load. Admission returns the same completion boolean. The ordinary note and instrument fields remain the recovery path.
+
 ## iOS playback reconciliation (PRO-167)
 
 The existing V2 intent transition accepts `reconcilePlayback`. This output-only

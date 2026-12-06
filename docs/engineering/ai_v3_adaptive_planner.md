@@ -30,6 +30,8 @@ remain applicable until the separate comment-assistance increment.
 
 File-picker and Finder MIDI import resolve the source instrument and starting mixer values through the local editor. The planner accesses imported material through the existing editor capabilities after import. The debug General MIDI audition and performance export are local editor actions. [Standard MIDI files](standard_midi_files.md)
 
+The timed General MIDI schedule is derived by the editor from local archive data and current notes. Playback and export use the same admitted native schedule.
+
 ## Objective and evidence
 
 V3 must preserve one model's understanding of the original request without

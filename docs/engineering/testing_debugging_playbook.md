@@ -34,6 +34,8 @@ unchanged native/Auto evidence while no production scheduling code changes.
 
 Use the native MIDI interchange fixture to verify a multipart file with exact glockenspiel and pizzicato patches and unambiguous starting mix. Verify both project export and saved lane values after undo and redo. The isolated macOS performance fixture also exercises source timing after a project BPM change and reads back the edited clip export with its source controls. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback)
 
+The General MIDI runtime fixture exercises the native Flutter-to-JUCE load, audition and export path with a pinned local bank. See [runtime checks and launch instructions](midi-production/IMPLEMENTATION_STATUS.md).
+
 ## Fast Local Checks
 
 Composer coverage includes the `segmented` macOS case in

@@ -1,0 +1,164 @@
+#include "GeneralMidiRuntime.h"
+
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace
+{
+using namespace mixroom::midi;
+constexpr int block = 512;
+constexpr double rate = 48000;
+
+void check(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+void delta(std::vector<std::uint8_t>& out, unsigned value)
+{
+    std::array<std::uint8_t, 4> bytes{};
+    size_t count = 1;
+    bytes[0] = static_cast<std::uint8_t>(value & 127);
+    while ((value >>= 7) != 0)
+        bytes[count++] = static_cast<std::uint8_t>((value & 127) | 128);
+    while (count != 0) out.push_back(bytes[--count]);
+}
+
+std::vector<std::uint8_t> sequence(int program, int channel, int key, bool longCase)
+{
+    std::vector<std::uint8_t> midi{
+        0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x5d, 0xc0,
+        0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 0,
+        0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20,
+    };
+    const auto message = [&](unsigned frames, int status, int a, int b)
+    {
+        delta(midi, frames);
+        midi.push_back(static_cast<std::uint8_t>(status | channel));
+        midi.push_back(static_cast<std::uint8_t>(a));
+        if (b >= 0) midi.push_back(static_cast<std::uint8_t>(b));
+    };
+    message(0, 0xc0, program, -1);
+    if (longCase)
+    {
+        message(0, 0xb0, 64, 127);
+        message(128, 0x90, key, 100);
+        message(480, 0x90, key, 90);
+        message(480, 0x80, key, 0);
+        message(480, 0xe0, 0, 76);
+        message(480, 0x80, key, 0);
+        message(200 * 48000, 0xb0, 64, 0);
+        message(1000, 0x90, key, 96);
+        message(48000, 0x80, key, 0);
+    }
+    else
+    {
+        message(128, 0x90, key, 100);
+        message(48000, 0x80, key, 0);
+    }
+    midi.insert(midi.end(), {0, 0xff, 0x2f, 0});
+    const auto size = midi.size() - 22;
+    for (int byte = 0; byte < 4; ++byte)
+        midi[18 + byte] = static_cast<std::uint8_t>(size >> (8 * (3 - byte)));
+    return midi;
+}
+
+using Samples = std::array<float, block>;
+
+float peak(const Samples& samples)
+{
+    float result = 0;
+    for (float v : samples)
+    {
+        check(std::isfinite(v), "synth returned non-finite samples");
+        result = std::max(result, std::abs(v));
+    }
+    return result;
+}
+
+Samples render(ClipSynth& synth, double seconds)
+{
+    Samples left{}, right{};
+    synth.render(seconds, 1, left.data(), right.data(), block);
+    return left;
+}
+}
+
+int main(int argc, char** argv)
+{
+    if (argc != 2) return 2;
+    try
+    {
+        const juce::File bank{juce::String(argv[1])};
+        const auto prepare = [&](int program, int channel, int key, bool longCase = false)
+        {
+            auto data = sequence(program, channel, key, longCase);
+            return prepareClipSchedule(data.data(), data.size(), bank, "synthetic-test-bank");
+        };
+        const auto start = std::chrono::steady_clock::now();
+        auto arrangement = prepare(16, 0, 60, true);
+        const auto warm = std::chrono::steady_clock::now();
+        auto independent = prepare(16, 0, 60, true);
+        const auto prepared = std::chrono::steady_clock::now();
+        ClipSynth first(arrangement), second(independent);
+        const auto onset = render(first, 0);
+        for (int i = 0; i < 128; ++i) check(onset[i] == 0, "sound preceded the event frame");
+        check(peak(onset) > .0001f, "first scheduled note was silent");
+        check(render(second, 0) == onset, "independent schedule state diverged");
+        check(peak(render(first, 100)) > .0001f, "seek did not restore pedal-held notes");
+        check(peak(render(first, 200.2)) > .0001f, "long arrangement lost its late note");
+        first.reset();
+        check(render(first, 0) == onset, "reset did not return to the same voice state");
+
+        first.setSampleRate(44100);
+        check(peak(render(first, 0)) > .0001f, "device-rate change lost playback");
+        first.audition(true, 65, .8f);
+        Samples audition{}, right{};
+        first.renderAudition(audition.data(), right.data(), block);
+        check(peak(audition) > .0001f, "audition did not trigger the selected program");
+        first.stopAudition();
+        audition.fill(0);
+        first.renderAudition(audition.data(), right.data(), block);
+        check(peak(audition) == 0, "panic left an audition voice active");
+
+        const auto verifyProgram = [&](int program, int channel, int key)
+        {
+            ClipSynth part(prepare(program, channel, key));
+            float maximum = 0;
+            for (int i = 0; i < 16; ++i)
+                maximum = std::max(maximum, peak(render(part, i * block / rate)));
+            check(maximum > .00001f, "instrument coverage fixture rendered silence");
+        };
+        for (int program = 0; program < 128; ++program) verifyProgram(program, 0, 60);
+        for (int pitch = 35; pitch <= 81; ++pitch) verifyProgram(0, 9, pitch);
+
+        std::vector<std::unique_ptr<ClipSynth>> layers;
+        for (int i = 0; i < 16; ++i)
+            layers.push_back(std::make_unique<ClipSynth>(arrangement));
+        std::vector<double> timings;
+        timings.reserve(6000);
+        for (int i = 0; i < 6000; ++i)
+        {
+            const auto before = std::chrono::steady_clock::now();
+            for (const auto& layer : layers)
+                render(*layer, (i % 512) * block / rate);
+            timings.push_back(std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - before).count());
+        }
+        std::sort(timings.begin(), timings.end());
+        std::cout << "128 programs, 47 percussion keys, long schedule, seek and panic passed\n";
+        std::cout << "coldMs=" << std::chrono::duration<double, std::milli>(warm - start).count()
+                  << " warmMs=" << std::chrono::duration<double, std::milli>(prepared - warm).count()
+                  << " blockP50Ms=" << timings[3000] << " blockP95Ms=" << timings[5700]
+                  << " blockP99Ms=" << timings[5940] << " blockMaxMs=" << timings.back() << '\n';
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
