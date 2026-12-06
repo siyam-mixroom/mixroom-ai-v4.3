@@ -20,6 +20,8 @@ should not drift.
 
 Imported MIDI uses the existing note and instrument identifiers and persists starting volume and pan as ordinary row mixer state. The import undo command records these initial values so a recreated lane restores its mix. [Standard MIDI files](standard_midi_files.md)
 
+A split or copied MIDI clip stores its source clip ID in the clip JSON. The immutable source archive lives once per import. Each view retains its own notes, trim, position and mixer state.
+
 The General MIDI real-time test build derives the native schedule from the archived controllers and current editable notes during clip admission. Decoded samples and native schedule checkpoints live with the graph and are never serialized.
 
 A debug fixture library can exercise a versioned source MIDI archive in the same JSON write as the editable clips. The importer saves one shared source per import, linked by clip and original note IDs. Undo and redo apply the archive together with the imported clips. The fixture reader preserves an unrecognized archive as opaque data. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture)

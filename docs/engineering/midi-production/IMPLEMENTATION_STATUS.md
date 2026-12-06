@@ -4,8 +4,8 @@
 
 | Priority | Branch | Depends on | Status and acceptance |
 | --- | --- | --- | --- |
-| 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | Native candidate verified against `df738452`. Device and release gates remain open. |
-| 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | Pending. Verify stable clip bindings, source ownership, boundary state and independent export readback. |
+| 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | [Draft #19](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/19) at `ce95d10f`. Native candidate verified. Device and release gates remain open. |
+| 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | Core editing and export implemented at `de3940d9`. Live editor acceptance remains open. |
 | 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | Pending. Verify installation and recovery. Distribution approval remains required for any bundled or hosted bank. |
 | 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | Pending. Verify save, restart, recovery, device-local copies and released-client compatibility. |
 | 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | Pending. Verify CI, target toolchains, default-off creation and preservation during rollback. |
@@ -39,3 +39,9 @@ Reproduce the app smoke test with Flutter 3.47.4 and an absolute path to the ver
 ```sh
 flutter test -d macos   --dart-define="MIXROOM_DEV_GM_BANK=$bank"   integration_test/general_midi_runtime_macos_test.dart
 ```
+
+## Priority 2 editing and export evidence
+
+Clip aliases are carried through the current non-destructive cut, paste, row duplication, delete restoration and undo payload paths. The runtime uses the visible clip geometry to seek within an immutable source lane. Source-clock MIDI export uses the original tempo and meter where a common clock can represent the selection. Multi-clock export uses elapsed time on the project tempo. The edited output assigns independent channels and preserves source setup, pitch bend, sustain and note edits. Captured originals are bounded to 64 KiB. Archive events that cannot be interpreted safely remain in the archive.
+
+Thirty-eight focused tests passed. Independent Mido readback checked the edited pitch and velocity, left-trimmed channel setup, sustain and bend values, source meter and tempo changes, and two imports remapped to distinct output channels. The synth scope includes GM1 modulation via the current vibrato oscillator. Runtime and export preserve supported controls within the tested boundaries. Full same-tick source ordering after arbitrary edits, independent percussion ports, exact sustained sample phase and the native edit-through-reopen journey remain release gates.

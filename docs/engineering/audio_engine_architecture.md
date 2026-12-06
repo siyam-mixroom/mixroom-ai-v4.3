@@ -35,6 +35,8 @@ Mac debug assistant analysis requests an exact bounded PCM window through `expor
 
 Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md)
 
+The GM1 voice adapter applies modulation-wheel MSB and LSB through the preset vibrato oscillator. Reset clears both channel modulation and its contribution to active voices.
+
 The real-time General MIDI candidate schedules event edges within each callback at the current graph rate and clip tempo ratio. The MIDI loader shares immutable decoded bank samples and preallocates channels and voices. Seek and loop use a checkpoint every 64 events, bounded replay of controller state, and held-note reattack. Offline WAV rendering instantiates a fresh synth from the same schedule. See [the runtime evidence](midi-production/IMPLEMENTATION_STATUS.md).
 
 The macOS debug timeline fixture shares prepared General MIDI PCM between a live timeline processor and the isolated offline graph. The editor sends current notes and archived controller timing to the preparation worker. The serial preparation worker shares one verified decoded SoundFont across a batch while each rendered clip has its own voices and channel state. It releases the bank when preparation finishes. Clip identity stays MIDI and scheduling, mixer routing and export keep using the existing JUCE graph. [Prepared timeline playback](standard_midi_files.md#prepared-timeline-playback)
