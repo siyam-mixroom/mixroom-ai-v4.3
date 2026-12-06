@@ -6,8 +6,8 @@
 | --- | --- | --- | --- |
 | 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | [Draft #19](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/19) at `ce95d10f`. Native candidate verified. Device and release gates remain open. |
 | 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | [Draft #20](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/20) at `33ca2d27`. Core editing and export verified. Live editor acceptance remains open. |
-| 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | Provider implemented at `96959a73`. A reviewed bank artifact is required before production distribution. |
-| 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | Pending. Verify save, restart, recovery, device-local copies and released-client compatibility. |
+| 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | [Draft #21](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/21) at `0c559bcf`. Provider tested. A reviewed bank artifact is required before production distribution. |
+| 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | Safety implementation at `aff09116`. Local data-path fixtures passed. Released-client compatibility remains open. |
 | 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | Pending. Verify CI, target toolchains, default-off creation and preservation during rollback. |
 
 ## Shared contract
@@ -54,3 +54,12 @@ The async provider verifies expected length, SHA-256 and the RIFF SoundFont cont
 The native runtime passed the original sine-wave fixture for all 128 programs and standard percussion keys. This checks dispatch and sample coverage. The separate reference-bank run checks real samples. The 39.9 MB MuseScore SF3 improved storage cost relative to an uncompressed bank and measured about 453 MiB host peak RSS in the shared-runtime stress test. This memory measurement still requires target-device acceptance.
 
 The exact MuseScore SF3 redistribution and attribution decision remains open. The release descriptor list is empty. A reviewed bundled asset can be loaded through the signed application bundle. On-demand delivery and asset eviction are deferred until measured package size or resource constraints require them. [MuseScore General notices](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General_License.md)
+
+
+## Priority 4 project safety evidence
+
+The project writer compares the loaded MIDI revision under the existing project-file lock before atomically committing notes, archive, and undo history. A revision remains after undoing the last import. A recognized source keeps its serialized metadata, and an unreadable archive opens for listening. MIDI import undo commands that exceed the ordinary 256 KiB limit can use a versioned compressed representation under the same stored limit with an 8 MiB decode bound.
+
+The cloud bundle entry point rejects canonical advanced projects while released-client compatibility is unproven. In-place bundle replacement checks the local revision again under the write lock. An explicit independent compatible copy retains ordinary MIDI notes and its Mixroom instruments. A portable performance copy retains the archive. Thirty-seven focused tests covered concurrent revision conflicts, preservation of a future archive, permissions before rename, a stranded recovery file, 5,000-note undo payloads, compatible bundle import, and the ordinary bundle and recovery suites.
+
+The project-file lock is process-local. An older installed binary can still discard unknown fields if it directly opens the same on-disk project. Older-client native round trips and same-library concurrent application instances require separate acceptance before production creation can be enabled.

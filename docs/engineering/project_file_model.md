@@ -24,7 +24,7 @@ A split or copied MIDI clip stores its source clip ID in the clip JSON. The immu
 
 The General MIDI real-time test build derives the native schedule from the archived controllers and current editable notes during clip admission. Decoded samples and native schedule checkpoints live with the graph and are never serialized.
 
-A debug fixture library can exercise a versioned source MIDI archive in the same JSON write as the editable clips. The importer saves one shared source per import, linked by clip and original note IDs. Undo and redo apply the archive together with the imported clips. The fixture reader preserves an unrecognized archive as opaque data. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture)
+A debug fixture library can exercise a versioned source MIDI archive in the same JSON write as the editable clips. The importer saves one shared source per import, linked by clip and original note IDs. Undo and redo apply the archive together with the imported clips. The fixture reader preserves an unrecognized archive as opaque data. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture) Advanced MIDI snapshots compare the loaded music revision under the project-file lock. A bounded compressed import undo record can share the same snapshot with a large import.
 
 ## Client Entry Points
 

@@ -33,7 +33,7 @@ Mac debug assistant analysis requests an exact bounded PCM window through `expor
 - Editor callers: `lib/screens/audio_editor.dart`,
   `lib/screens/audio_timeline_pro.dart`, and helpers under `lib/helpers/`
 
-Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md) The native renderer retains a shared decoded bank for the life of the graph processors that use it. The renderer checks the full melodic program list and standard percussion coverage before admission.
+Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md) The native renderer retains a shared decoded bank for the life of the graph processors that use it. The renderer checks the full melodic program list and standard percussion coverage before admission. Bank eligibility for an existing local project is determined by its saved identity. Missing resources leave the compatible instrument available.
 
 The GM1 voice adapter applies modulation-wheel MSB and LSB through the preset vibrato oscillator. Reset clears both channel modulation and its contribution to active voices.
 

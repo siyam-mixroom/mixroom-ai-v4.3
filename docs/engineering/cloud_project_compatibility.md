@@ -393,3 +393,5 @@ write. Cloud comments stay default-off; released-binary/device gates remain.
 ## Workspace sharing (PRO-214)
 
 PRO-214 workspace sharing uses explicit discovery opt-in (`include_workspace=true`). Older clients keep Personal sharing results and their ordinary ungrouped workspace workflows; workspace grouped results must not enter an older parser or invalidate a mixed discovery page. Legacy grouped writes remain blocked with update guidance. Updated clients validate workspace identity through descriptors, receipts, cache provenance and recovery. Local tests do not establish exact released-binary, physical-device or live-service compatibility.
+
+Advanced local MIDI performance is restricted to independent portable bundles while released-client round trips are pending. A compatible copy retains editable notes and Mixroom instruments under a new project identity.
