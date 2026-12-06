@@ -7,8 +7,8 @@
 | 1. Real-time runtime | `siyam/midi-p1-realtime-runtime` | Pilot and performance contract | [Draft #19](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/19) at `ce95d10f`. Native candidate verified. Device and release gates remain open. |
 | 2. Editing and export | `siyam/midi-p2-performance-editing` | Runtime event contract | [Draft #20](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/20) at `33ca2d27`. Core editing and export verified. Live editor acceptance remains open. |
 | 3. Bank distribution | `siyam/midi-p3-bank-distribution` | Runtime bank lease | [Draft #21](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/21) at `0c559bcf`. Provider tested. A reviewed bank artifact is required before production distribution. |
-| 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | [Draft #22](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/22) at `604ddaab`. Safety implementation at `aff09116`. Local data-path fixtures passed. Released-client compatibility remains open. |
-| 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | Default-off flag, conditional writer, and verification workflow at `04a4f4cc`. Production acceptance remains open. |
+| 4. Project safety | `siyam/midi-p4-project-safety` | Performance editing and logical bank identity | [Draft #22](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/22) at `a6ddab1d`. Safety implementation at `aff09116`. Local data-path fixtures passed. Released-client compatibility remains open. |
+| 5. Verification and rollout | `siyam/midi-p5-verification-rollout` | Integrated reader, runtime and writer | [Draft #23](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/23). Default-off flag, conditional writer, and verification workflow at `04a4f4cc`. Production acceptance remains open. |
 
 ## Shared contract
 
@@ -60,7 +60,7 @@ The exact MuseScore SF3 redistribution and attribution decision remains open. Th
 
 The project writer compares the loaded MIDI revision under the existing project-file lock before atomically committing notes, archive, and undo history. A revision remains after undoing the last import. A recognized source keeps its serialized metadata, and an unreadable archive opens for listening. MIDI import undo commands that exceed the ordinary 256 KiB limit can use a versioned compressed representation under the same stored limit with an 8 MiB decode bound.
 
-The cloud bundle entry point rejects canonical advanced projects while released-client compatibility is unproven. In-place bundle replacement checks the local revision again under the write lock. An explicit independent compatible copy retains ordinary MIDI notes and its Mixroom instruments. A portable performance copy retains the archive. Thirty-seven focused tests covered concurrent revision conflicts, preservation of a future archive, permissions before rename, a stranded recovery file, 5,000-note undo payloads, compatible bundle import, and the ordinary bundle and recovery suites.
+The cloud bundle entry point rejects canonical advanced projects while released-client compatibility is unproven. In-place bundle replacement checks the local revision again under the write lock. An explicit independent compatible copy retains ordinary MIDI notes and its Mixroom instruments. A portable performance copy retains the archive. Forty-three focused tests covered the first-save permission assertion, concurrent revision conflicts, preservation of a future archive, permissions before rename, a stranded recovery file, 5,000-note undo payloads, compatible bundle import, and the ordinary bundle and recovery suites.
 
 The project-file lock is process-local. An older installed binary can still discard unknown fields if it directly opens the same on-disk project. Older-client native round trips and same-library concurrent application instances require separate acceptance before production creation can be enabled.
 
@@ -106,3 +106,43 @@ tool/test/run_midi_native_codec_fixture.sh android emulator-5520
 tool/test/run_midi_native_codec_fixture.sh ios "$simulator"
 tool/test/run_general_midi_runtime.sh
 ```
+
+
+## Integrated results
+
+The Mac debug editor fixture imported 7 tracks and 2,407 notes from the supplied MIDI in 4,725 ms, with seven admitted real-time schedules. The restored engine reported ready in 3,935 ms. Reopen plus rendering took 8,194 ms and reproduced the saved WAV byte for byte. The measured reference case uses the code at `d3ea99f0`. The input and exported media stayed in the disposable library.
+
+Local verification also passed 52 focused Flutter tests, nine native SMF/Mido cases, independent edited MIDI readback, eight mocked DynamoDB flag tests, and twelve admin billing tests. Contract-generation, AI boundary and documentation checks passed. The first combined desktop test stopped after the application launch could not foreground its window. A second run drove the same editor's import, graph, save and reopen paths without requiring foreground gestures.
+
+### Full Flutter comparison
+
+The pilot at `9379823356bde9d64c549a8ddd8d4e6384f377bd` passed 4,621 tests, skipped 28 and failed 26. The integrated run at `401a09b156f3e86219adc6ab199e8ed33064b8b2` passed 4,637, skipped 28 and failed the same 26 cases with matching causes. Both used Flutter 3.47.4 and the expanded reporter. The earlier run caught a first-save regression in the revision guard. The guard now admits an initial archive under the existing project lock. The original pre-replace permission assertion passed on the rerun.
+
+| Test file under `test/` | Exact case | Matching diagnostic |
+| --- | --- | --- |
+| `android_bluetooth_v2_recording_contract_test.dart` | Android background closes capture and defers one reopen until foreground | Expected: contains 'final cleanup = _v2AudioSessionCleanupFuture ?? _v2AudioSessionRecoveryFuture' |
+| `app_toast_consistency_test.dart` | all app toast constructors use the shared factory | Expected: false Actual: <true> lib/screens/audio_editor.dart test/src/widget_tester.dart 473:18 |
+| `audio_editor_regression_policy_test.dart` | Viewer dismissal and export preferences do not require source mutation | RangeError (start): Invalid value: Not in inclusive range: -1 test/audio_editor_regression_policy_test.dart 22:27 |
+| `audio_editor_regression_policy_test.dart` | large project loading safety entity load traces are debug-only and transport starts are guarded | Expected: contains '_restoreRowSnapshot(\n' '            resolvedSnapshot,\n' '            logger: _projectLoadTrace,' |
+| `audio_editor_regression_policy_test.dart` | large project loading safety publication failure restores the pre-load graph or closes it | Expected: contains 'await _restoreRowSnapshot(' |
+| `audio_editor_regression_policy_test.dart` | phone history stays within space above its lifted keyboard input | Expected: contains 'chatHistoryBaseBottom - keyboardLift - 8.0' |
+| `audio_timeline_interactions_test.dart` | keyboard delete expands a folded two-row group | The following TestFailure was thrown running a test: Expected: [[1, 0]] Actual: [] Which: at location [0] is [] which shorter than expected test/audio_timeline_interactions_test.dart:9605:5 |
+| `audio_timeline_interactions_test.dart` | mobile long-press ring stays on the finger after closing an effects row | The following assertion was thrown running a test: The finder "Found 0 widgets with key [<'timeline_selection_arm_ring'>]: []" (used in a call to "getCenter()") could not find any matching widgets. test/src/controller.dart:2095:7 |
+| `audio_timeline_interactions_test.dart` | timeline navigation abandons an empty placement but keeps written drafts (variant: TargetPlatform.android) | The following assertion was thrown running a test: A Timer is still pending even after the widget tree was disposed. 'package:flutter_test/src/binding.dart': Failed assertion: line 2543 pos 12: '!timersPending' test/src/binding.dart:2543:12 |
+| `audio_timeline_interactions_test.dart` | timeline navigation abandons an empty placement but keeps written drafts (variant: TargetPlatform.iOS) | The following assertion was thrown running a test: A Timer is still pending even after the widget tree was disposed. 'package:flutter_test/src/binding.dart': Failed assertion: line 2543 pos 12: '!timersPending' test/src/binding.dart:2543:12 |
+| `audio_timeline_interactions_test.dart` | timeline navigation abandons an empty placement but keeps written drafts (variant: TargetPlatform.macOS) | The following assertion was thrown running a test: A Timer is still pending even after the widget tree was disposed. 'package:flutter_test/src/binding.dart': Failed assertion: line 2543 pos 12: '!timersPending' test/src/binding.dart:2543:12 |
+| `auth_shared_motion_test.dart` | bottom dock announces tab names, selection and actions | The following StateError was thrown running a test: Bad state: Finder returned no matching elements. test/src/controller.dart:98:7 |
+| `chat_wait_working_contract_test.dart` | every thinking label reads the same working flag | Expected: contains '_ChatThinkingBubble(working: _chatWaitWorking)' |
+| `editor_add_menu_ui_test.dart` | editor keeps anchors, dismissal, tutorials and every action workflow | Expected: contains 'onTap: _closeAddActionsPanel,' |
+| `editor_chat_keyboard_contract_test.dart` | scrolling or tapping chat history keeps the keyboard open | Expected: contains 'keyboardDismissBehavior:\n' '                                                            ScrollViewKeyboardDismissBehavior\n' '                                                                .manual,' |
+| `editor_chat_keyboard_contract_test.dart` | touch tap-away waits for tap-up and ignores the history panel | Expected: contains 'onTapUp: PlatformCapabilities.current.isDesktop\n' '                          ? null' |
+| `editor_chat_keyboard_contract_test.dart` | typing a custom clarification reply keeps chat above the keyboard | Expected: contains 'onFocusChanged:\n' '                                                                                _handleChatClarificationFocusChanged,' |
+| `frozen_mix_editor_contract_test.dart` | manual save and back never write a listen-only mix | Expected: a value greater than or equal to <0> Actual: <-1> test/src/widget_tester.dart 473:18 |
+| `ios_app_delegate_channels_contract_test.dart` | all custom channels share one guarded registration | Expected: an object with length of <5> Actual: _AllMatchesIterable:[ |
+| `ios_bluetooth_v2_observer_contract_test.dart` | iOS transition pauses UI and keeps manual resume policy | Expected: contains '_transportTicker?.stop()' |
+| `macos_bluetooth_v2_recording_contract_test.dart` | device removal closes owned streams before one coordinator recovery | Expected: contains 'cleanupBeforeRecovery: interruption // Platform.isAndroid' |
+| `main_side_rail_test.dart` | side rail keeps its layout and restrained glass hierarchy | The following TestFailure was thrown running a test: Expected: ['About Mixroom', 'Home', 'Projects', 'Account', 'New Project'] Actual: ['About Mixroom', 'Home', 'Demos', 'Projects', 'Account', 'New Project'] Which: at location [2] is 'Demos' instead of 'Projects' test/main_side_rail_test.dart:86:5 |
+| `midi_clip_arming_test.dart` | live MIDI lookups follow the selected instrument row | Expected: contains '_selectedRow = clipRow' |
+| `project_missing_plugins_editor_test.dart` | Original save/open handles clean, available and unavailable plugins | The following assertion was thrown running a test: pumpAndSettle timed out test/src/widget_tester.dart:717:11 |
+| `projects_family_group_contract_test.dart` | frozen mixes cannot be synced to Cloud as a separate project | Expected: contains '!projectIsFrozenMix(project)' |
+| `projects_family_group_contract_test.dart` | rename and all delete confirmations share the glass dialog treatment | Expected: a value greater than or equal to <0> Actual: <-1> test/src/widget_tester.dart 473:18 |
