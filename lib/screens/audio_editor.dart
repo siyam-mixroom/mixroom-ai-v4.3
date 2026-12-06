@@ -12724,6 +12724,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       midiFixture: (action) async {
         if (action == 'save') {
           await _performAutosaveWrite();
+        } else if (action == 'change_midi_fixture_tempo' &&
+            _inMidiPerformanceTestLibrary) {
+          await _applyProjectTempoChange(90, recordUndo: true);
         } else if (action == 'normalize') {
           await _handleToggleClipNormalize(
             _clipIndexForPersistentId('unrelated_reference'), false,
@@ -12806,6 +12809,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final index = _clipIndexForPersistentId(clipId);
         if (!_isValidClipIndex(index)) throw StateError('missing_midi_clip');
         final clip = _audioTracks[index];
+        _restoreAiV3ClipSelection(
+          selectedClipIds: [clipId],
+          primaryClipId: clipId,
+          selectedRowId: clip.rowId,
+        );
         final notes = copyMidiNotesForEditing(clip.midiNotes);
         notes.first.pitch = pitch;
         _activeMidiClipEngineId = clip.engineClipId;
@@ -36301,7 +36309,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _clipFollowsProjectTempo(AudioTrack clip) {
-    if (clip.isMidi) return true;
+    if (clip.isMidi) return !_midiClipKeepsFileTiming(clip.clipId);
     if (!_tempoStretchEnabled) return false;
     return clip.stretchToProjectTempo;
   }

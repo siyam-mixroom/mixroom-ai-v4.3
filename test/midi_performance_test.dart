@@ -289,6 +289,24 @@ void main() {
         0xdd, 0x60, 0x80, 84, 0, // Note release at frame 48,000.
         0x85, 0xee, 0x00, 0xff, 0x2f, 0, // Source end at frame 144,000.
       ]);
+      final exported = buildMidiPerformanceTimelineSource(
+        archive: archive,
+        binding: binding,
+        notes: [note],
+        sourceTempoBpm: 120,
+        clipExportDuration: const Duration(milliseconds: 875),
+      )!;
+      expect(exported.sublist(22), [
+        0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20,
+        0, 0xb0, 7, 90, // Standalone export retains the source mix.
+        0, 0xb0, 10, 52,
+        0, 0xc0, 9,
+        0x81, 0xbb, 0x40, 0x90, 84, 127,
+        0xdd, 0x60, 0xb0, 64, 127,
+        0xae, 0x70, 0x80, 84, 0, // Trimmed to the visible end.
+        0, 0xb0, 120, 0, // Stop any voices held by the sustain pedal.
+        0, 0xff, 0x2f, 0,
+      ]);
       expect(
         buildMidiPerformanceTimelineSource(
           archive: archive,

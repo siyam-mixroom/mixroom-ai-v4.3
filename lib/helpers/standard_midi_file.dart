@@ -246,12 +246,14 @@ class MidiExportClip {
     required this.trimStartBeat,
     required this.trimEndBeat,
     required this.notes,
+    this.projectBeatsPerSourceBeat = 1,
   });
 
   final double offsetBeat;
   final double trimStartBeat;
   final double trimEndBeat;
   final List<MidiNote> notes;
+  final double projectBeatsPerSourceBeat;
 }
 
 class MidiExportTrack {
@@ -343,7 +345,11 @@ Map<String, dynamic> prepareMidiExport(
       if (clip.notes.isEmpty) continue;
       final duration = clip.trimEndBeat - clip.trimStartBeat;
       if (duration <= 0) continue;
-      end = math.max(end, tick(clip.offsetBeat + duration));
+      int projectTick(double sourceBeat) => tick(
+        clip.offsetBeat +
+            (sourceBeat - clip.trimStartBeat) * clip.projectBeatsPerSourceBeat,
+      );
+      end = math.max(end, projectTick(clip.trimEndBeat));
       for (final note in clip.notes) {
         final start = math.max(note.startBeat, clip.trimStartBeat);
         final stop = math.min(
@@ -351,8 +357,8 @@ Map<String, dynamic> prepareMidiExport(
           clip.trimEndBeat,
         );
         if (stop <= start || note.velocity <= 0) continue;
-        final first = tick(clip.offsetBeat + (start - clip.trimStartBeat));
-        final next = tick(clip.offsetBeat + (stop - clip.trimStartBeat));
+        final first = projectTick(start);
+        final next = projectTick(stop);
         if (next <= first) {
           throw const MidiFileException(
             'A MIDI note is shorter than the export timing resolution.',

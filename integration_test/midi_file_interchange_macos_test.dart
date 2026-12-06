@@ -564,6 +564,25 @@ void main() {
           final clipId = newClips[4]['clip_id'] as String;
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(parts.length));
+          final engineId = prepared[clipId] as int;
+          final durationBefore = await JuceAudioEngine.getTrackDuration(
+            engineId,
+          );
+          await controller.midiFixture('change_midi_fixture_tempo');
+          final afterTempo = controller.snapshot();
+          expect(afterTempo['tempo_bpm'], 90);
+          final afterClip = (afterTempo['clips'] as List)
+              .cast<Map>()
+              .singleWhere((clip) => clip['clip_id'] == clipId);
+          expect(afterClip['length_ms'], newClips[4]['length_ms']);
+          expect(afterClip['start_ms'], closeTo(4 * 60000 / 90, .001));
+          expect(
+            await JuceAudioEngine.getTrackDuration(engineId),
+            closeTo(durationBefore, .001),
+          );
+          await controller.undo();
+          expect(controller.snapshot()['tempo_bpm'], bpm);
+          expect(controller.snapshot()['clips'], imported['clips']);
 
           Future<Digest> exportAudio(
             AudioEditorEvaluationController editor,
@@ -636,6 +655,59 @@ void main() {
             'repitched-audio',
           );
           expect(modifiedAudio, isNot(originalAudio));
+
+          final settings = find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.identifier == 'daw.project_settings',
+          );
+          await _waitFor(
+            tester,
+            () => settings.hitTestable().evaluate().isNotEmpty,
+          );
+          await tester.tap(settings.hitTestable().first);
+          final export = find.byKey(const ValueKey('editor_export_midi'));
+          await _waitFor(
+            tester,
+            () => export.hitTestable().evaluate().isNotEmpty,
+          );
+          await tester.tap(export.hitTestable().first);
+          final sourceControls = find.widgetWithText(
+            TextButton,
+            'Source controls',
+          );
+          await _waitFor(
+            tester,
+            () => sourceControls.hitTestable().evaluate().isNotEmpty,
+          );
+          final midi = File(p.join(directory.path, 'edited-performance.mid'));
+          picker.output = midi.path;
+          await tester.tap(sourceControls.hitTestable().last);
+          await _waitFor(
+            tester,
+            () => midi.existsSync() && midi.lengthSync() > 14,
+          );
+          final exported = await readStandardMidiFile(
+            midi.path,
+            includePerformance: true,
+          );
+          expect(exported.parts.single.notes.single.pitch, 88);
+          final events = exported.performance!.events;
+          expect(
+            events.map((event) => (event.status, event.data1, event.data2)),
+            containsAllInOrder([
+              (0xb3, 64, 127),
+              (0xb3, 7, 105),
+              (0xe3, 0, 80),
+              (0xb3, 64, 0),
+            ]),
+          );
+          final bend = events.singleWhere((event) => event.status == 0xe3);
+          expect(
+            exported.performance!.secondsAtTick(bend.tick),
+            closeTo(performance!.secondsAtTick(2400), 1 / 48000),
+          );
+
           await controller.undo();
           expect(await exportAudio(controller, 'undo-audio'), originalAudio);
           await controller.redo();

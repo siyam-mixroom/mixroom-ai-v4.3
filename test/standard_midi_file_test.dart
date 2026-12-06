@@ -219,6 +219,43 @@ void main() {
     expect(result['denominator'], 8);
   });
 
+  test('source-clock notes export at their real duration after project tempo changes', () {
+    final result = prepareMidiExport(
+      [
+        MidiExportTrack(
+          name: 'Piano',
+          defaultChannel: 1,
+          clips: [
+            MidiExportClip(
+              offsetBeat: 2,
+              trimStartBeat: 1,
+              trimEndBeat: 4,
+              projectBeatsPerSourceBeat: 90 / 120,
+              notes: [
+                MidiNote(
+                  id: 'source',
+                  pitch: 60,
+                  startBeat: 2,
+                  lengthBeats: 1,
+                  velocity: 1,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+      bpm: 90,
+      numerator: 4,
+      denominator: 4,
+    );
+    final ppq = result['ppq'] as int;
+    final track = (result['tracks'] as List).single as Map;
+    expect(track['end'], (4.25 * ppq).round());
+    expect(track['notes'], [
+      [60, (2.75 * ppq).round(), (3.5 * ppq).round(), 127, 1, -1],
+    ]);
+  });
+
   test('empty export fails before the picker or native writer is needed', () {
     expect(
       () => prepareMidiExport([], bpm: 120, numerator: 4, denominator: 4),

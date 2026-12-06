@@ -1,6 +1,6 @@
 part of 'audio_editor.dart';
 
-enum _MidiExportScope { clip, track, project }
+enum _MidiExportScope { clip, clipPerformance, track, project }
 
 class _GeneralMidiAudition {
   _GeneralMidiAudition(this.inputPath, this.projectBpm);
@@ -302,6 +302,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _midiPerformanceImports.values
           .where((entry) => entry.clips.any((clip) => clip.clipId == clipId))
           .firstOrNull;
+
+  bool _midiClipKeepsFileTiming(String clipId) =>
+      _inMidiPerformanceTestLibrary &&
+      _archivedMidiPerformanceForClip(clipId)?.keepFileTiming == true;
 
   bool _trackBelongsToTimelineMidiImport(String? clipId) =>
       clipId != null &&
@@ -904,6 +908,50 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     _setDawPanelVisible('chat_input', true);
   }
 
+  bool _canExportMidiClipPerformance(AudioTrack clip) =>
+      _inMidiPerformanceTestLibrary &&
+      clip.isMidi &&
+      clip.midiNotes.isNotEmpty &&
+      clip.trimStart == Duration.zero &&
+      _archivedMidiPerformanceForClip(clip.clipId) != null;
+
+  Future<Uint8List> _buildMidiClipPerformanceExport(AudioTrack clip) async {
+    final archive = _archivedMidiPerformanceForClip(clip.clipId);
+    final binding = archive?.clips
+        .where((binding) => binding.clipId == clip.clipId)
+        .firstOrNull;
+    if (!_audioTracks.contains(clip) ||
+        !_canExportMidiClipPerformance(clip) ||
+        archive == null ||
+        binding == null) {
+      throw const MidiFileException(
+        'The selected MIDI performance is unavailable.',
+      );
+    }
+    final notes = copyMidiNotesForEditing(clip.midiNotes);
+    final tempo = archive.keepFileTiming
+        ? _resolvedClipSourceTempoBpm(clip)
+        : _tempo;
+    final duration = Duration(
+      microseconds: (_clipTimelineDurationSec(clip) * 1000000).round(),
+    );
+    final bytes = await Isolate.run(
+      () => buildMidiPerformanceTimelineSource(
+        archive: archive,
+        binding: binding,
+        notes: notes,
+        sourceTempoBpm: tempo,
+        clipExportDuration: duration,
+      ),
+    );
+    if (bytes == null) {
+      throw const MidiFileException(
+        'Source-control export is unavailable for this clip. Choose Selected clip to export its editable notes.',
+      );
+    }
+    return bytes;
+  }
+
   Future<void> _exportMidiFile() async {
     if (!_canExportMidiFile || _midiFileBusy) return;
     if (!_audioTracks.any((clip) => clip.isMidi && clip.midiNotes.isNotEmpty)) {
@@ -923,7 +971,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         context: context,
         builder: (dialogContext) => buildMidiFileDialog(
           title: 'Export MIDI file',
-          content: const Text('Choose which MIDI notes to export.'),
+          content: Text(
+            selected != null && _canExportMidiClipPerformance(selected)
+                ? 'Source controls exports this clip from beat zero with its edited notes and supported original MIDI controls.'
+                : 'Choose which MIDI notes to export.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
@@ -936,6 +988,14 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                 onPressed: () =>
                     Navigator.pop(dialogContext, _MidiExportScope.clip),
                 child: const Text('Selected clip'),
+              ),
+            if (selected != null && _canExportMidiClipPerformance(selected))
+              TextButton(
+                onPressed: () => Navigator.pop(
+                  dialogContext,
+                  _MidiExportScope.clipPerformance,
+                ),
+                child: const Text('Source controls'),
               ),
             if (_audioTracks.any(
               (clip) =>
@@ -958,51 +1018,9 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       );
       if (scope == null || !mounted || !_canExportMidiFile) return;
 
-      final tracks = <MidiExportTrack>[];
-      var melodicChannel = 0;
-      const channels = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16];
-      for (final row in _rows) {
-        final clips = <MidiExportClip>[];
-        for (final clip in _audioTracks) {
-          if (!clip.isMidi ||
-              clip.rowId != row.rowId ||
-              clip.midiNotes.isEmpty ||
-              (scope == _MidiExportScope.clip && clip != selected) ||
-              (scope == _MidiExportScope.track && clip.rowId != rowId)) {
-            continue;
-          }
-          final sourceBeatsPerSecond = _resolvedClipSourceTempoBpm(clip) / 60;
-          clips.add(
-            MidiExportClip(
-              offsetBeat: clip.offset * _tempo / 60,
-              trimStartBeat:
-                  clip.trimStart.inMicroseconds / 1e6 * sourceBeatsPerSecond,
-              trimEndBeat:
-                  clip.trimEnd.inMicroseconds / 1e6 * sourceBeatsPerSecond,
-              notes: clip.midiNotes
-                  .map((note) => note.copy())
-                  .toList(growable: false),
-            ),
-          );
-        }
-        if (clips.isEmpty) continue;
-        final drumKit = _isMidiExportDrumKit(row.instrumentId);
-        tracks.add(
-          MidiExportTrack(
-            name: row.name,
-            defaultChannel: drumKit
-                ? 10
-                : channels[melodicChannel++ % channels.length],
-            clips: clips,
-          ),
-        );
-      }
-      final bytes = await buildStandardMidiFile(
-        tracks,
-        bpm: _tempo,
-        numerator: _timeSignatureNumerator,
-        denominator: _timeSignatureDenominator,
-      );
+      final bytes = scope == _MidiExportScope.clipPerformance
+          ? await _buildMidiClipPerformanceExport(selected!)
+          : await _buildMidiNoteExport(scope, selected, rowId);
       if (!mounted || !_canExportMidiFile) return;
       final name = ExportSaveDialog.buildSuggestedFileName(
         baseName: _projectName,
@@ -1021,6 +1039,61 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     } finally {
       _midiFileBusy = false;
     }
+  }
+
+  Future<Uint8List> _buildMidiNoteExport(
+    _MidiExportScope scope,
+    AudioTrack? selected,
+    int? rowId,
+  ) {
+    final tracks = <MidiExportTrack>[];
+    var melodicChannel = 0;
+    const channels = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16];
+    for (final row in _rows) {
+      final clips = <MidiExportClip>[];
+      for (final clip in _audioTracks) {
+        if (!clip.isMidi ||
+            clip.rowId != row.rowId ||
+            clip.midiNotes.isEmpty ||
+            (scope == _MidiExportScope.clip && clip != selected) ||
+            (scope == _MidiExportScope.track && clip.rowId != rowId)) {
+          continue;
+        }
+        final sourceBeatsPerSecond = _resolvedClipSourceTempoBpm(clip) / 60;
+        clips.add(
+          MidiExportClip(
+            offsetBeat: clip.offset * _tempo / 60,
+            trimStartBeat:
+                clip.trimStart.inMicroseconds / 1e6 * sourceBeatsPerSecond,
+            trimEndBeat:
+                clip.trimEnd.inMicroseconds / 1e6 * sourceBeatsPerSecond,
+            projectBeatsPerSourceBeat: _midiClipKeepsFileTiming(clip.clipId)
+                ? _tempo / _resolvedClipSourceTempoBpm(clip)
+                : 1,
+            notes: clip.midiNotes
+                .map((note) => note.copy())
+                .toList(growable: false),
+          ),
+        );
+      }
+      if (clips.isEmpty) continue;
+      final drumKit = _isMidiExportDrumKit(row.instrumentId);
+      tracks.add(
+        MidiExportTrack(
+          name: row.name,
+          defaultChannel: drumKit
+              ? 10
+              : channels[melodicChannel++ % channels.length],
+          clips: clips,
+        ),
+      );
+    }
+    return buildStandardMidiFile(
+      tracks,
+      bpm: _tempo,
+      numerator: _timeSignatureNumerator,
+      denominator: _timeSignatureDenominator,
+    );
   }
 
   bool _isMidiExportDrumKit(String instrumentId) {

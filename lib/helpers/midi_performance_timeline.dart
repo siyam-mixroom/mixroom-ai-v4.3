@@ -7,20 +7,27 @@ import 'package:mixroom/models/models.dart';
 
 /// A single-channel edition of an archived General MIDI performance.
 /// Ticks in the resulting SMF correspond to 48 kHz render frames.
+/// A clip export keeps the source mixer controls and ends at the clip boundary.
 Uint8List? buildMidiPerformanceTimelineSource({
   required MidiPerformanceImport archive,
   required MidiPerformanceClipBinding binding,
   required List<MidiNote> notes,
   required double sourceTempoBpm,
+  Duration? clipExportDuration,
 }) {
   const rate = 48000;
   const maxFrames = 120 * rate;
+  final exportFrames = clipExportDuration == null
+      ? null
+      : (clipExportDuration.inMicroseconds * rate / 1000000).round();
   final source = archive.performance;
   if (source.unsupportedDeviceMessages != 0 ||
       source.unmatchedNotes != 0 ||
       source.conflictingMetadata ||
       !sourceTempoBpm.isFinite ||
       sourceTempoBpm <= 0 ||
+      (exportFrames != null &&
+          (exportFrames <= 0 || exportFrames > maxFrames)) ||
       archive.clips.where((clip) => clip.channel == binding.channel).length !=
           1) {
     return null;
@@ -46,30 +53,33 @@ Uint8List? buildMidiPerformanceTimelineSource({
           .round();
 
   final lastSourceFrame = sourceFrame(source.endTick);
-  if (lastSourceFrame > maxFrames) return null;
-  var lastFrame = lastSourceFrame;
+  if (exportFrames == null && lastSourceFrame > maxFrames) return null;
+  var lastFrame = exportFrames ?? lastSourceFrame;
   var volumeNeutralized = false;
   var panNeutralized = false;
   for (final event in source.events) {
-    if (event.status == 0xf0) {
-      add(sourceFrame(event.tick), 1, [0xf0, 5, 0x7e, 0x7f, 9, 1, 0xf7]);
+    final kind = event.status & 0xf0;
+    if (kind != 0xf0 && (event.status & 15) != channel) continue;
+    if (kind == 0x80 || kind == 0x90) continue;
+    final frame = sourceFrame(event.tick);
+    if (exportFrames != null && frame >= exportFrames) break;
+    if (kind == 0xf0) {
+      add(frame, 1, [0xf0, 5, 0x7e, 0x7f, 9, 1, 0xf7]);
       volumeNeutralized = false;
       panNeutralized = false;
       continue;
     }
-    if ((event.status & 15) != channel) continue;
-    final kind = event.status & 0xf0;
-    if (kind == 0x80 || kind == 0x90) continue;
-    final frame = sourceFrame(event.tick);
     switch (kind) {
       case 0xb0:
         if (!_supportedControl(event)) return null;
         var value = event.data2;
-        if (event.data1 == 7 && binding.rowOwnsVolume) {
+        if (exportFrames == null && event.data1 == 7 && binding.rowOwnsVolume) {
           if (volumeNeutralized) continue;
           volumeNeutralized = true;
           value = 127;
-        } else if (event.data1 == 10 && binding.rowOwnsPan) {
+        } else if (exportFrames == null &&
+            event.data1 == 10 &&
+            binding.rowOwnsPan) {
           if (panNeutralized) continue;
           panNeutralized = true;
           value = 64;
@@ -99,16 +109,26 @@ Uint8List? buildMidiPerformanceTimelineSource({
     final velocity = (note.velocity.clamp(0.0, 1.0) * 127).round();
     if (velocity == 0) continue;
     final start = (note.startBeat * framesPerBeat).round();
-    final end = math.max(
+    if (exportFrames != null && start >= exportFrames) continue;
+    var end = math.max(
       start + 1,
       ((note.startBeat + note.lengthBeats) * framesPerBeat).round(),
     );
+    if (exportFrames != null) end = math.min(end, exportFrames);
     if (end > maxFrames) return null;
     add(start, 2, [0x90 | channel, note.pitch, velocity]);
     add(end, 0, [0x80 | channel, note.pitch, 0]);
     lastFrame = math.max(lastFrame, end);
   }
-  if (events.length > MidiPerformance.maxEvents || lastFrame <= 0) return null;
+  if (exportFrames != null) {
+    if (!events.any((event) => event.bytes[0] == (0x90 | channel))) return null;
+    // A note can still be held by the source pedal at the clip boundary.
+    add(exportFrames, 3, [0xb0 | channel, 120, 0]);
+  }
+  // The SMF also contains the tempo and end-of-track events.
+  if (events.length > MidiPerformance.maxEvents - 2 || lastFrame <= 0) {
+    return null;
+  }
   events.sort((a, b) {
     final time = a.frame.compareTo(b.frame);
     if (time != 0) return time;
