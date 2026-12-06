@@ -503,6 +503,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
 
   bool get _canImportMidiFile =>
       _midiFilesSupported &&
+      !_midiPerformanceWriteBlocked &&
       _allowProjectMutation() &&
       _editorSessionReady &&
       _liveMidiEventPlaybackSupported &&
