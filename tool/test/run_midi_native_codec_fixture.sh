@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# A disposable application with the repository's Flutter MIDI codec and JUCE plugin.
+set -euo pipefail
+
+if [[ $# -ne 2 || ! "$1" =~ ^(android|ios|macos)$ ]]; then
+  echo "Usage: $0 android|ios|macos <Flutter device ID>" >&2
+  exit 64
+fi
+platform="$1"
+device="$2"
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-codec.XXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+app="$scratch/midi_bridge_fixture"
+flutter_bin="${FLUTTER:-flutter}"
+"$flutter_bin" create --platforms="$platform" --org com.mixroom.fixture \
+  --project-name midi_bridge_fixture --no-pub "$app"
+
+mkdir -p "$app"/lib/{ai,helpers,models} "$app/integration_test"
+for path in ai/ai_gain_units.dart helpers/standard_midi_file.dart \
+  helpers/midi_performance.dart models/models.dart models/project_comment_clip_source.dart; do
+  sed 's/package:mixroom\//package:midi_bridge_fixture\//g' "$repo/lib/$path" > "$app/lib/$path"
+done
+sed 's/package:mixroom\//package:midi_bridge_fixture\//g' \
+  "$repo/integration_test/midi_codec_native_test.dart" > "$app/integration_test/midi_codec_native_test.dart"
+
+cat > "$app/pubspec.yaml" <<'EOF'
+name: midi_bridge_fixture
+publish_to: none
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  juce_audio_engine:
+    path: juce_audio_engine
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+EOF
+ln -s "$repo/juce_audio_engine" "$app/juce_audio_engine"
+
+if [[ "$platform" == android ]]; then
+  gradle="$app/android/app/build.gradle.kts"
+  sed 's/minSdk = flutter.minSdkVersion/minSdk = 29/' "$gradle" > "$gradle.fixture"
+  mv "$gradle.fixture" "$gradle"
+fi
+
+cd "$app"
+"$flutter_bin" pub get
+"$flutter_bin" test --no-pub --reporter expanded -d "$device" \
+  integration_test/midi_codec_native_test.dart

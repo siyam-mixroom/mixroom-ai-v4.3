@@ -314,7 +314,7 @@ static dispatch_queue_t MixroomBuiltInMidiClipPreparationQueue(void) {
     return queue;
 }
 
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 static dispatch_queue_t MixroomGeneralMidiPreviewQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t onceToken;
@@ -8388,7 +8388,7 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                 completion([FlutterStandardTypedData typedDataWithBytes:output]);
             });
         });
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
     } else if ([call.method isEqualToString:@"renderGeneralMidiPreview"]) {
         NSString *input = args[@"input"];
         NSString *bank = args[@"bank"];

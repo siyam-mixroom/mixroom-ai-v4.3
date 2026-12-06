@@ -171,7 +171,7 @@ void main() {
   );
   const preparationTimeout = Duration(minutes: 3);
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  binding.framePolicy = testReference
+  binding.framePolicy = testReference || testRealtime
       ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
       : LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   for (final fixtureName in [
@@ -193,7 +193,7 @@ void main() {
         SharedPreferences.setMockInitialValues({});
         await DawOnboardingPrefs.markSeen('integration-user');
         await DawOnboardingPrefs.markSeen(null);
-        if (reference) {
+        if (reference || testRealtime) {
           tester.view.physicalSize = const Size(1280, 800);
           tester.view.devicePixelRatio = 1;
           addTearDown(() {
@@ -674,30 +674,36 @@ void main() {
           );
           expect(modifiedAudio, isNot(originalAudio));
 
-          final settings = find.byWidgetPredicate(
-            (widget) =>
-                widget is Semantics &&
-                widget.properties.identifier == 'daw.project_settings',
-          );
-          await _waitFor(
-            tester,
-            () => settings.hitTestable().evaluate().isNotEmpty,
-          );
-          await tester.tap(settings.hitTestable().first);
-          final export = find.byKey(const ValueKey('editor_export_midi'));
-          await _waitFor(
-            tester,
-            () => export.hitTestable().evaluate().isNotEmpty,
-          );
-          await tester.tap(export.hitTestable().first);
+          if (testRealtime) {
+            expect(
+              controller.snapshot()['selected_clip_ids'],
+              contains(clipId),
+            );
+            await controller.midiFixture('export_general_midi');
+          } else {
+            final settings = find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics &&
+                  widget.properties.identifier == 'daw.project_settings',
+            );
+            await _waitFor(
+              tester,
+              () => settings.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(settings.hitTestable().first);
+            final export = find.byKey(const ValueKey('editor_export_midi'));
+            await _waitFor(
+              tester,
+              () => export.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(export.hitTestable().first);
+          }
           final sourceControls = find.widgetWithText(
             TextButton,
             'Source controls',
           );
-          await _waitFor(
-            tester,
-            () => sourceControls.hitTestable().evaluate().isNotEmpty,
-          );
+          await _waitFor(tester, () => sourceControls.evaluate().isNotEmpty);
+          await tester.ensureVisible(sourceControls);
           final midi = File(p.join(directory.path, 'edited-performance.mid'));
           picker.output = midi.path;
           await tester.tap(sourceControls.hitTestable().last);
@@ -725,6 +731,54 @@ void main() {
             exported.performance!.secondsAtTick(bend.tick),
             closeTo(performance!.secondsAtTick(2400), 1 / 48000),
           );
+
+          if (testRealtime) {
+            final allParts = File(
+              p.join(directory.path, 'all-performance.mid'),
+            );
+            picker.output = allParts.path;
+            await controller.midiFixture('export_general_midi');
+            final all = find.widgetWithText(
+              TextButton,
+              'Project with source controls',
+            );
+            await _waitFor(tester, () => all.evaluate().isNotEmpty);
+            await tester.ensureVisible(all);
+            await tester.tap(all);
+            await _waitFor(
+              tester,
+              () => allParts.existsSync() && allParts.lengthSync() > 14,
+            );
+            final arrangement = await readStandardMidiFile(
+              allParts.path,
+              includePerformance: true,
+            );
+            expect(arrangement.parts, hasLength(parts.length));
+            expect(
+              arrangement.parts
+                  .expand((part) => part.notes)
+                  .map((note) => note.pitch),
+              unorderedEquals([60, 36, 38, 69, 88, 79]),
+            );
+
+            final stems = <Digest>{};
+            for (final id in prepared.values.cast<int>()) {
+              final output = File(p.join(directory.path, 'stem-$id.wav'));
+              final path = await JuceAudioEngine.exportMix(
+                output.path,
+                sampleRate: 48000,
+                wavBitDepth: 24,
+                wavDithering: false,
+                clipSnapshotJson: controller.audioExportClipSnapshot(),
+                audibleClipIds: [id],
+              );
+              expect(path, output.path);
+              final bytes = await output.readAsBytes();
+              expect(_wavHasSignal(bytes), isTrue);
+              stems.add(sha256.convert(bytes));
+            }
+            expect(stems, hasLength(parts.length));
+          }
 
           await controller.undo();
           expect(await exportAudio(controller, 'undo-audio'), originalAudio);

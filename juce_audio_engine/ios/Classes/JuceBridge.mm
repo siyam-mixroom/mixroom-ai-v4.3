@@ -20,7 +20,7 @@
 #include "JuceHeader.h"
 #import "JuceAudioEnginePlugin.h" // To access debugLogChannel
 #import <TargetConditionals.h>
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 #include "../../native/GeneralMidiPreview.h"
 #endif
 #if __has_include(<Flutter/Flutter.h>)
@@ -3796,7 +3796,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     return [NSData dataWithBytes:output.getData() length:output.getSize()];
 }
 
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 + (NSData *)renderGeneralMidiPreviewObjC:(NSString *)inputPath
                                bankPath:(NSString *)bankPath
                              outputPath:(NSString *)outputPath
