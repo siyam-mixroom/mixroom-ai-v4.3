@@ -218,7 +218,10 @@ void main() {
   });
 
   test('project loaded state is published only after restoration succeeds', () {
-    final body = _methodBody(editor, 'Future<bool> _loadProjectIfAny() async');
+    final entryPoint = _methodBody(editor, 'Future<bool> _loadProjectIfAny()');
+    expect(entryPoint, contains('_MidiTimelineBankBatch.run(_loadProject)'));
+    expect(entryPoint, contains('return _loadProject();'));
+    final body = _methodBody(editor, 'Future<bool> _loadProject() async');
     final attempt = body.indexOf('_projectLoadAttempted = true;');
     final restoreHistory = body.indexOf(
       'await _restorePersistedUndoHistory(json)',
