@@ -246,3 +246,6 @@ still apply; rebuilding the macOS host includes its optional system TTS bridge.
 ### V4 assistant
 
 Use the [AI agent local setup](../../backend/ai_agent/README.md) for the gateway, worker, disposable Postgres and persistent Redis. Run backend checks with Python 3.12 and the locked development dependencies.
+
+
+The disposable native MIDI codec harness uses the installed Flutter SDK and the repository's JUCE plugin. The Android harness requires JDK 17 and an Android API 29 or newer target. The iOS harness uses the same pinned CocoaPods dependencies as the plugin. [MIDI verification](midi-production/IMPLEMENTATION_STATUS.md)
