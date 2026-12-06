@@ -14,9 +14,43 @@ class _GeneralMidiAudition {
   _GeneralMidiAudition(this.inputPath, this.projectBpm);
 
   static const _bankPath = String.fromEnvironment('MIXROOM_DEV_GM_BANK');
-  static const _bankSize = 39900972;
-  static const _bankDigest =
-      '5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3';
+  static const _bankDigest = GeneralMidiBankDescriptor.referenceDigest;
+  static Future<GeneralMidiBankStore>? _referenceStore;
+  static Future<GeneralMidiBankStore>? _releaseStore;
+
+  static GeneralMidiBankDescriptor? approvedBank(String digest) =>
+      GeneralMidiBankDescriptor.approvedForRelease
+          .where(
+            (bank) => bank.sha256Digest == digest && bank.releaseAsset != null,
+          )
+          .firstOrNull;
+
+  static Future<File> acquireApprovedBank(
+    GeneralMidiBankDescriptor bank,
+  ) async {
+    final asset = bank.releaseAsset;
+    if (asset == null || approvedBank(bank.sha256Digest) != bank) {
+      throw const MidiFileException(
+        'The saved General MIDI bank is unavailable.',
+      );
+    }
+    final store = await (_releaseStore ??= getApplicationSupportDirectory()
+        .then(
+          (root) => GeneralMidiBankStore(
+            Directory(p.join(root.path, 'verified-gm-banks')),
+          ),
+        ));
+    return store.obtain(
+      bank,
+      openSource: () async* {
+        final bytes = await rootBundle.load(asset);
+        yield bytes.buffer.asUint8List(
+          bytes.offsetInBytes,
+          bytes.lengthInBytes,
+        );
+      },
+    );
+  }
 
   static bool get enabled =>
       kDebugMode && Platform.isMacOS && _bankPath.isNotEmpty;
@@ -46,7 +80,7 @@ class _GeneralMidiAudition {
   Future<String> _play(bool fileTiming) async {
     final scratch = _scratch ??= await (await getTemporaryDirectory())
         .createTemp('mixroom-gm-audition-');
-    final localBank = await prepareBank(scratch);
+    final localBank = await prepareBank();
     if (_closed) return '';
     final output = File(
       p.join(scratch.path, fileTiming ? 'source.wav' : 'fit.wav'),
@@ -78,26 +112,22 @@ class _GeneralMidiAudition {
         : 'Playing with ${skipped + unmatched} unsupported or unmatched events.';
   }
 
-  static Future<File> prepareBank(Directory scratch) => Isolate.run(() async {
-    final localBank = File(p.join(scratch.path, 'bank.sf3'));
-    if (!await localBank.exists()) {
-      final source = File(_bankPath);
-      if (await source.length() != _bankSize) {
-        throw const MidiFileException(
-          'The reference SoundFont has the wrong size.',
-        );
-      }
-      await source.openRead(0, _bankSize + 1).pipe(localBank.openWrite());
-      final digest = await crypto.sha256.bind(localBank.openRead()).single;
-      if (digest.toString() != _bankDigest) {
-        await localBank.delete();
-        throw const MidiFileException(
-          'The reference SoundFont checksum differs.',
-        );
-      }
+  static Future<File> prepareBank() async {
+    final source = File(_bankPath);
+    // A missing explicit debug path is also the native fallback test control.
+    if (!await source.exists()) {
+      throw const MidiFileException('The reference SoundFont is unavailable.');
     }
-    return localBank;
-  });
+    final store = await (_referenceStore ??= getTemporaryDirectory().then(
+      (root) => GeneralMidiBankStore(
+        Directory(p.join(root.path, 'verified-gm-banks')),
+      ),
+    ));
+    return store.obtain(
+      GeneralMidiBankDescriptor.reference,
+      openSource: source.openRead,
+    );
+  }
 
   Future<void> close() async {
     _closed = true;
@@ -141,19 +171,12 @@ class _MidiTimelineBankBatch {
     }
   }
 
-  Directory? _scratch;
   Future<File>? _stagedBank;
   bool _closed = false;
 
   Future<File> get bank {
     if (_closed) throw StateError('The MIDI preparation batch is closed.');
-    return _stagedBank ??= _prepareBank();
-  }
-
-  Future<File> _prepareBank() async {
-    final scratch = await Directory.systemTemp.createTemp('mixroom-gm-bank-');
-    _scratch = scratch;
-    return _GeneralMidiAudition.prepareBank(scratch);
+    return _stagedBank ??= _GeneralMidiAudition.prepareBank();
   }
 
   Future<void> _close() async {
@@ -167,9 +190,6 @@ class _MidiTimelineBankBatch {
       }
     } catch (_) {
       // The worker also expires its bank after idle time.
-    } finally {
-      final scratch = _scratch;
-      if (scratch != null) await _discardMidiPerformanceAudio(scratch);
     }
   }
 }
@@ -374,7 +394,6 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         notes.isEmpty) {
       return false;
     }
-    Directory? scratch;
     try {
       final events = await Isolate.run(
         () => buildMidiPerformanceTimelineSource(
@@ -387,13 +406,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       );
       if (events == null) return false;
       final batch = _MidiTimelineBankBatch.current;
-      final File bank;
-      if (batch != null) {
-        bank = await batch.bank;
-      } else {
-        scratch = await Directory.systemTemp.createTemp('mixroom-gm-verify-');
-        bank = await _GeneralMidiAudition.prepareBank(scratch);
-      }
+      final approved = _GeneralMidiAudition.approvedBank(archive.bankSha256);
+      final bank = approved == null
+          ? await (batch?.bank ?? _GeneralMidiAudition.prepareBank())
+          : await _GeneralMidiAudition.acquireApprovedBank(approved);
       return await install((
         events: events,
         bankPath: bank.path,
@@ -401,8 +417,6 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       ));
     } catch (_) {
       return false;
-    } finally {
-      if (scratch != null) await _discardMidiPerformanceAudio(scratch);
     }
   }
 
@@ -434,8 +448,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       if (bytes == null) return null;
       scratch = await Directory.systemTemp.createTemp('mixroom-gm-timeline-');
       final batch = _MidiTimelineBankBatch.current;
-      final bank =
-          await (batch?.bank ?? _GeneralMidiAudition.prepareBank(scratch));
+      final bank = await (batch?.bank ?? _GeneralMidiAudition.prepareBank());
       final input = File(p.join(scratch.path, 'performance.mid'));
       final output = p.join(scratch.path, 'performance.wav');
       await input.writeAsBytes(bytes);
@@ -846,6 +859,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                 final entry = MidiPerformanceImport(
                   id: const Uuid().v4(),
                   bankSha256: _GeneralMidiAudition._bankDigest,
+                  bankId: GeneralMidiBankDescriptor.reference.id,
+                  bankVersion: GeneralMidiBankDescriptor.reference.version,
                   keepFileTiming: options.keepFileTiming,
                   projectionBpm: tempo,
                   performance: performance,

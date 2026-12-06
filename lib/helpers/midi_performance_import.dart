@@ -23,6 +23,8 @@ class MidiPerformanceImport {
   MidiPerformanceImport({
     required this.id,
     required this.bankSha256,
+    this.bankId,
+    this.bankVersion,
     required this.keepFileTiming,
     required this.projectionBpm,
     required this.performance,
@@ -50,6 +52,8 @@ class MidiPerformanceImport {
 
   final String id;
   final String bankSha256;
+  final String? bankId;
+  final String? bankVersion;
   final bool keepFileTiming;
   final double projectionBpm;
   final MidiPerformance performance;
@@ -83,6 +87,8 @@ class MidiPerformanceImport {
     if (raw is! Map || raw['version'] != version) return null;
     final id = raw['id'];
     final digest = raw['bankSha256'];
+    final bankId = raw['bankId'];
+    final bankVersion = raw['bankVersion'];
     final keepFileTiming = raw['keepFileTiming'];
     final bpm = raw['projectionBpm'];
     final rawClips = raw['clips'];
@@ -91,6 +97,8 @@ class MidiPerformanceImport {
         !_validId(id) ||
         digest is! String ||
         !_bankDigestPattern.hasMatch(digest) ||
+        ((bankId != null || bankVersion != null) &&
+            (!_validId(bankId) || !_validId(bankVersion))) ||
         keepFileTiming is! bool ||
         bpm is! num ||
         !bpm.isFinite ||
@@ -164,6 +172,8 @@ class MidiPerformanceImport {
     return MidiPerformanceImport(
       id: id,
       bankSha256: digest,
+      bankId: bankId as String?,
+      bankVersion: bankVersion as String?,
       keepFileTiming: keepFileTiming,
       projectionBpm: bpm.toDouble(),
       performance: performance,
@@ -176,6 +186,8 @@ class MidiPerformanceImport {
     'version': version,
     'id': id,
     'bankSha256': bankSha256,
+    if (bankId != null) 'bankId': bankId,
+    if (bankVersion != null) 'bankVersion': bankVersion,
     'keepFileTiming': keepFileTiming,
     'projectionBpm': projectionBpm,
     'performance': performance.toJson(),

@@ -1,4 +1,5 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/helpers/midi_performance_export.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';

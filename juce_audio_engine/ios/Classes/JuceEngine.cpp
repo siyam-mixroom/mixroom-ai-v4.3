@@ -1,6 +1,6 @@
 #include "JuceEngine.h"
 #include "ProducerPluginIdentity.h"
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
 #include "../../native/GeneralMidiClipProcessor.h"
 #endif
 #include "../../native/HostedMidiPauseRelease.h"
@@ -4497,7 +4497,7 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
         mixroom::midi::ClipSchedulePtr sequence;
         if (generalMidi.getSize() > 0)
         {
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
             preparationStage = "General MIDI schedule";
             sequence = mixroom::midi::prepareClipSchedule(
                 generalMidi.getData(), generalMidi.getSize(), generalMidiBank, generalMidiBankKey);
@@ -4559,7 +4559,7 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
 
         preparationStage = "processor construction";
         std::unique_ptr<juce::AudioProcessor> processor;
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
         if (sequence != nullptr)
         {
             processor = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
@@ -5952,7 +5952,7 @@ bool JuceEngine::playPreviewMidiNote(int clipId,
 
     auto enqueueLiveEvent = [&](bool noteOn, int midiPitch, float midiVelocity)
     {
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
         if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(routedItem->processor.get()))
             return sendLiveMidiInputEventForClip(clipId, noteOn, 1, midiPitch, midiVelocity);
 #endif
@@ -6012,7 +6012,7 @@ bool JuceEngine::playPreviewMidiNote(int clipId,
                         currentProcessor != expectedProcessor)
                         return;
 
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
                     if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(currentProcessor.get()))
                     {
                         engine.sendLiveMidiInputEventForClip(clipId, false, 1, safePitch, 0.0f);
@@ -6294,7 +6294,7 @@ bool JuceEngine::prepareLiveMidiInputEventForAudioQueue(
     event.routedProcessorIdentity = routedProcessor.get();
     if (!event.noteOn || event.velocity <= 0.0f)
         return true;
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
     if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(routedProcessor.get()))
         return true;
 #endif
@@ -6483,7 +6483,7 @@ void JuceEngine::dispatchQueuedLiveMidiInputEventsForAudioThread()
         if (event.routedProcessorIdentity != item->processor.get())
             continue;
 
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
         if (auto *gm = dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(item->processor.get()))
         {
             gm->liveNote(event.noteOn, event.pitch, event.velocity);
@@ -8463,7 +8463,7 @@ bool buildOfflineExportContext(
             clipSnapshot.sourceFilePath.isNotEmpty() &&
             renderedSourceFile.existsAsFile();
 
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
         if (clipSnapshot.generalMidi != nullptr)
         {
             auto processor = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
@@ -9121,7 +9121,7 @@ void JuceEngine::rebuildClipProcessorsFromStoredStateLocked(
 
         std::unique_ptr<juce::AudioProcessor> rebuiltPlayer;
 
-#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+#if JUCE_MAC && !JUCE_IOS
         if (clip.generalMidi != nullptr)
         {
             auto player = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(

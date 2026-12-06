@@ -8449,7 +8449,7 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         NSData *generalMidi = nil;
         NSString *generalMidiBank = nil;
         NSString *generalMidiBankKey = nil;
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
         if ([args[@"generalMidi"] isKindOfClass:[FlutterStandardTypedData class]] &&
             [args[@"generalMidiBank"] isKindOfClass:[NSString class]] &&
             [args[@"generalMidiBankKey"] isKindOfClass:[NSString class]]) {
@@ -8462,6 +8462,8 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                 return;
             }
         }
+#endif
+#if defined(DEBUG) && TARGET_OS_OSX
         if ([args[@"preparedAudioPath"] isKindOfClass:[NSString class]]) {
             preparedAudioPath = [args[@"preparedAudioPath"] copy];
         }
