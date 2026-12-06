@@ -71,7 +71,7 @@ The server updates only the supplied override keys. A conditional write compares
 
 The conditional update, expiry, offline and out-of-order response tests use simulated tables and HTTP clients. The macOS host and Android emulator tests use local synthetic fixtures. The Android app build reached AGP using Temurin 17 and SDK API 36. It stopped on the existing `better_player 0.0.84` plugin namespace. The disposable Android app with Mixroom's native JUCE plugin successfully installed on API 36 and returned ordinary and timed MIDI imports.
 
-The full iOS app requires a trusted `onnxruntime-c` and `onnxruntime-objc` 1.22.0 source. With Xcode 27.2 and CocoaPods 1.17.0, the CocoaPods download failed TLS hostname validation. The vendor DNS destination returned HTTP 404 over verified TLS for both exact archives. The simulator and physical iOS runs remain blocked. Windows application verification requires the Windows runner with Visual Studio 2022 C++ desktop tools and Flutter 3.47.4. The checked-in workflow can build it and run the codec integration case on dispatch.
+The full iOS app requires a trusted `onnxruntime-c` and `onnxruntime-objc` 1.22.0 source. With Xcode 27.2 and CocoaPods 1.17.0, the CocoaPods download failed TLS hostname validation. The vendor DNS destination returned HTTP 404 over verified TLS for both exact archives. The simulator and physical iOS runs remain blocked. Windows application verification requires the Windows runner with Visual Studio 2022 C++ desktop tools and Flutter 3.47.4. The checked-in workflow builds the Windows debug application and runs the codec case on the hosted runner.
 
 ### Local engineering and staged rollout
 
