@@ -12728,6 +12728,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } else if (action == 'change_midi_fixture_tempo' &&
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
+        } else if (action == 'audition_general_midi' &&
+            _inMidiPerformanceTestLibrary &&
+            _isValidClipIndex(_timelinePrimarySelectedClipIndex)) {
+          final clip = _audioTracks[_timelinePrimarySelectedClipIndex];
+          return {'played': await _playPianoRollPreviewForClip(clip, 76, .8)};
         } else if (action == 'normalize') {
           await _handleToggleClipNormalize(
             _clipIndexForPersistentId('unrelated_reference'), false,

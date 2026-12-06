@@ -161,6 +161,7 @@ Future<void> _waitFor(
 void main() {
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
   const testTimeline = bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE');
+  const testRealtime = bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME');
   const expectFallback = bool.fromEnvironment(
     'MIXROOM_TEST_GM_EXPECT_FALLBACK',
   );
@@ -408,6 +409,7 @@ void main() {
           expect(ready['undo_depth'], (baseline['undo_depth'] as int) + 1);
           final prepared = ready['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(7));
+          if (testRealtime) expect(ready['realtime_midi_clips'], prepared);
           final clips = (controller.snapshot()['clips'] as List).cast<Map>();
           expect(
             clips.fold<int>(
@@ -569,6 +571,9 @@ void main() {
           final clipId = newClips[4]['clip_id'] as String;
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(parts.length));
+          if (testRealtime) {
+            expect(controller.snapshot()['realtime_midi_clips'], prepared);
+          }
           Future<Digest> exportAudio(
             AudioEditorEvaluationController editor,
             String name,
@@ -656,6 +661,13 @@ void main() {
 
           await controller.repitchMidiNote(clipId, 88);
           expect(controller.snapshot()['prepared_midi_clips'], prepared);
+          if (testRealtime) {
+            expect(controller.snapshot()['realtime_midi_clips'], prepared);
+            final audition = await controller.midiFixture(
+              'audition_general_midi',
+            );
+            expect(audition?['played'], isTrue);
+          }
           final modifiedAudio = await exportAudio(
             controller,
             'repitched-audio',
