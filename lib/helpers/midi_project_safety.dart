@@ -18,12 +18,11 @@ class MidiProjectSafety {
   /// Commits made through the editor compare the loaded revision under the
   /// existing project lock. The revision survives undoing the last import.
   static int? advanceEditorRevision(Map state, Map? current) {
-    if (!protects(state) && (current == null || !protects(current))) {
-      return null;
-    }
+    final protectedCurrent = current != null && protects(current);
+    if (!protects(state) && !protectedCurrent) return null;
     final expected = state[revisionKey];
     final actual = current?[revisionKey];
-    if (!state.containsKey(revisionKey) ||
+    if ((protectedCurrent && !state.containsKey(revisionKey)) ||
         expected != actual ||
         (current?[MidiPerformanceImport.projectKey] != null &&
             !state.containsKey(MidiPerformanceImport.projectKey)) ||
