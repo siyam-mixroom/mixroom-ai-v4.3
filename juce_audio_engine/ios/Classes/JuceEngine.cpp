@@ -2805,7 +2805,7 @@ void JuceEngine::initialiseEngine(const juce::String &v2OutputDeviceName,
         else
         {
             deviceError = deviceManager.initialise(
-#if JUCE_MAC && !JUCE_IOS
+#if (JUCE_MAC && !JUCE_IOS) || JUCE_WINDOWS
                 0, // numInputChannels
 #else
                 2, // numInputChannels
