@@ -93,18 +93,24 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   _require((editor.snapshot()['clips'] as List).isEmpty, 'Use a fresh project');
   if (requestedBufferFrames != null) {
-    final result = await editor.midiFixture(
-      'configure_mac_midi_fixture_buffer',
-      path: requestedBufferFrames.toString(),
+    var device = await _engine.invokeMapMethod<String, Object?>(
+      'getEngineDiagnostics',
     );
-    final device = await _diagnostics();
-    if (result?['applied'] != true ||
-        device['bufferSize'] != requestedBufferFrames) {
+    if (device?['bufferSize'] != requestedBufferFrames) {
+      await editor.midiFixture(
+        'configure_mac_midi_fixture_buffer',
+        path: requestedBufferFrames.toString(),
+      );
+      device = await _engine.invokeMapMethod<String, Object?>(
+        'getEngineDiagnostics',
+      );
+    }
+    if (device?['bufferSize'] != requestedBufferFrames) {
       emit({
         'event': 'unsupportedBuffer',
         'requested': requestedBufferFrames,
-        'actual': device['bufferSize'],
-        'outputDeviceName': device['outputDeviceName'],
+        'actual': device?['bufferSize'],
+        'outputDeviceName': device?['outputDeviceName'],
       });
       throw StateError('The requested audio buffer could not be applied');
     }
