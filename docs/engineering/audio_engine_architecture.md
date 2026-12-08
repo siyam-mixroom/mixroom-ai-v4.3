@@ -33,6 +33,8 @@ Mac debug assistant analysis requests an exact bounded PCM window through `expor
 - Editor callers: `lib/screens/audio_editor.dart`,
   `lib/screens/audio_timeline_pro.dart`, and helpers under `lib/helpers/`
 
+Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md)
+
 ## Responsibilities
 
 The engine owns:

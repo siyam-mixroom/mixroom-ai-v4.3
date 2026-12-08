@@ -9,6 +9,7 @@ typedef MidiImportOptions = ({
   double startBeat,
   bool adoptTempo,
   bool prepareAiReference,
+  Map<int, String> instrumentOverrides,
 });
 
 Future<MidiImportOptions?> showMidiImportOptions(
@@ -21,6 +22,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
   required int? preferredRowId,
   required bool canAdoptTempo,
   bool canPrepareAiReference = false,
+  Future<({String id, String name})?> Function()? chooseInstrument,
 }) {
   final parts = preview.parts;
   final selected = {for (var index = 0; index < parts.length; index++) index};
@@ -30,11 +32,19 @@ Future<MidiImportOptions?> showMidiImportOptions(
       : null;
   var position = startBeat;
   var useSourceTempo = false;
+  final overrides = <int, ({String id, String name})>{};
   return showEditorGlassDialog<MidiImportOptions>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (context, setState) {
         String local(String text) => L10n.translate(context, text);
+        final usedMixEvents = destination == null
+            ? selected.fold<int>(
+                0,
+                (count, index) =>
+                    count + (parts[index].initialMix?.events ?? 0),
+              )
+            : 0;
         final valid =
             position.isFinite &&
             position >= 0 &&
@@ -47,6 +57,10 @@ Future<MidiImportOptions?> showMidiImportOptions(
               startBeat: position,
               adoptTempo: useSourceTempo,
               prepareAiReference: prepareAiReference,
+              instrumentOverrides: {
+                for (final index in selected)
+                  if (overrides[index] case final choice?) index: choice.id,
+              },
             ));
         return buildMidiFileDialog(
           title: local('Import MIDI file'),
@@ -81,44 +95,72 @@ Future<MidiImportOptions?> showMidiImportOptions(
                 ),
               if (preview.incompleteNotes > 0)
                 Text(local('Unpaired and zero-length notes will be skipped.')),
-              if (preview.ignoredEvents > 0)
+              if (usedMixEvents > 0)
                 Text(
                   local(
-                    'Controllers, pitch bends, SysEx and other unsupported events will be skipped.',
+                    'Starting volume and pan will be applied where supported.',
+                  ),
+                ),
+              if (preview.ignoredEvents > usedMixEvents)
+                Text(
+                  local(
+                    'Unsupported controller and performance events will be skipped.',
                   ),
                 ),
               const SizedBox(height: 8),
               for (final (index, part) in parts.indexed)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(part.name),
-                  subtitle: Text(
-                    L10n.translateWithParams(
-                      context,
-                      'Channel {channel} · {instrument}',
-                      {
-                        'channel': part.channel.toString(),
-                        'instrument': destination == null
-                            ? instruments[index]
-                            : destinations[destination]!,
-                      },
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(part.name),
+                      subtitle: Text(
+                        L10n.translateWithParams(
+                          context,
+                          'Channel {channel} · {instrument}',
+                          {
+                            'channel': part.channel.toString(),
+                            'instrument': destination == null
+                                ? (overrides[index]?.name ?? instruments[index])
+                                : destinations[destination]!,
+                          },
+                        ),
+                      ),
+                      value: selected.contains(index),
+                      onChanged: (value) => setState(() {
+                        if (value == true) {
+                          selected.add(index);
+                        } else {
+                          selected.remove(index);
+                        }
+                        if (selected.length != 1) destination = null;
+                      }),
                     ),
-                  ),
-                  value: selected.contains(index),
-                  onChanged: (value) => setState(() {
-                    if (value == true) {
-                      selected.add(index);
-                    } else {
-                      selected.remove(index);
-                    }
-                    if (selected.length != 1) destination = null;
-                  }),
+                    if (destination == null && selected.contains(index))
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            L10n.translateWithParams(
+                              context,
+                              'MIDI sound: {sound}',
+                              {'sound': local(part.requestedSound)},
+                            ),
+                          ),
+                          if (chooseInstrument != null)
+                            TextButton(
+                              onPressed: () async {
+                                final choice = await chooseInstrument();
+                                if (choice == null || !context.mounted) return;
+                                setState(() => overrides[index] = choice);
+                              },
+                              child: Text(local('Change sound')),
+                            ),
+                        ],
+                      ),
+                  ],
                 ),
-              Text(
-                local(
-                  'Instrument sounds are chosen from your Mixroom library.',
-                ),
-              ),
               if (destinations.isNotEmpty && selected.length == 1)
                 DropdownButton<int>(
                   value: destination ?? -1,

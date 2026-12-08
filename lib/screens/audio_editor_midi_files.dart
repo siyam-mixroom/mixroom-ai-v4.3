@@ -82,6 +82,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             if (_canImportMidiToRow(row)) row.rowId: row.name,
         },
         preferredRowId: droppedRowId,
+        chooseInstrument: _chooseMidiImportInstrument,
         canPrepareAiReference: _canPrepareMidiReference,
         canAdoptTempo:
             preview.bpm == _clampTempo(preview.bpm) &&
@@ -114,6 +115,25 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       !_instrumentIdUsesExternalPlugin(row.instrumentId) &&
       _findInstrumentSpecById(row.instrumentId) != null;
 
+  bool _canChooseMidiImportInstrument(Map<String, dynamic> spec) {
+    final id = spec['id']?.toString() ?? '';
+    return id.isNotEmpty &&
+        !_instrumentIdUsesExternalPlugin(id) &&
+        !_isPitchLabToolSpec(spec) &&
+        !_isSamplerTemplateSpec(spec) &&
+        !_isGranularizerTemplateSpec(spec) &&
+        _canUseInstrumentForCurrentPlan(id);
+  }
+
+  Future<({String id, String name})?> _chooseMidiImportInstrument() async {
+    final spec = await _showInstrumentPickerDialog(
+      allowsInstrument: _canChooseMidiImportInstrument,
+    );
+    if (spec == null || !mounted) return null;
+    final id = spec['id'] as String;
+    return (id: id, name: _instrumentNameFromId(id));
+  }
+
   String _midiImportInstrument(MidiFilePart part) {
     final program = part.program ?? 0;
     final choices = switch (program) {
@@ -128,7 +148,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       >= 16 && <= 23 => ['mixroom.house_organ'],
       _ => [kPreferredPianoInstrumentId, 'mixroom.warm_keys'],
     };
-    return [...choices, 'mixroom.basic_synth'].firstWhere(
+    return [
+      ?part.exactBundledInstrument,
+      ...choices,
+      'mixroom.basic_synth',
+    ].firstWhere(
       (id) =>
           _findInstrumentSpecById(id) != null &&
           _canUseInstrumentForCurrentPlan(id),
@@ -163,6 +187,16 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       if (targetId == null && !_canAddRows(selected.length)) {
         throw const MidiFileException(
           'There is not enough room for the selected MIDI tracks.',
+        );
+      }
+      final unavailable = selected.any((index) {
+        final id = options.instrumentOverrides[index] ?? instruments[index];
+        final spec = _findInstrumentSpecById(id);
+        return spec == null || !_canChooseMidiImportInstrument(spec);
+      });
+      if (targetId == null && unavailable) {
+        throw const MidiFileException(
+          'A selected MIDI instrument is unavailable.',
         );
       }
       if (targetId != null) {
@@ -220,8 +254,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                 final part = preview.parts[index];
                 var rowId = targetId;
                 if (rowId == null) {
-                  final instrument = instruments[index];
+                  final instrument =
+                      options.instrumentOverrides[index] ?? instruments[index];
                   final name = part.name;
+                  final initialGain = part.initialMix?.gainUi;
+                  final initialPan = part.initialMix?.panUi;
                   final create = RowCreateUndoAction(
                     previousSelectedRowId: _isValidRowIndex(_selectedRow)
                         ? _rowIdAt(_selectedRow)
@@ -232,6 +269,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                       'instrumentId': instrument,
                       'position': 'end',
                       'referenceRowId': null,
+                      if (initialGain != null) 'initialGain': initialGain,
+                      if (initialPan != null) 'initialPan': initialPan,
                     },
                     createRow: (preferredId) => _createAiRow(
                       name: name,
@@ -240,6 +279,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                       position: 'end',
                       referenceRowId: null,
                       preferredRowId: preferredId,
+                      initialGain: initialGain,
+                      initialPan: initialPan,
                     ),
                     deleteRow: _deleteAiCreatedRow,
                     applySelection: _applyRowSelectionUndoState,
@@ -334,7 +375,12 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             if (!mounted || !_allowProjectMutation()) return false;
             return imported.every((entry) {
               final (clip, part, rowId, instrument, trim) = entry;
+              final row = _rowIndexForId(rowId);
+              final mix = targetId == null ? part.initialMix : null;
               return _audioTracks.contains(clip) &&
+                  _isValidRowIndex(row) &&
+                  (mix?.gainUi == null || _rowGain[row] == mix!.gainUi) &&
+                  (mix?.panUi == null || _rowPan[row] == mix!.panUi) &&
                   clip.isMidi &&
                   clip.engineClipId >= 0 &&
                   clip.rowId == rowId &&

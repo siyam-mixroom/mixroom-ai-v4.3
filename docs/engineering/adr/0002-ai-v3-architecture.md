@@ -46,6 +46,8 @@ The planner contract and all semantic guidance live on the backend. Flutter
 supplies bounded facts, validates the returned PlanV3, and remains the only
 application execution authority.
 
+Local MIDI import uses the shared row-creation and undo boundary. Its resolved sound and initial mix come from the local import plan. Assistant-created rows use the existing default mixer settings. [Standard MIDI files](../standard_midi_files.md)
+
 ## Versioned compatibility amendment (2026-09-02)
 
 The context-only route is versioned at the request boundary. Already released
