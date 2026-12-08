@@ -331,9 +331,8 @@ async def tools(state: AgentState) -> dict[str, Any]:
                 or not any(tool.name == REFINE_WHOLE_SONG_PEAK for tool in kit.tools)):
             return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "whole_song_workflow_unavailable_or_budgeted"})}
         update.update(whole_song_peak_attempted=True, tool_operations=operations + 8)
-        deadline = min(cfg["started"] + settings.agent_turn_timeout_seconds,
-                       time.monotonic() + settings.composer_whole_song_refinement_seconds)
-        return {**update, **await _prepare_whole_song_peak(ctx, first, rounds, deadline=deadline)}
+        return {**update, **await _prepare_whole_song_peak(
+            ctx, first, rounds, deadline=cfg["started"] + settings.agent_turn_timeout_seconds)}
     if first := next((call for call in calls if call["name"] == REFINE_TRUE_PEAK), None):
         if (len(calls) != 1 or state.get("peak_refinement_attempted") or operations + 7 > settings.agent_tool_operations
                 or not any(tool.name == REFINE_TRUE_PEAK for tool in kit.tools)):
@@ -465,9 +464,9 @@ def _whole_song_approval(ctx: dispatch.JobContext, call: dict[str, Any], round_n
 
 
 async def _prepare_whole_song_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
-    from ...composer.peak_refinement import choose_whole_song_peak
+    from ...composer.peak_refinement import choose_whole_song_peak, whole_song_phase_deadline
 
-    selection = deadline - get_settings().composer_whole_song_render_seconds
+    selection = whole_song_phase_deadline(deadline)
     result: dict[str, Any] = {"decision": "budget_exhausted"}
     if selection - time.monotonic() > 1:
         try:
@@ -487,15 +486,24 @@ async def _prepare_whole_song_peak(ctx: dispatch.JobContext, call: dict[str, Any
 
 
 async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, Any], *, deadline: float) -> dict[str, Any]:
-    from ...composer.peak_refinement import supports_whole_song_peak, verify_whole_song_peak
+    from ...composer.peak_refinement import (
+        WHOLE_SONG_COMMIT_SECONDS,
+        supports_whole_song_peak,
+        verify_whole_song_peak,
+        whole_song_commit_window,
+    )
 
     calls = pending["calls"]
-    if (not supports_whole_song_peak(ctx.manifest) or deadline - time.monotonic() < get_settings().composer_whole_song_render_seconds
-            or await _cancelled(ctx)):
+    trial = pending["whole_song_trial"]
+    window = whole_song_commit_window(trial)
+    if (await _cancelled(ctx) or not supports_whole_song_peak(ctx.manifest)
+            or deadline - time.monotonic() < window):
         text = "The master trim was not applied. The original mix is still in the project."
         return {"messages": _answer_calls(calls, {"ok": False, "applied": False, "message": text}),
                 "receipts": [], "stop": True, "result_text": text}
-    applied = await _apply(ctx, pending, confirmed=True)
+    verification_reserve = window - WHOLE_SONG_COMMIT_SECONDS
+    applied = await _apply(ctx, pending, confirmed=True, mutation_deadline=min(deadline - verification_reserve,
+                                                         time.monotonic() + WHOLE_SONG_COMMIT_SECONDS))
     if not applied["receipts"]:
         return {**applied, "stop": True, "result_text": "The approved master trim was not applied. The project may have changed while you reviewed it."}
     revision = applied.get("revision_after")
@@ -507,7 +515,7 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
     if revision:
         try:
             async with asyncio.timeout_at(deadline):
-                proof = await verify_whole_song_peak(ctx.bridge, pending["whole_song_trial"], revision, deadline=deadline)
+                proof = await verify_whole_song_peak(ctx.bridge, trial, revision, deadline=deadline)
         except (TimeoutError, BridgeError):
             # The durable receipt remains authoritative even if the read-only verification stops.
             pass
@@ -946,7 +954,7 @@ async def confirm(state: AgentState) -> dict[str, Any]:
     elif pending.get("whole_song_trial"):
         settings = get_settings()
         timeout = settings.agent_production_timeout_seconds if pending.get("production_peak") else settings.agent_turn_timeout_seconds
-        deadline = min(_cfg()["started"] + timeout, time.monotonic() + settings.composer_whole_song_render_seconds + 8.)
+        deadline = _cfg()["started"] + timeout
         applied = await _commit_whole_song_peak(ctx, pending, deadline=deadline)
     else:
         applied = await _apply(ctx, pending, confirmed=True)
@@ -1029,14 +1037,8 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
         payload["answer"] = resume_value
     if continuation is not None:
         payload["resume_production"] = continuation
-    from ...composer.peak_refinement import supports_whole_song_peak
-
-    if supports_whole_song_peak(ctx.manifest):
-        settings = get_settings()
-        ctx.meta["whole_song_selection_deadline"] = min(
-            _cfg()["started"] + settings.agent_production_timeout_seconds,
-            time.monotonic() + settings.composer_whole_song_refinement_seconds,
-        ) - settings.composer_whole_song_render_seconds
+    # The Goal graph opens the refinement window only after arrangement and mix.
+    ctx.meta["production_turn_deadline"] = _cfg()["started"] + get_settings().agent_production_timeout_seconds
     ctx.meta.pop("goal_verified_revision", None)
     goal_ctx = dataclasses.replace(ctx, payload=payload)
     return await _detached(invoke_goal(goal_ctx, resume_value=resume_value))
@@ -1275,7 +1277,8 @@ def _planned_command(kit: AgentTools, call: dict[str, Any]) -> dict[str, Any]:
     return {"name": "compose", "args": args}
 
 
-async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirmed: bool) -> dict[str, Any]:
+async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirmed: bool,
+                 mutation_deadline: float | None = None) -> dict[str, Any]:
     if await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
         skipped = {"ok": False, "error": "steered", "message": "The user updated the active request before this edit."}
         return {"messages": _answer_calls(prepared.get("calls") or [], skipped), "receipts": []}
@@ -1286,6 +1289,9 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
     ]
     await ctx.bridge.status("running", mode=ctx.mode, phase="execute", progress=0.7, message="Applying")
     calls = prepared.get("calls") or []
+    timeout = mutation_deadline - time.monotonic() if mutation_deadline is not None else None
+    if timeout is not None and timeout < 1.:
+        return {"messages": _answer_calls(calls, {"ok": False, "error": "verification_reserve"}), "receipts": []}
     try:
         result = await ctx.bridge.batch(
             commands,
@@ -1293,6 +1299,7 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
             expected_state_digest=prepared.get("digest") or None,
             batch_id=stable_id(ctx.run_id, f"agent:batch:{round_no}"),
             already_confirmed=confirmed,
+            **({"timeout_s": timeout} if timeout is not None else {}),
             **({"midi_refinement": prepared["midi_refinement"]} if "midi_refinement" in prepared else {}),
         )
     except BridgeError as exc:
@@ -1301,7 +1308,9 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
         failed = {"ok": False, "applied": False, "error": exc.code, "message": exc.message}
         return {"messages": _answer_calls(calls, failed), "receipts": []}
     if result.ok:
-        after = await _compact_now(ctx)
+        # A bounded commit verifies the receipt with the native readback next.
+        # A separate chat-context snapshot would consume its render reserve.
+        after = await _compact_now(ctx) if mutation_deadline is None else None
         payload: dict[str, Any] = {
             "ok": True,
             "applied": command_receipts([{"name": c.name, "command_id": c.command_id} for c in commands], list(result.receipts)),

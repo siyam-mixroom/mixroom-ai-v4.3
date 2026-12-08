@@ -62,7 +62,7 @@ void main() {
             switch (scenario) {
               'peak' || 'mix_scopes' || 'whole_song_peak' => 'peak_refinement',
               'phrase_refinement' => 'phrase_refinement',
-              'hosted_acceptance' when hostedCase == 'preserve' => 'midi_phrase_v21',
+              'hosted_acceptance' when const {'preserve', 'accompany'}.contains(hostedCase) => 'midi_phrase_v21',
               'hosted_acceptance' when hostedCase == 'bass_kick' => 'midi_bass_v21',
               'hosted_acceptance' when hostedCase == 'chord_voicing' => 'midi_chord_v21',
               _ when objectiveFixture || regressionFixture => scenario,
@@ -404,7 +404,7 @@ void main() {
             var buildApproved = false;
             while (!finished) {
               final waiting = editor.snapshot()['waiting_for_ai_choice'] == true;
-              if (waiting && !refinementCase && !buildApproved) {
+              if (waiting && !refinementCase && hostedCase != 'accompany' && !buildApproved) {
                 await editor.submit('Build it');
                 buildApproved = true;
                 if (hostedArm != 'v4_whole_song') return;
@@ -431,6 +431,24 @@ void main() {
             Directory('$hostedArtifacts/listening-evidence'),
             cancelled: () => false,
           ));
+        }
+        if (hostedCase == 'accompany') {
+          final after = editor.snapshot();
+          final before = (start['clips'] as List).cast<Map>();
+          final newClips = (after['clips'] as List).cast<Map>();
+          final ids = before.map((clip) => clip['clip_id']).toSet();
+          expect(newClips.where((clip) => ids.contains(clip['clip_id'])), before);
+          final generated = newClips.where((clip) => !ids.contains(clip['clip_id'])).single;
+          expect(generated['kind'], 'midi');
+          expect(generated['midi_notes'], isNotEmpty);
+          expect(after['tempo_bpm'], start['tempo_bpm']);
+          final existingRows = (start['rows'] as List).cast<Map>();
+          final rowIds = existingRows.map((row) => row['row_id']).toSet();
+          expect((after['rows'] as List).cast<Map>().where((row) => rowIds.contains(row['row_id'])), existingRows);
+          expect(rowIds, isNot(contains(generated['row_id'])));
+          await tester.runAsync(editor.undo);
+          expect(editor.snapshot()['clips'], before);
+          await tester.runAsync(() => recordHosted('undo', editor.snapshot()));
         }
         if (refinementCase) {
           final before = (start['clips'] as List).cast<Map>();

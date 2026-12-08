@@ -11,6 +11,7 @@ on:
       - "test/ai_agent_*_test.dart"
       - "test/ai_v3_*_test.dart"
       - "test/ai_chat_draft_while_thinking_contract_test.dart"
+      - "test/projects_cloud_multiselect_test.dart"
       - "docs/MIXROOM_DAW_USER_MANUAL_*.md"
       - "docs/engineering/**"
       - ".github/workflows/ai-agent-backend.yml"
@@ -24,6 +25,7 @@ on:
       - "test/ai_agent_*_test.dart"
       - "test/ai_v3_*_test.dart"
       - "test/ai_chat_draft_while_thinking_contract_test.dart"
+      - "test/projects_cloud_multiselect_test.dart"
       - "docs/MIXROOM_DAW_USER_MANUAL_*.md"
       - "docs/engineering/**"
       - ".github/workflows/ai-agent-backend.yml"
@@ -80,6 +82,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test --no-pub test/ai_agent_*_test.dart test/ai_v3_*_test.dart test/ai_chat_draft_while_thinking_contract_test.dart
+      - name: Verify cloud save and shared-project fixtures
+        run: flutter test --no-pub test/projects_cloud_multiselect_test.dart
 
   customer-knowledge:
     runs-on: ubuntu-latest
