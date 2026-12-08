@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     composer_provider: Literal["llm", "rules", "midi_llm", "hybrid"] = "llm"
     composer_midi_llm_enabled: bool = False
     composer_whole_song_peak_enabled: bool = False
+    composer_harmonic_refinement_enabled: bool = False
     composer_whole_song_peak_candidates: int = Field(default=2, ge=1, le=2)
     composer_whole_song_render_seconds: float = Field(default=45, ge=5, le=90)
     composer_whole_song_refinement_seconds: float = Field(default=155, ge=20, le=300)
