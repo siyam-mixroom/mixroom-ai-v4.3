@@ -91,21 +91,35 @@ class ProjectFileOperations {
   /// lock when a writer closes its descriptor or the process exits.
   static Future<T> exclusiveWrite<T>(
     Directory directory,
-    Future<T> Function() action,
-  ) => exclusive(directory, () async {
+    Future<T> Function() action, {
+    bool synchronousIo = false,
+  }) => exclusive(directory, () async {
+    FutureOr<bool> exists() =>
+        synchronousIo ? directory.existsSync() : directory.exists();
+    FutureOr<String> resolve() => synchronousIo
+        ? directory.resolveSymbolicLinksSync()
+        : directory.resolveSymbolicLinks();
     final canonical = p.normalize(
-      await directory.exists()
-          ? await directory.resolveSymbolicLinks()
-          : directory.absolute.path,
+      await exists() ? await resolve() : directory.absolute.path,
     );
     final pathKey = Platform.isWindows ? canonical.toLowerCase() : canonical;
     final digest = sha256.convert(utf8.encode(pathKey));
     final locks = Directory(
       p.join(Directory.systemTemp.path, 'mixroom-project-write-locks'),
     );
+    final file = File(p.join(locks.path, '$digest.lock'));
+    if (synchronousIo) {
+      locks.createSync(recursive: true);
+      final lock = file.openSync(mode: FileMode.append);
+      try {
+        lock.lockSync(FileLock.blockingExclusive);
+        return await action();
+      } finally {
+        lock.closeSync();
+      }
+    }
     await locks.create(recursive: true);
-    final lock = await File(p.join(locks.path, '$digest.lock'))
-        .open(mode: FileMode.append);
+    final lock = await file.open(mode: FileMode.append);
     try {
       await lock.lock(FileLock.blockingExclusive);
       return await action();
