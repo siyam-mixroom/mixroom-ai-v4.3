@@ -2,12 +2,14 @@
 # A disposable application with the repository's Flutter MIDI codec and JUCE plugin.
 set -euo pipefail
 
-if [[ $# -ne 2 || ! "$1" =~ ^(android|ios|macos|windows)$ ]]; then
-  echo "Usage: $0 android|ios|macos|windows <Flutter device ID>" >&2
+if [[ $# -lt 2 || $# -gt 3 || ! "$1" =~ ^(android|ios|macos|windows)$ ||
+      ! "${3:-codec}" =~ ^(codec|graph)$ ]]; then
+  echo "Usage: $0 android|ios|macos|windows <Flutter device ID> [codec|graph]" >&2
   exit 64
 fi
 platform="$1"
 device="$2"
+variant="${3:-codec}"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ "$platform" == windows ]]; then
   # A short path keeps the vendored JUCE include paths within MSVC limits.
@@ -51,6 +53,8 @@ dependencies:
   juce_audio_engine:
     path: '$plugin_path'
 dev_dependencies:
+  crypto: ^3.0.6
+  collection: ^1.19.1
   flutter_test:
     sdk: flutter
   integration_test:
@@ -63,8 +67,24 @@ if [[ "$platform" == android ]]; then
   mv "$gradle.fixture" "$gradle"
 fi
 
+if [[ "$platform" == ios && -n "${MIXROOM_IOS_ONNXRUNTIME_PODS:-}" ]]; then
+  # The production app's FFmpeg dependency needs a Rosetta simulator. This
+  # minimal fixture does not link FFmpeg, so use the simulator's native slice.
+  sed "/EXCLUDED_ARCHS\[sdk=iphonesimulator\*\].*'arm64'/d" \
+    "$repo/ios/Podfile" > "$app/ios/Podfile"
+fi
+
 cd "$app"
 "$flutter_bin" pub get
+if [[ "$variant" == graph ]]; then
+  python3 "$repo/tool/fixtures/write_synthetic_gm_bank.py" "$scratch/graph.sf2"
+  bank="$(base64 < "$scratch/graph.sf2" | tr -d '\r\n')"
+  cp "$repo/integration_test/general_midi_graph_native_test.dart" integration_test/
+  "$flutter_bin" test --no-pub --reporter expanded -d "$device" \
+    --dart-define=MIXROOM_TEST_GM_GRAPH_BANK="$bank" \
+    integration_test/general_midi_graph_native_test.dart
+  exit
+fi
 if [[ "$platform" == windows ]]; then
   "$flutter_bin" build windows --debug --no-pub \
     --target=integration_test/midi_codec_native_entrypoint.dart

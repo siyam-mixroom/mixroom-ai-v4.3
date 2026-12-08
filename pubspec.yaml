@@ -101,7 +101,6 @@ dependencies:
   connectivity_plus: ^6.1.5
   http: ^1.5.0
   image: ^4.5.4
-  image_gallery_saver: ^2.0.3
   material_symbols_icons: ^4.2874.0
   flutter_svg: ^2.2.3
   flutter_webrtc: ^1.2.1
