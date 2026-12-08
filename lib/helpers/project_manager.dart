@@ -921,7 +921,11 @@ class ProjectManager {
     Directory dir,
     Map<String, dynamic> json, {
     void Function()? requireWrite,
-  }) => ProjectFileOperations.exclusiveWrite(dir, () => _writeProjectJson(dir, json, requireWrite: requireWrite));
+  }) => ProjectFileOperations.exclusiveWrite(
+    dir,
+    () => _writeProjectJson(dir, json, requireWrite: requireWrite),
+    synchronousIo: _rootDirectoryOverrideForTesting != null,
+  );
 
   static Future<void> _writeProjectJson(
     Directory dir,

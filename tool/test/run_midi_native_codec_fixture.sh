@@ -78,8 +78,17 @@ cd "$app"
 "$flutter_bin" pub get
 if [[ "$variant" == graph ]]; then
   python3 "$repo/tool/fixtures/write_synthetic_gm_bank.py" "$scratch/graph.sf2"
-  bank="$(base64 < "$scratch/graph.sf2" | tr -d '\r\n')"
   cp "$repo/integration_test/general_midi_graph_native_test.dart" integration_test/
+  if [[ "$platform" == windows ]]; then
+    "$flutter_bin" build windows --debug --no-pub \
+      --target=integration_test/general_midi_graph_native_test.dart
+    powershell.exe -NoProfile -NonInteractive -File \
+      "$(cygpath -w "$repo/tool/test/run_midi_codec_windows_process.ps1")" \
+      -Application "$(cygpath -w "$app/build/windows/x64/runner/Debug/midi_bridge_fixture.exe")" \
+      -Mode graph -BankFile "$(cygpath -w "$scratch/graph.sf2")"
+    exit
+  fi
+  bank="$(base64 < "$scratch/graph.sf2" | tr -d '\r\n')"
   "$flutter_bin" test --no-pub --reporter expanded -d "$device" \
     --dart-define=MIXROOM_TEST_GM_GRAPH_BANK="$bank" \
     integration_test/general_midi_graph_native_test.dart

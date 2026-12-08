@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mixroom/core/privacy/privacy_preferences.dart';
 import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
@@ -25,7 +26,10 @@ Future<void> main() async {
     throw StateError('Use an isolated library created for the MIDI test app.');
   }
   ProjectManager.setRootDirectoryForTesting(root);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({
+    PrivacyPreferences.analyticsAndCrashDiagnosticsKey: false,
+    PrivacyPreferences.productEmailsKey: false,
+  });
   await DawOnboardingPrefs.markSeen('integration-user');
   await DawOnboardingPrefs.markSeen(null);
   unawaited(DesktopFileIngressService.init());
