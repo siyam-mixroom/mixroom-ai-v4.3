@@ -1130,8 +1130,9 @@ void JuceAudioEnginePlugin::HandleMethodCall(
     }
 
     if (method_call.method_name() == "play") {
-      CallOnMessageThreadSync([] { JuceEngine::get().play(); });
-      result->Success(flutter::EncodableValue());
+      const bool played =
+          CallOnMessageThreadSync([] { return JuceEngine::get().play(); });
+      result->Success(flutter::EncodableValue(played));
       return;
     }
 
@@ -1412,6 +1413,19 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       const bool supported = CallOnMessageThreadSync(
           [] { return JuceEngine::get().supportsLiveMidiClipPlayback(); });
       result->Success(flutter::EncodableValue(supported));
+      return;
+    }
+
+    if (method_call.method_name() == "playPreviewMidiNote") {
+      const int clip = FindInt(args, "clip", -1);
+      const int pitch = FindInt(args, "pitch", 60);
+      const float velocity = static_cast<float>(FindDouble(args, "velocity", 0.9));
+      const int duration_ms = FindInt(args, "durationMs", 220);
+      const bool played = CallOnMessageThreadSync([=] {
+        return JuceEngine::get().playPreviewMidiNote(
+            clip, pitch, velocity, duration_ms);
+      });
+      result->Success(flutter::EncodableValue(played));
       return;
     }
 

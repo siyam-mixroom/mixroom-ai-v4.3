@@ -66,7 +66,10 @@ Future<double> _maxPeak(Duration duration) async {
     for (final amplitude in (await JuceAudioEngine.getMasterMeterValues()).take(
       2,
     )) {
-      expect(amplitude.isFinite, isTrue);
+      _check(
+        amplitude.isFinite,
+        'The native meter returned a non-finite value',
+      );
       if (amplitude > peak) peak = amplitude;
     }
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -74,116 +77,173 @@ Future<double> _maxPeak(Duration duration) async {
   return peak;
 }
 
-void main() {
+void _check(bool condition, String message) {
+  if (!condition) throw StateError(message);
+}
+
+bool _hasAudiblePcm(Uint8List bytes) {
+  final data = ByteData.sublistView(bytes);
+  const dataTag = 0x64617461;
+  var offset = 12; // RIFF size and WAVE identifier precede the chunks.
+  while (offset + 8 <= bytes.length) {
+    final tag = data.getUint32(offset);
+    final size = data.getUint32(offset + 4, Endian.little);
+    final start = offset + 8;
+    final end = start + size;
+    if (end > bytes.length) return false;
+    if (tag == dataTag) {
+      for (var i = start; i + 1 < end; i += 2) {
+        if (data.getInt16(i, Endian.little).abs() > 32) return true;
+      }
+      return false;
+    }
+    offset = end + size % 2;
+  }
+  return false;
+}
+
+Future<void> _exerciseNativeGraph({void Function(String)? progress}) async {
+  final bankFile = Platform.environment['MIXROOM_MIDI_GRAPH_BANK_FILE'];
+  _check(
+    bankFile != null || _encodedBank.isNotEmpty,
+    'The synthetic SF2 fixture is required',
+  );
+  final scratch = await Directory.systemTemp.createTemp('mixroom-gm-graph');
+  final bank = File('${scratch.path}/realtime.sf2');
+  try {
+    final bytes = bankFile == null
+        ? base64Decode(_encodedBank)
+        : await File(bankFile).readAsBytes();
+    await bank.writeAsBytes(bytes, flush: true);
+    final digest = sha256.convert(bytes).toString();
+    final v2 = Platform.isAndroid || Platform.isIOS;
+    progress?.call('initialising the native engine');
+    _check(
+      await JuceAudioEngine.initialiseForImplementation(
+        v2 ? BluetoothImplementationV2.v2 : BluetoothImplementationV2.legacy,
+      ),
+      'The JUCE engine did not initialise',
+    );
+    final row = await JuceAudioEngine.addRow('General MIDI QA');
+    _check(row >= 0, 'The native graph did not create a row');
+    Future<bool> load(Uint8List events) => JuceAudioEngine.loadMidiClip(
+      0,
+      row,
+      instrumentId: 'mixroom.basic_synth',
+      instrumentName: 'Basic Synth',
+      // The fallback has no notes. Audibility requires the native schedule.
+      notes: const [],
+      params: const {},
+      sourceTempoBpm: 120,
+      lengthSec: 2,
+      generalMidi: (events: events, bankPath: bank.path, bankKey: digest),
+    );
+
+    progress?.call('loading the native General MIDI clip');
+    _check(!await load(Uint8List.fromList([0xff])), 'Accepted invalid MIDI');
+    _check(await load(_events), 'The native General MIDI clip did not load');
+    if (v2) {
+      _check(
+        await JuceAudioEngine.validatePlaybackV2(),
+        'Invalid v2 audio route',
+      );
+      _check(
+        await JuceAudioEngine.preparePlaybackGraph(reason: 'nativeMidiQa'),
+        'The v2 audio graph did not prepare',
+      );
+    }
+    await JuceAudioEngine.setMasterMeterEnabled(true);
+    _check(
+      await _maxPeak(const Duration(milliseconds: 150)) < .001,
+      'The native graph sounded before playback',
+    );
+    progress?.call('starting playback on the native output device');
+    _check(await JuceAudioEngine.play(), 'No usable native playback route');
+    await JuceAudioEngine.setLoopRegion(
+      enabled: true,
+      startSeconds: .2,
+      endSeconds: .8,
+    );
+    await JuceAudioEngine.seekTransport(.35);
+    final playback = await _maxPeak(const Duration(milliseconds: 900));
+    _check(playback > .001, 'The General MIDI clip was silent during playback');
+    final position = await JuceAudioEngine.getTransportSeconds();
+    _check(position >= .17 && position <= .83, 'Transport escaped the loop');
+    await JuceAudioEngine.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    _check(
+      await _maxPeak(const Duration(milliseconds: 120)) < .001,
+      'The clip continued sounding after pause',
+    );
+
+    progress?.call('auditioning and releasing a General MIDI note');
+    _check(
+      await JuceAudioEngine.playPreviewMidiNote(
+        0,
+        pitch: 76,
+        velocity: .8,
+        durationMs: 200,
+      ),
+      'The plugin rejected General MIDI audition',
+    );
+    final audition = await _maxPeak(const Duration(milliseconds: 300));
+    _check(audition > .001, 'General MIDI audition was silent');
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    _check(
+      await _maxPeak(const Duration(milliseconds: 120)) < .001,
+      'The audition note remained audible after release',
+    );
+
+    progress?.call('exporting and inspecting the native WAV');
+    final output = File('${scratch.path}/mix.wav');
+    _check(
+      await JuceAudioEngine.exportMix(
+            output.path,
+            wavBitDepth: 16,
+            wavDithering: false,
+          ) ==
+          output.path,
+      'The native graph did not export the mix',
+    );
+    _check(
+      _hasAudiblePcm(await output.readAsBytes()),
+      'The native WAV did not contain audible PCM',
+    );
+    debugPrint(
+      'Native GM graph ${Platform.operatingSystem}: playback=$playback audition=$audition',
+    );
+  } finally {
+    await JuceAudioEngine.shutdown();
+    await scratch.delete(recursive: true);
+  }
+}
+
+Future<void> main() async {
+  final proof = Platform.environment['MIXROOM_MIDI_GRAPH_PROOF'];
+  if (proof != null && Platform.isWindows) {
+    // Use a real Windows Flutter runner even when its debug service cannot
+    // attach in CI. The exact native assertions also run through the test host.
+    WidgetsFlutterBinding.ensureInitialized();
+    runApp(const SizedBox.shrink());
+    try {
+      final stage = File('$proof.stage');
+      stage.writeAsStringSync('Flutter entrypoint started', flush: true);
+      await WidgetsBinding.instance.endOfFrame;
+      await _exerciseNativeGraph(
+        progress: (step) => stage.writeAsStringSync(step, flush: true),
+      );
+      await File(proof).writeAsString('native-midi-graph:windows', flush: true);
+      exit(0);
+    } catch (error, stack) {
+      stderr.writeln('$error\n$stack');
+      exit(1);
+    }
+  }
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('the native JUCE graph plays, seeks and auditions a GM clip', (
     tester,
   ) async {
-    expect(
-      _encodedBank,
-      isNotEmpty,
-      reason: 'Pass the synthetic SF2 as base64',
-    );
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(() async {
-      final scratch = await Directory.systemTemp.createTemp('mixroom-gm-graph');
-      final bank = File('${scratch.path}/realtime.sf2');
-      final bytes = base64Decode(_encodedBank);
-      await bank.writeAsBytes(bytes, flush: true);
-      final digest = sha256.convert(bytes).toString();
-      try {
-        final v2 = Platform.isAndroid || Platform.isIOS;
-        expect(
-          await JuceAudioEngine.initialiseForImplementation(
-            v2
-                ? BluetoothImplementationV2.v2
-                : BluetoothImplementationV2.legacy,
-          ),
-          isTrue,
-        );
-        final row = await JuceAudioEngine.addRow('General MIDI QA');
-        expect(row, greaterThanOrEqualTo(0));
-        Future<bool> load(Uint8List events) => JuceAudioEngine.loadMidiClip(
-          0,
-          row,
-          instrumentId: 'mixroom.basic_synth',
-          instrumentName: 'Basic Synth',
-          // The fallback has no notes. Audibility requires the native schedule.
-          notes: const [],
-          params: const {},
-          sourceTempoBpm: 120,
-          lengthSec: 2,
-          generalMidi: (events: events, bankPath: bank.path, bankKey: digest),
-        );
-
-        expect(await load(Uint8List.fromList([0xff])), isFalse);
-        expect(await load(_events), isTrue);
-        if (v2) {
-          expect(await JuceAudioEngine.validatePlaybackV2(), isTrue);
-          expect(
-            await JuceAudioEngine.preparePlaybackGraph(reason: 'nativeMidiQa'),
-            isTrue,
-          );
-        }
-        await JuceAudioEngine.setMasterMeterEnabled(true);
-        expect(
-          await _maxPeak(const Duration(milliseconds: 150)),
-          lessThan(.001),
-        );
-        expect(await JuceAudioEngine.play(), isTrue);
-        await JuceAudioEngine.setLoopRegion(
-          enabled: true,
-          startSeconds: .2,
-          endSeconds: .8,
-        );
-        await JuceAudioEngine.seekTransport(.35);
-        final playback = await _maxPeak(const Duration(milliseconds: 900));
-        expect(playback, greaterThan(.001));
-        expect(
-          await JuceAudioEngine.getTransportSeconds(),
-          inInclusiveRange(.17, .83),
-        );
-        await JuceAudioEngine.pause();
-        await Future<void>.delayed(const Duration(milliseconds: 450));
-        expect(
-          await _maxPeak(const Duration(milliseconds: 120)),
-          lessThan(.001),
-        );
-
-        expect(
-          await JuceAudioEngine.playPreviewMidiNote(
-            0,
-            pitch: 76,
-            velocity: .8,
-            durationMs: 200,
-          ),
-          isTrue,
-        );
-        final audition = await _maxPeak(const Duration(milliseconds: 300));
-        expect(audition, greaterThan(.001));
-        await Future<void>.delayed(const Duration(milliseconds: 450));
-        expect(
-          await _maxPeak(const Duration(milliseconds: 120)),
-          lessThan(.001),
-        );
-
-        final output = File('${scratch.path}/mix.wav');
-        expect(
-          await JuceAudioEngine.exportMix(output.path, wavBitDepth: 16),
-          output.path,
-        );
-        // Confirm nonzero PCM beyond the container header.
-        expect(
-          (await output.readAsBytes()).skip(128).any((byte) => byte != 0),
-          isTrue,
-        );
-        debugPrint(
-          'Native GM graph ${Platform.operatingSystem}: playback=$playback audition=$audition',
-        );
-      } finally {
-        await JuceAudioEngine.shutdown();
-        await scratch.delete(recursive: true);
-      }
-    });
+    await tester.runAsync(_exerciseNativeGraph);
   });
 }
