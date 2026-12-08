@@ -1053,6 +1053,17 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       return;
     }
 
+    if (method_call.method_name() == "getEngineDiagnostics") {
+      auto diagnostics = CallOnMessageThreadSync(
+          [] { return JuceEngine::get().getEngineDiagnostics(); });
+      auto object = std::make_unique<juce::DynamicObject>();
+      for (int i = 0; i < diagnostics.size(); ++i) {
+        object->setProperty(diagnostics.getName(i), diagnostics.getValueAt(i));
+      }
+      result->Success(JuceVarToEncodable(juce::var(object.release())));
+      return;
+    }
+
     if (method_call.method_name() == "shutdown") {
       CallOnMessageThreadSync([] { JuceEngine::get().shutdownEngine(); });
       result->Success(flutter::EncodableValue());

@@ -124,6 +124,18 @@ Future<void> _exerciseNativeGraph({void Function(String)? progress}) async {
       ),
       'The JUCE engine did not initialise',
     );
+    if (Platform.isWindows) {
+      final route = await JuceAudioEngine.getEngineDiagnostics();
+      _check(
+        route.outputChannelCount > 0 && route.sampleRate > 1000,
+        'Windows has no usable JUCE playback route '
+        '(${route.outputChannelCount} output channels, ${route.sampleRate} Hz)',
+      );
+      debugPrint(
+        'Windows output ${route.outputDeviceName}, ${route.sampleRate} Hz, '
+        '${route.bufferSize} frames',
+      );
+    }
     final row = await JuceAudioEngine.addRow('General MIDI QA');
     _check(row >= 0, 'The native graph did not create a row');
     Future<bool> load(Uint8List events) => JuceAudioEngine.loadMidiClip(
