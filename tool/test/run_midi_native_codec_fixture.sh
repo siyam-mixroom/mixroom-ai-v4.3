@@ -91,6 +91,7 @@ if [[ "$variant" == graph ]]; then
   bank="$(base64 < "$scratch/graph.sf2" | tr -d '\r\n')"
   "$flutter_bin" test --no-pub --reporter expanded -d "$device" \
     --dart-define=MIXROOM_TEST_GM_GRAPH_BANK="$bank" \
+    --dart-define=MIXROOM_TEST_GM_IOS_LEGACY="${MIXROOM_TEST_GM_IOS_LEGACY:-false}" \
     integration_test/general_midi_graph_native_test.dart
   exit
 fi
