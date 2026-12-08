@@ -27,8 +27,10 @@ for path in ai/ai_gain_units.dart helpers/standard_midi_file.dart \
   helpers/midi_performance.dart models/models.dart models/project_comment_clip_source.dart; do
   sed 's/package:mixroom\//package:midi_bridge_fixture\//g' "$repo/lib/$path" > "$app/lib/$path"
 done
-sed 's/package:mixroom\//package:midi_bridge_fixture\//g' \
-  "$repo/integration_test/midi_codec_native_test.dart" > "$app/integration_test/midi_codec_native_test.dart"
+for file in midi_codec_native_test.dart midi_codec_native_checks.dart midi_codec_native_entrypoint.dart; do
+  sed 's/package:mixroom\//package:midi_bridge_fixture\//g' \
+    "$repo/integration_test/$file" > "$app/integration_test/$file"
+done
 
 plugin_path=juce_audio_engine
 if [[ "$platform" == windows ]]; then
@@ -63,5 +65,13 @@ fi
 
 cd "$app"
 "$flutter_bin" pub get
+if [[ "$platform" == windows ]]; then
+  "$flutter_bin" build windows --debug --no-pub \
+    --target=integration_test/midi_codec_native_entrypoint.dart
+  powershell.exe -NoProfile -NonInteractive -File \
+    "$(cygpath -w "$repo/tool/test/run_midi_codec_windows_process.ps1")" \
+    -Application "$(cygpath -w "$app/build/windows/x64/runner/Debug/midi_bridge_fixture.exe")"
+  exit
+fi
 "$flutter_bin" test --no-pub --reporter expanded -d "$device" \
   integration_test/midi_codec_native_test.dart

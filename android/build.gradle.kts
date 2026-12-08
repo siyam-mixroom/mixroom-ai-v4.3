@@ -15,6 +15,16 @@ rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
+
+    if (name == "better_player") {
+        pluginManager.withPlugin("com.android.library") {
+            val library = extensions.getByType(LibraryExtension::class.java)
+            // Version 0.0.84 declares this package only in its legacy manifest.
+            if (library.namespace == null) {
+                library.namespace = "com.jhomlala.better_player"
+            }
+        }
+    }
 }
 subprojects {
     afterEvaluate {
