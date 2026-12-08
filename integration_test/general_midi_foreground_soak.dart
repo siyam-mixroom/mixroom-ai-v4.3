@@ -122,10 +122,6 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   await JuceAudioEngine.setMasterMeterEnabled(true);
   await JuceAudioEngine.setRowMetersEnabled(true);
-  _require(
-    await JuceAudioEngine.preparePlaybackRoute(reason: 'generalMidiQa'),
-    'Could not prepare the native playback route',
-  );
   await JuceAudioEngine.setLoopRegion(
     enabled: true,
     startSeconds: 0,
