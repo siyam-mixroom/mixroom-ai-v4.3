@@ -1202,6 +1202,40 @@ async def test_compose_selected_groove_and_unknown_reference(world):
     assert daw.project.clips["clip_drums_1"].notes == before
 
 
+@pytest.mark.parametrize("problem", [None, "stale", "deleted", "scope", "expired", "write_source"])
+async def test_typed_midi_reference_remains_read_only_and_revision_bound(world, problem):
+    daw, _, open_bridge, _ = world
+    source = daw.project.clips["clip_drums_1"]
+    original = list(source.notes)
+    args = {"role": "bass", "new_row_name": "Companion", "brief": "Complement the attached MIDI",
+            "length_bars": 1, "selected_reference": "lock_to_groove"}
+    if problem == "write_source":
+        args["clip_id"] = source.clip_id
+    model = Scripted([tool_call("compose", args, "attached"), AIMessage(content="Done.")])
+    job = make_ctx(await open_bridge("bound-reference"), daw, model, "bound-reference", MemorySaver())
+    job.payload["selection"] = {"clip_ids": ["different_selection"],
+        "reference_revision": "old" if problem == "stale" else daw.project.state_digest(),
+        "reference_expires_at_ms": 0 if problem == "expired" else int(time.time() * 1000) + 60_000,
+        "references": [{"clip_id": "deleted" if problem == "deleted" else "clip_drums_1",
+                        "project_id": "different_project" if problem == "scope" else job.project_id,
+                        "fingerprint": "b" * 64, "role": "drums", "read_only": True,
+                        "range": {"start_beat": 0., "end_beat": 4.}}]}
+    seen = []
+
+    def writer(brief, errors):
+        assert not errors
+        part = next(item for item in brief["musical_context"]["parts"] if item["clip_id"] == "clip_drums_1")
+        assert part["role"] == "drums"
+        seen.append(part)
+        return {**_spec(brief, errors), "notation": {"kind": "line", "line": {"tokens": "A2/4 r/4 E2/4 r/4"}}}
+
+    job.meta["spec_writer"] = writer
+    result = await run_agent(job)
+    assert bool(result.receipts) is (problem is None)
+    assert bool(seen) is (problem is None)
+    assert source.notes == original
+
+
 async def test_evaluate_midi_is_read_only_and_limits_measurement_to_requested_window(world):
     daw, frames, open_bridge, _ = world
     original = daw.project.state_digest()

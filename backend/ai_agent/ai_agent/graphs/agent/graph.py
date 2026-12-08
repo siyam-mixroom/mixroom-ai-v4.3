@@ -246,7 +246,10 @@ async def _steering(ctx: dispatch.JobContext, seen: list[str], *, close: bool = 
 async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool, pending_plan: bool,
                     prompt_sections: dict[str, int]) -> Any:
     ctx: dispatch.JobContext = cfg["ctx"]
-    tools = cfg["kit"].tools
+    kit = cfg["kit"]
+    tools = kit.tools
+    if (ctx.payload.get("selection") or {}).get("references"):
+        tools = [tool for tool in tools if kit.kind_of(tool.name) == "read" or tool.name == COMPOSE]
     model = cfg.get("chat_model")
     if model is not None:
         bound = model.bind_tools(tools) if hasattr(model, "bind_tools") else model
@@ -317,6 +320,13 @@ async def tools(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The same actions were requested repeatedly without enough progress."})
     update: dict[str, Any] = {"tool_rounds": rounds, "tool_operations": operations, "previous_calls": fingerprint,
                               "repeated_calls": repeats, "phase": "tools", "pending": None}
+    if (ctx.payload.get("selection") or {}).get("references"):
+        compose = [call for call in calls if call["name"] == COMPOSE]
+        if (any(kit.kind_of(call["name"]) != "read" and call["name"] != COMPOSE for call in calls)
+                or len(compose) > 1 or (compose and state.get("receipts"))):
+            refused = {"ok": False, "error": "read_only_midi_references",
+                       "message": "Attached references allow one complementary part on a new track."}
+            return {**update, "messages": _answer_calls(calls, refused)}
     if first := next((call for call in calls if call["name"] == RESUME_PRODUCTION), None):
         record = state.get("production_record") or {}
         if (len(calls) != 1 or not record or state.get("plan_pending") or int(state.get("productions") or 0) > 0
@@ -1192,6 +1202,22 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
             "would delete notes you haven't seen. Use a clip-wide transformation supported by the editor, or keep the edit to the verified parts."
         ), "code": "incomplete_source"}}
     full = await ctx.bridge.snapshot("essential")
+    selection = ctx.payload.get("selection") or {}
+    if selection.get("references"):
+        from ...composer.context import bound_midi_references
+
+        try:
+            references = bound_midi_references(selection, ctx.project_id, full)
+            if (len(planned) != 1 or planned[0]["name"] != "compose" or planned[0]["args"].get("clip_id")
+                    or (planned[0]["args"].get("destination") or {}).get("row_id") is not None):
+                raise ValueError("Attached references allow one complementary part on a new track.")
+        except ValueError as exc:
+            return {"error": {"ok": False, "applied": False, "code": "invalid_reference", "message": str(exc)}}
+        args = planned[0]["args"]
+        args["reference_clip_ids"] = [reference["clip_id"] for reference in references]
+        args["start_beat"] = references[0]["range"]["start_beat"]
+        args.pop("selected_reference", None)
+        args.pop("relationships", None)
     try:
         batch = CommandBatch.from_commands(planned, reason=said[:800] or "AI changes")
     except ValueError as exc:
