@@ -8,8 +8,6 @@ PODS:
     - HLSCachingReverseProxyServer
     - PINCache
   - Cache (6.0.0)
-  - easy_video_editor (0.0.5):
-    - Flutter
   - ffmpeg_kit_flutter_new_full (7.1.1):
     - ffmpeg_kit_flutter_new_full/full (= 7.1.1)
     - Flutter
@@ -74,7 +72,6 @@ PODS:
 DEPENDENCIES:
   - audio_waveforms (from `.symlinks/plugins/audio_waveforms/ios`)
   - better_player (from `.symlinks/plugins/better_player/ios`)
-  - easy_video_editor (from `.symlinks/plugins/easy_video_editor/ios`)
   - ffmpeg_kit_flutter_new_full (from `.symlinks/plugins/ffmpeg_kit_flutter_new_full/ios`)
   - Flutter (from `Flutter`)
   - flutter_file_dialog (from `.symlinks/plugins/flutter_file_dialog/ios`)
@@ -104,8 +101,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/audio_waveforms/ios"
   better_player:
     :path: ".symlinks/plugins/better_player/ios"
-  easy_video_editor:
-    :path: ".symlinks/plugins/easy_video_editor/ios"
   ffmpeg_kit_flutter_new_full:
     :path: ".symlinks/plugins/ffmpeg_kit_flutter_new_full/ios"
   Flutter:
@@ -133,7 +128,6 @@ SPEC CHECKSUMS:
   audio_waveforms: a6dde7fe7c0ea05f06ffbdb0f7c1b2b2ba6cedcf
   better_player: 472a1f3471b8991bde82327c91498b0f7934245d
   Cache: 4ca7e00363fca5455f26534e5607634c820ffc2d
-  easy_video_editor: 3b4b38c40be7344935f79698115ee36077df8a57
   ffmpeg_kit_flutter_new_full: 409b012eb2c900b377f6c904bea43f6572daa9e6
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
   flutter_file_dialog: ca8d7fbd1772d4f0c2777b4ab20a7787ef4e7dd8
