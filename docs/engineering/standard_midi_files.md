@@ -78,6 +78,16 @@ In the opted-in MIDI library, **Source controls**, **Track with source controls*
 
 Left trim restores the applicable source channel setup. Right trim ends the selected channel's voices. Splits and copies use a reference to the original immutable source lane and keep their own note identities. The exporter allocates independent output channels to prevent controls in one clip from cutting voices in another. The MIDI 1.0 channel budget, independent drum-channel collisions and ambiguous repeated-pitch release order can require a smaller selection. The original-file choice is available for captured inputs up to 64 KiB.
 
+Prepared playback and edited export share a frame-ordered lane projection.
+At the same frame, existing key releases precede source controls and new
+attacks. All Sound Off ends existing notes. All Notes Off releases the keys
+and keeps sounding pedal-held notes until the damper lifts. Subsequent notes
+of the same pitch retain their own releases. A trimmed export restores the
+program in use at each held note's original attack, then restores the current
+program. Percussion attacks before the trim are left out, as they are on a
+playback seek. The original-file choice preserves the original byte ordering
+when it is available. [Shared lane projection](../../lib/helpers/midi_performance_channel.dart)
+
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
 
 ```sh
