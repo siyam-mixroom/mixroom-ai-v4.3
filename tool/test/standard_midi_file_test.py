@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,15 +103,24 @@ class StandardMidiFileTest(unittest.TestCase):
         source = Path(directory.name, "smf.cpp")
         source.write_text(HOST_SOURCE)
         cls.host = Path(directory.name, "smf")
+        compiler = [os.environ.get("CXX", "g++")]
+        link = ["-pthread", "-ldl"]
+        if sys.platform == "darwin":
+            compiler = ["xcrun", "clang++", "-x", "objective-c++"]
+            link = [
+                flag for framework in ("Foundation", "AppKit", "IOKit", "Security",
+                                       "AudioToolbox", "CoreAudio", "Accelerate")
+                for flag in ("-framework", framework)
+            ]
         subprocess.run(
             [
-                os.environ.get("CXX", "g++"), "-std=c++17", "-O1",
+                *compiler, "-std=c++17", "-O1", "-DNDEBUG",
                 "-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_USE_CURL=0",
                 "-I", str(MODULES), "-I", str(CODEC), str(source),
                 str(MODULES / "juce_audio_basics/juce_audio_basics.cpp"),
                 str(MODULES / "juce_core/juce_core.cpp"),
                 str(MODULES / "juce_core/juce_core_CompilationTime.cpp"),
-                "-pthread", "-ldl", "-o", str(cls.host),
+                *link, "-o", str(cls.host),
             ],
             check=True,
         )
