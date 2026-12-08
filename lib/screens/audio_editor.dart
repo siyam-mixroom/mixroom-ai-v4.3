@@ -49482,6 +49482,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         clip.engineClipId >= 0 ? clip.engineClipId : idx,
                       ),
                       clip: clip,
+                      playbackInstrumentLabel: _macMidiPlaybackLabel(clip),
                       initialTab: _pianoRollRequestedTab,
                       tabRequestRevision: _pianoRollTabRequestRevision,
                       availableInstruments: _instrumentCatalogForCurrentPlan(
@@ -99363,6 +99364,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                       : idx,
                                                 ),
                                                 clip: clip,
+                                                playbackInstrumentLabel:
+                                                    _macMidiPlaybackLabel(clip),
                                                 initialTab:
                                                     _pianoRollRequestedTab,
                                                 tabRequestRevision:

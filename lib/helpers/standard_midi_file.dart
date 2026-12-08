@@ -106,18 +106,7 @@ class MidiFilePart {
   final MidiInitialMix? initialMix;
   final List<MidiNote> notes;
 
-  String get requestedSound => channel == 10
-      ? 'General MIDI drums'
-      : switch (program) {
-          0 => 'Acoustic Grand Piano',
-          8 => 'Celesta',
-          9 => 'Glockenspiel',
-          32 => 'Acoustic Bass',
-          45 => 'Pizzicato Strings',
-          48 => 'String Ensemble',
-          final int value => 'GM program ${value + 1}',
-          null => 'Default General MIDI piano',
-        };
+  String get requestedSound => generalMidiSoundName(channel, program);
 
   String? get exactBundledInstrument => channel == 10
       ? null
@@ -199,6 +188,19 @@ class MidiFilePreview {
   int get musicalTrackCount =>
       parts.map((part) => part.sourceTrack).toSet().length;
 }
+
+String generalMidiSoundName(int channel, int? program) => channel == 10
+    ? 'General MIDI drums'
+    : switch (program) {
+        0 => 'Acoustic Grand Piano',
+        8 => 'Celesta',
+        9 => 'Glockenspiel',
+        32 => 'Acoustic Bass',
+        45 => 'Pizzicato Strings',
+        48 => 'String Ensemble',
+        final int value => 'GM program ${value + 1}',
+        null => 'Default General MIDI piano',
+      };
 
 Future<MidiFilePreview> readStandardMidiFile(
   String path, {

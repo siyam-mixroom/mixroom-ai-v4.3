@@ -28,8 +28,9 @@ open -n -a "/path/to/isolated-Mixroom.app" --env "MIXROOM_MANUAL_MIDI_LIBRARY=$l
    instrument path.
 2. Play, seek to the middle of a held note and loop a range with sustained
    notes. Pause and listen for a hanging note. Open a MIDI clip in the piano
-   roll, audition a key, and edit a note's pitch, velocity, position and end.
-   Play after each edit and undo it individually.
+   roll. Check the header for the source program or named Mixroom fallback.
+   Audition a key and edit a note's pitch, velocity, position and end. Play
+   after each edit and undo it individually.
 3. Move a clip off beat zero, shorten both ends, split it, duplicate a clip and
    duplicate its track. Select a clip and use **⌘C** and **⌘V**. Delete a note,
    a clip and a track in turn. Undo and redo each operation. Original and

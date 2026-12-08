@@ -413,6 +413,34 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           ? null
           : clip.clipId);
 
+  String? _macMidiPlaybackLabel(AudioTrack clip) {
+    if (!Platform.isMacOS) return null;
+    final sourceId = clip.midiPerformanceSourceClipId ?? clip.clipId;
+    final binding = _archivedMidiPerformanceForClip(sourceId)?.clips
+        .where((entry) => entry.clipId == sourceId)
+        .firstOrNull;
+    if (binding == null || binding.fallbackInstrumentId != clip.instrumentId) {
+      return null;
+    }
+    if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) {
+      return L10n.translateWithParams(
+        context,
+        'General MIDI playback · {sound}',
+        {
+          'sound': L10n.translate(
+            context,
+            generalMidiSoundName(binding.channel, binding.program),
+          ),
+        },
+      );
+    }
+    return L10n.translateWithParams(
+      context,
+      'Mixroom fallback · {instrument}',
+      {'instrument': _instrumentNameFromId(clip.instrumentId)},
+    );
+  }
+
   bool _midiClipKeepsFileTiming(AudioTrack clip) =>
       _archivedMidiPerformanceForClip(
         clip.midiPerformanceSourceClipId ?? clip.clipId,
