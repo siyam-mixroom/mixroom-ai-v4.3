@@ -189,6 +189,11 @@ void main() {
     final reference = fixtureName == 'reference_import';
     final sourceClock = fixtureName == 'performance_source_clock';
     final privateSource = fixtureName == 'private_general_midi';
+    final selectGeneralMidi =
+        testPerformance &&
+        (sourceClock ||
+            privateSource ||
+            fixtureName == 'mixed_small_selected_row');
     testWidgets(
       reference
           ? 'import as AI reference stages the selected MIDI and sends nothing'
@@ -751,6 +756,19 @@ void main() {
           await tester.tap(timing);
           await tester.pump();
         }
+        if (testPerformance) {
+          final generalMidi = find.widgetWithText(
+            CheckboxListTile,
+            'Use General MIDI instruments',
+          );
+          await tester.ensureVisible(generalMidi);
+          expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
+          if (selectGeneralMidi) {
+            await tester.tap(generalMidi);
+            await tester.pump();
+            expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+          }
+        }
         if (privateSource) {
           final source = await readStandardMidiFile(input.path);
           expect(source.parts, hasLength(7));
@@ -822,7 +840,7 @@ void main() {
         expect((imported['clips'] as List).take(existing.length), existing);
         final bpm = baseline['tempo_bpm'] as num;
         final expectedOffset = 4 * 60000 / bpm;
-        final source = testPerformance
+        final source = selectGeneralMidi
             ? await readStandardMidiFile(input.path, includePerformance: true)
             : null;
         final performance = source?.performance;
@@ -901,7 +919,7 @@ void main() {
           }
         }
 
-        if (testTimeline && expectFallback) {
+        if (testTimeline && expectFallback && selectGeneralMidi) {
           expect(imported['prepared_midi_clips'], isEmpty);
           await waitForSave(
             (state) => state[MidiPerformanceImport.projectKey] is List,
@@ -1177,14 +1195,14 @@ void main() {
           return;
         }
 
-        final initialSave = testPerformance
+        final initialSave = selectGeneralMidi
             ? await waitForSave(
                 (state) => state[MidiPerformanceImport.projectKey] is List,
               )
             : null;
         await controller.undo();
         expect(controller.snapshot()['clips'], existing);
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           await waitForSave(
             (state) => !state.containsKey(MidiPerformanceImport.projectKey),
           );
@@ -1198,7 +1216,7 @@ void main() {
               existing.length + parts.length,
         );
         final archived = saved[MidiPerformanceImport.projectKey];
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           expect(archived, initialSave![MidiPerformanceImport.projectKey]);
           final stored = MidiPerformanceImport.tryRead(
             (archived as List).single,
@@ -1249,7 +1267,7 @@ void main() {
           existing.length + parts.length,
         );
 
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           await reopened.undo();
           expect(reopened.snapshot()['clips'], existing);
           await waitForSave(

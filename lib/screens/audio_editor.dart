@@ -12793,16 +12793,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             includePerformance: performance,
             includeOriginal: performance,
           );
-          await _applyMidiFileImport(preview, (
-            partIndices: [for (var i = 0; i < preview.parts.length; i++) i],
-            destinationRowId: null,
-            startBeat: 0,
-            adoptTempo: false,
-            keepFileTiming: performance,
-            prepareAiReference: false,
-            useGeneralMidiPlayback: false,
-            instrumentOverrides: const <int, String>{},
-          ), preview.parts.map(_midiImportInstrument).toList());
+          final bank = performance ? await _refreshMidiCreationBank() : null;
+          await _applyMidiFileImport(
+            preview,
+            (
+              partIndices: [for (var i = 0; i < preview.parts.length; i++) i],
+              destinationRowId: null,
+              startBeat: 0,
+              adoptTempo: false,
+              keepFileTiming: performance,
+              prepareAiReference: false,
+              useGeneralMidiPlayback: performance,
+              instrumentOverrides: const <int, String>{},
+            ),
+            preview.parts.map(_midiImportInstrument).toList(),
+            creationBank: bank,
+          );
         } else if (action == 'show_midi_import_for_verification' &&
             _inMidiPerformanceTestLibrary &&
             path != null) {
