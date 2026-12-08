@@ -142,6 +142,7 @@ class _MidiTestPicker extends FilePicker {
     bool lockParentWindow = false,
   }) async {
     expect(allowedExtensions, midiFileExtensions);
+    debugPrint('MIDI test reached the save picker for $fileName.');
     return output;
   }
 }
@@ -1092,10 +1093,19 @@ void main() {
           final midi = File(p.join(directory.path, 'edited-performance.mid'));
           picker.output = midi.path;
           await tester.tap(sourceControls.hitTestable().last);
-          await _waitFor(
-            tester,
-            () => midi.existsSync() && midi.lengthSync() > 14,
+          final exportErrors = find.textContaining(
+            RegExp(
+              'Could not save the MIDI file|cannot be reproduced|'
+              'unsupported for edited performance|overlap|selection exceeds|'
+              'MIDI export has too many|MIDI performance is unavailable',
+            ),
           );
+          await _waitFor(tester, () {
+            for (final message in tester.widgetList<Text>(exportErrors)) {
+              fail('The clip export reported: ${message.data}');
+            }
+            return midi.existsSync() && midi.lengthSync() > 14;
+          });
           final exported = await readStandardMidiFile(
             midi.path,
             includePerformance: true,
