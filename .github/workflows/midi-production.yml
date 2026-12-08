@@ -20,6 +20,7 @@ on:
       - 'test/**midi*'
       - 'integration_test/**midi*'
       - 'tool/test/**midi*'
+      - 'tool/check_midi_release_assets.dart'
       - 'tool/fixtures/write_synthetic_gm_bank.py'
       - 'android/build.gradle.kts'
       - 'ios/Podfile'
@@ -68,6 +69,10 @@ jobs:
           python tool/test/verify_edited_midi_export.py "$MIXROOM_MIDI_EXPORT_EVIDENCE"
       - name: Exercise the conditional flags writer with a simulated table
         run: python -m unittest discover -s backend/app_api/tests -p test_feature_flags.py -v
+      - name: Verify MIDI revisions across application processes
+        run: tool/test/run_midi_project_process_fixture.sh
+      - name: Verify the release bank manifest and notices
+        run: dart run tool/check_midi_release_assets.dart
       - name: Verify client boundaries
         run: dart run tool/check_ai_ip_boundary.dart
 
