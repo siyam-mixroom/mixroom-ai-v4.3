@@ -169,8 +169,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
         if (!mounted) {
           throw StateError('The test editor closed before reopening');
         }
-        Navigator.of(context).pop();
-        await route;
+        await _closeSoakProject(editor, route);
         await Future<void>.delayed(const Duration(seconds: 1));
         evidence.writeln(
           jsonEncode({
@@ -209,8 +208,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
           if (!mounted) {
             throw StateError('The reopened editor closed unexpectedly');
           }
-          Navigator.of(context).pop();
-          await reopened;
+          await _closeSoakProject(reloaded, reopened);
         }
       }
       evidence.writeln('{"event":"passed"}');
@@ -220,6 +218,23 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
     } finally {
       await evidence.close();
     }
+  }
+
+  Future<void> _closeSoakProject(
+    AudioEditorEvaluationController editor,
+    Future<void> route,
+  ) async {
+    Navigator.of(context).pop();
+    await route;
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    // Navigator's result is delivered before the outgoing widget is disposed.
+    while (editor.isAttached) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw StateError('The editor route did not dispose.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await editor.waitForEditorShutdown().timeout(const Duration(seconds: 30));
   }
 
   @override
