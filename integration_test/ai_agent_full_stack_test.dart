@@ -41,7 +41,7 @@ void main() {
     _ => null,
   };
 
-  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21', 'midi_register_v4'}.contains(scenario);
+  final objectiveFixture = const {'midi_phrase_v21', 'midi_bass_v21', 'midi_chord_v21', 'midi_register_v4', 'midi_register_late_v4'}.contains(scenario);
   final regressionFixture = scenario == 'midi_stale_v21';
   const pilot = bool.fromEnvironment('AI_AGENT_NATIVE_MIDI_PILOT');
   for (var number = 0; number < (objectiveFixture && pilot ? 4 : 1); number++) {
@@ -218,6 +218,7 @@ void main() {
             final request = switch (scenario) {
               'midi_phrase_v21' => 'Develop the repeated melody with accents, keeping all pitches and attacks.',
               'midi_bass_v21' => 'Bring the selected bass attacks closer to the kick without changing the pitches or the kick.',
+              'midi_register_late_v4' => 'Separate the piano chord register from the sustained pad in the later section. Keep the pad and bass voice fixed.',
               'midi_register_v4' => 'Separate the piano chord register from the sustained pad. Keep the pad and bass voice fixed.',
               _ => 'Open up the crowded low chords with octave voicing while locking the bass voice.',
             };

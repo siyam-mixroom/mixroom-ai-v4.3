@@ -86872,12 +86872,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final localMeter = AiAgentWaveformEvaluator.enabled(gateway);
     final flowId = _activeChatFlowId;
     Directory? directory;
+    Timer? renderWatcher;
+    final session = _aiAgentSession;
+    final renderBudget = midiTrial == null ? null : AiAgentRenderBudget(
+      const Duration(seconds: 30),
+      () => !mounted || _activeChatFlowId != flowId || session?.queryActive != true ||
+          _isPlaying || _isRecording,
+    );
     try {
       directory = await AiAgentWaveformEvaluator.createRenderDirectory(
         widget.evaluationController?.waveformTemporaryDirectory ??
             await getTemporaryDirectory(),
       );
       final output = File(p.join(directory.path, 'render.wav'));
+      if (renderBudget?.stopped == true) return null;
+      renderWatcher = renderBudget?.watchNative(output);
       final snapshot = midiTrial?.snapshot ?? renderSnapshot ??
           _buildNativeExportClipSnapshotJson(audibleClipIds: audibleEngineClipIds);
       final rendered = await JuceAudioEngine.exportMix(
@@ -86897,14 +86906,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         timelineStartSeconds: startSec,
         analysisDurationSeconds: localMeter ? duration : null,
         analysisWithProjectHistory: midiTrial != null,
+        renderBudgetMs: renderBudget?.remaining.inMilliseconds,
         // The existing isolated route captures supported processors without
         // touching the live graph. A MIDI trial passes the unchanged row gain.
         isolatedRowGainId: midiTrial?.rowId ?? trialRowId,
         isolatedRowGainUi: midiTrial?.gainUi ??
             (trialGainDb == null ? null : rowGainDbToUi(trialGainDb)),
       );
-      if (rendered != output.path ||
-          !await output.exists() ||
+      renderWatcher?.cancel();
+      if (renderBudget?.stopped == true ||
+          rendered != output.path || !await output.exists() ||
           await output.length() <= 44) {
         return null;
       }
@@ -86927,6 +86938,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         endBeat: range[1],
         durationSeconds: duration,
         sampleRate: sampleRate,
+        budget: renderBudget,
         configuration: midiTrial != null
             ? 'juce_isolated_midi_pcm16_v2'
             : trialRowId != null
@@ -86998,6 +87010,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       ));
       return null;
     } finally {
+      renderWatcher?.cancel();
       if (directory != null) {
         try {
           await directory.delete(recursive: true);
@@ -87058,8 +87071,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final index = clipId is String ? _clipIndexForPersistentId(clipId) : -1;
     if (index < 0 || start is! num || end is! num || !start.isFinite ||
         !end.isFinite || start < 0 || end <= start || _tempo <= 0 ||
-        end * 60 / _tempo > 25.9) {
-      throw const AiAgentQueryException('MIDI comparisons need the editable range and release tail within the first 25.9 seconds of the project.');
+        end * 60 / _tempo > 56.9 || (end - start) * 60 / _tempo > 25.9) {
+      throw const AiAgentQueryException('MIDI comparisons need a short audition window and a release tail within the first 56.9 seconds.');
     }
     final clip = _audioTracks[index];
     final rowIndex = _rowIndexForId(clip.rowId);
