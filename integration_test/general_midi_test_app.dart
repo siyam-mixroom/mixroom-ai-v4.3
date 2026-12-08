@@ -76,9 +76,17 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
   Future<void> _openProject() async {
     final editor = AudioEditorEvaluationController();
     Set<String> lastPrepared = {};
+    var openMidi = Platform.environment['MIXROOM_MIDI_FOREGROUND_INPUT'];
     final observer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!editor.isAttached) return;
       final state = editor.snapshot();
+      if (openMidi case final String input
+          when state['project_ready'] == true) {
+        openMidi = null;
+        unawaited(
+          editor.midiFixture('show_midi_import_for_verification', path: input),
+        );
+      }
       final clips = state['realtime_midi_clips'] as Map?;
       final prepared = clips?.keys.cast<String>().toSet() ?? {};
       if (prepared.length != lastPrepared.length ||
