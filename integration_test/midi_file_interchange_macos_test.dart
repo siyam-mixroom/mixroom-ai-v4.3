@@ -119,7 +119,9 @@ class _MidiTestPicker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
-    expect(allowedExtensions, midiFileExtensions);
+    if (!listEquals(allowedExtensions, midiFileExtensions)) {
+      throw StateError('The import picker must use the MIDI extensions.');
+    }
     final path = input;
     if (path == null) return null;
     return FilePickerResult([
@@ -141,8 +143,9 @@ class _MidiTestPicker extends FilePicker {
     Uint8List? bytes,
     bool lockParentWindow = false,
   }) async {
-    expect(allowedExtensions, midiFileExtensions);
-    debugPrint('MIDI test reached the save picker for $fileName.');
+    if (!listEquals(allowedExtensions, midiFileExtensions)) {
+      throw StateError('The export picker must use the MIDI extensions.');
+    }
     return output;
   }
 }
