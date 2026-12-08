@@ -235,12 +235,23 @@ Future<void> runGeneralMidiForegroundSoak(
   await evidence.flush();
   var edits = 0;
   var quietFailures = 0;
+  var unexpectedStops = 0;
   var gmAuditionCount = 0;
   var nextEdit = const Duration(seconds: 10);
   var nextReport = const Duration(seconds: 30);
   var peakRowRms = 0.0;
   var peakOrdinaryRowRms = 0.0;
   final restartLatencies = <double?>[];
+  final routeEvents = JuceAudioEngine.audioRouteChangeEventsV2.listen((event) {
+    emit({
+      'event': 'audioRouteChanged',
+      'elapsedMs': wall.elapsedMilliseconds,
+      'generation': event.generation,
+      'cause': event.cause,
+      'transportWasPlaying': event.transportWasPlaying,
+      'requiresReconfiguration': event.requiresReconfiguration,
+    });
+  });
   try {
     while (wall.elapsed < duration) {
       final elapsed = wall.elapsed;
@@ -253,6 +264,7 @@ Future<void> runGeneralMidiForegroundSoak(
       if (elapsed >= nextEdit) {
         final transport = editor.snapshot()['transport'] as Map;
         if (transport['playing'] != true) {
+          unexpectedStops++;
           emit({
             'event': 'transportStopped',
             'elapsedMs': elapsed.inMilliseconds,
@@ -260,7 +272,14 @@ Future<void> runGeneralMidiForegroundSoak(
             'editorTransport': transport,
             'masterWaveformPeak': await _masterPeak(),
           });
-          throw StateError('The editor stopped during the loop');
+          // Capture the rest of the workload when the normal Play control
+          // can recover the route. Any unexpected stop still fails the soak.
+          await evidence.flush();
+          await editor.transportControl('play');
+          _require(
+            editor.snapshot()['transport']['playing'] == true,
+            'The editor could not recover the output route',
+          );
         }
         nextEdit += const Duration(seconds: 10);
         await JuceAudioEngine.seekTransport((edits % 7) + .437);
@@ -333,6 +352,7 @@ Future<void> runGeneralMidiForegroundSoak(
       await Future<void>.delayed(const Duration(milliseconds: 60));
     }
   } finally {
+    await routeEvents.cancel();
     await pauseEditor();
   }
 
@@ -344,6 +364,7 @@ Future<void> runGeneralMidiForegroundSoak(
     'edits': edits,
     'auditions': gmAuditionCount,
     'quietFailures': quietFailures,
+    'unexpectedStops': unexpectedStops,
     'largestPausedOutputPeak': largestPausedOutputPeak,
     'largestPausedRowRms': largestPausedRowRms,
     'peakGmRowRms': peakRowRms,
@@ -364,6 +385,7 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   _require(edits >= 1 && gmAuditionCount >= 1, 'No edit or audition verified');
   _require(quietFailures == 0, 'Device output continued after pause');
+  _require(unexpectedStops == 0, 'The editor stopped during the loop');
   _require(
     data['realtimeCallbackOverBudgetCount'] == 0,
     'An audio callback exceeded its device deadline',
