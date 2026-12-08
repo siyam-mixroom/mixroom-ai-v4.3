@@ -164,26 +164,32 @@ Future<void> runGeneralMidiForegroundSoak(
     );
   }
 
-  Future<bool> gmRowsAreQuiet() async {
+  var largestPausedRowRms = 0.0;
+  var largestPausedOutputPeak = 0.0;
+  Future<bool> outputIsQuiet() async {
+    final before =
+        (await JuceAudioEngine.getEngineDiagnostics()).realtimeCallbackCount;
     await JuceAudioEngine.setRowMetersEnabled(true);
     await Future<void>.delayed(const Duration(milliseconds: 250));
-    final outputPeak = await _masterPeak();
-    // The smoothed row taps need a separate settling interval.
-    await JuceAudioEngine.setRowMetersEnabled(true);
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    var loudestRow = 0.0;
+    var outputPeak = 0.0;
+    final silenceWindow = Stopwatch()..start();
+    do {
+      outputPeak = math.max(outputPeak, await _masterPeak());
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    } while (silenceWindow.elapsed < const Duration(milliseconds: 250));
+    final after =
+        (await JuceAudioEngine.getEngineDiagnostics()).realtimeCallbackCount;
+    _require(after > before, 'The output waveform did not receive callbacks');
+    // A stopped row can retain a smoothed reading while the output is silent.
+    // Keep the row readings as diagnostics and assert against the live waveform.
     for (final index in gmRows) {
-      loudestRow = math.max(loudestRow, await _rowRms(index));
+      largestPausedRowRms = math.max(largestPausedRowRms, await _rowRms(index));
     }
-    final quiet = outputPeak <= _threshold && loudestRow <= _threshold;
-    if (!quiet) {
-      emit({
-        'event': 'outputAfterPause',
-        'outputPeakAt250Ms': outputPeak,
-        'maxGmRowRmsAt500Ms': loudestRow,
-      });
+    largestPausedOutputPeak = math.max(largestPausedOutputPeak, outputPeak);
+    if (outputPeak > _threshold) {
+      emit({'event': 'outputAfterPause', 'peakFrom250To500Ms': outputPeak});
     }
-    return quiet;
+    return outputPeak <= _threshold;
   }
 
   Future<double?> playToMeter(Stopwatch clock, {required bool gmOnly}) async {
@@ -261,7 +267,7 @@ Future<void> runGeneralMidiForegroundSoak(
         if (edits % 3 == 0) {
           // Pause isolates the changed GM clip from already sounding material.
           await pauseEditor();
-          if (!await gmRowsAreQuiet()) quietFailures++;
+          if (!await outputIsQuiet()) quietFailures++;
           // Resume uses the editor clock and would overwrite a native-only seek.
           await editor.transportControl('restart');
           _require(
@@ -330,7 +336,7 @@ Future<void> runGeneralMidiForegroundSoak(
     await pauseEditor();
   }
 
-  if (!await gmRowsAreQuiet()) quietFailures++;
+  if (!await outputIsQuiet()) quietFailures++;
   final data = await _diagnostics();
   emit({
     'event': 'finished',
@@ -338,6 +344,8 @@ Future<void> runGeneralMidiForegroundSoak(
     'edits': edits,
     'auditions': gmAuditionCount,
     'quietFailures': quietFailures,
+    'largestPausedOutputPeak': largestPausedOutputPeak,
+    'largestPausedRowRms': largestPausedRowRms,
     'peakGmRowRms': peakRowRms,
     'peakOrdinaryRowRms': peakOrdinaryRowRms,
     'editRestartToSoundMs': restartLatencies,
@@ -355,7 +363,7 @@ Future<void> runGeneralMidiForegroundSoak(
     'An edited restart remained silent',
   );
   _require(edits >= 1 && gmAuditionCount >= 1, 'No edit or audition verified');
-  _require(quietFailures == 0, 'GM lane failed to fall silent after pause');
+  _require(quietFailures == 0, 'Device output continued after pause');
   _require(
     data['realtimeCallbackOverBudgetCount'] == 0,
     'An audio callback exceeded its device deadline',
