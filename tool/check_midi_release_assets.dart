@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:path/path.dart' as p;
 
@@ -73,10 +74,39 @@ Future<void> checkMidiReleaseAssets(
   }
 }
 
+Future<void> checkLocalMacMidiPackage(Directory app) async {
+  final root = Directory(
+    p.join(app.path, 'Contents', 'Resources', localMacMidiResourceDirectory),
+  );
+  await checkMidiReleaseAssets(root, [
+    GeneralMidiBankDescriptor.localMacReference,
+  ]);
+  const notices = {
+    ...GeneralMidiBankDescriptor.localMacUpstreamNotices,
+    'TinySoundFont-MIT.txt':
+        '1e9cce32cf18b2309839f5100bbcb92dd28e120f3ffd852f8a755be7ad798338',
+    'stb_vorbis-MIT.txt':
+        'c0e9125c1e3cca0e0eb72e7823cece677d7c2611e133e3e410fea9ddd13e0560',
+  };
+  for (final entry in notices.entries) {
+    final file = File(p.join(root.path, 'notices', entry.key));
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        await file.length() > 256 * 1024 ||
+        (await sha256.bind(file.openRead()).single).toString() != entry.value) {
+      throw FormatException(
+        'Local General MIDI notice failed verification: ${entry.key}',
+      );
+    }
+  }
+}
+
 Future<void> main(List<String> args) async {
-  if (args.length > 1) {
+  final localApp = args.length == 2 && args.first == '--local-macos-app';
+  if (args.length > 1 && !localApp) {
     stderr.writeln(
-      'Usage: dart run tool/check_midi_release_assets.dart [flutter_assets_directory]',
+      'Usage: dart run tool/check_midi_release_assets.dart '
+      '[flutter_assets_directory | --local-macos-app path]',
     );
     exitCode = 64;
     return;
@@ -93,7 +123,9 @@ Future<void> main(List<String> args) async {
       GeneralMidiBankDescriptor.approvedForRelease,
       bundledPaths: declared,
     );
-    if (args.isNotEmpty) {
+    if (localApp) {
+      await checkLocalMacMidiPackage(Directory(args[1]));
+    } else if (args.isNotEmpty) {
       if (!await File(p.join(args.single, 'AssetManifest.bin')).exists()) {
         throw const FormatException('Pass a built Flutter asset directory.');
       }

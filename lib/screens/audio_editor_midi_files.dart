@@ -14,6 +14,9 @@ class _GeneralMidiAudition {
   _GeneralMidiAudition(this.inputPath, this.projectBpm, this.bank);
 
   static const _bankPath = String.fromEnvironment('MIXROOM_DEV_GM_BANK');
+  static const _bundledReference = bool.fromEnvironment(
+    'MIXROOM_DEV_GM_BUNDLE',
+  );
   static const _bankDigest = GeneralMidiBankDescriptor.referenceDigest;
   static Future<GeneralMidiBankStore>? _referenceStore;
   static Future<GeneralMidiBankStore>? _releaseStore;
@@ -63,7 +66,9 @@ class _GeneralMidiAudition {
   }
 
   static bool get enabled =>
-      kDebugMode && Platform.isMacOS && _bankPath.isNotEmpty;
+      kDebugMode &&
+      Platform.isMacOS &&
+      (_bankPath.isNotEmpty || _bundledReference);
 
   final String inputPath;
   final double projectBpm;
@@ -126,20 +131,41 @@ class _GeneralMidiAudition {
   }
 
   static Future<File> prepareBank() async {
-    final source = File(_bankPath);
+    if (!enabled) {
+      throw const MidiFileException('The reference SoundFont is unavailable.');
+    }
+    final descriptor = _bankPath.isEmpty
+        ? GeneralMidiBankDescriptor.localMacReference
+        : GeneralMidiBankDescriptor.reference;
+    final root = p.join(
+      p.dirname(p.dirname(Platform.resolvedExecutable)),
+      'Resources',
+      localMacMidiResourceDirectory,
+    );
+    final bundledAsset = descriptor.releaseAsset;
+    final source = bundledAsset == null
+        ? File(_bankPath)
+        : File(p.join(root, bundledAsset));
     // A missing explicit debug path is also the native fallback test control.
     if (!await source.exists()) {
       throw const MidiFileException('The reference SoundFont is unavailable.');
     }
-    final store = await (_referenceStore ??= getTemporaryDirectory().then(
+    if (descriptor.releaseNoticeAsset case final String relativeNotice) {
+      final notice = File(p.join(root, relativeNotice));
+      if (await notice.length() > 256 * 1024) {
+        throw const FormatException('The General MIDI notice is too large.');
+      }
+      descriptor.verifyReleaseNotice(await notice.readAsBytes());
+    }
+    final cacheRoot = bundledAsset == null
+        ? getTemporaryDirectory
+        : getApplicationSupportDirectory;
+    final store = await (_referenceStore ??= cacheRoot().then(
       (root) => GeneralMidiBankStore(
         Directory(p.join(root.path, 'verified-gm-banks')),
       ),
     ));
-    return store.obtain(
-      GeneralMidiBankDescriptor.reference,
-      openSource: source.openRead,
-    );
+    return store.obtain(descriptor, openSource: source.openRead);
   }
 
   Future<void> close() async {
