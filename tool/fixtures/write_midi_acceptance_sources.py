@@ -94,5 +94,6 @@ if __name__ == "__main__":
     (output / "dense.mid").write_bytes(
         score([0] * 31, 4, polyphony=4, controller_bursts=True),
     )
+    (output / "maximum-lanes.mid").write_bytes(score([16] * 31, 1))
     (output / "long.mid").write_bytes(score([0, 24, 48], 1, beats=392))
     (output / "polyphony.mid").write_bytes(voice_budget_score())

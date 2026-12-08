@@ -37,12 +37,28 @@ ships these components. [TinySoundFont header](../../../juce_audio_engine/native
 
 ## Local installation and verification
 
-Build the isolated editor in debug mode with
-`--dart-define=MIXROOM_DEV_GM_BUNDLE=true`. The packaging script creates a
-separate signed app and copies the pinned bank and notices into its native
-resources. It downloads missing files over HTTPS and keeps a verified copy
-in the user's cache. Set `MIXROOM_DEV_GM_DOWNLOAD_CACHE` to a folder with
-the verified upstream files for offline packaging.
+Use a disposable checkout and set a distinct `PRODUCT_NAME` and
+`PRODUCT_BUNDLE_IDENTIFIER` in `macos/Runner/Configs/AppInfo.xcconfig` to give
+the test app its own macOS identity. Build the isolated editor in debug
+mode. Include the loopback URL for V4 when a local gateway is running.
+
+```sh
+library="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-qa.XXXXXX")"
+touch "$library/.mixroom-midi-test"
+flutter build macos --debug --target=integration_test/general_midi_test_app.dart \
+  --dart-define="MIXROOM_MANUAL_MIDI_LIBRARY=$library" \
+  --dart-define=MIXROOM_DEV_GM_BUNDLE=true \
+  --dart-define=MIXROOM_TEST_MIDI_PERFORMANCE_SAVE=true \
+  --dart-define=MIXROOM_TEST_GM_REALTIME=true \
+  --dart-define=AI_AGENT_BASE_URL=ws://127.0.0.1:18104/v1/ai/ws
+```
+
+The packaging script creates a separate signed app and copies the pinned bank
+and notices into its native resources. Pass the app under
+`build/macos/Build/Products/Debug/` as the source. The script downloads missing
+files over HTTPS and keeps a verified copy in the user's cache. Point
+`MIXROOM_DEV_GM_DOWNLOAD_CACHE` to a folder with the verified upstream files
+for offline packaging.
 
 ```sh
 tool/package_macos_midi_test_app.sh /path/to/debug-source.app /path/to/isolated-test.app
