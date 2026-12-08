@@ -262,7 +262,9 @@ class AiAgentSession {
         final position = args['position'];
         if (id is! String || id.isEmpty || !created.add(id) ||
             lane is! Map || lane['kind'] != 'midi' ||
-            position is! Map || position['kind'] != 'end') return false;
+            position is! Map || position['kind'] != 'end') {
+          return false;
+        }
         continue;
       }
       if (command['name'] != 'midi.create_clip') return false;
@@ -271,7 +273,9 @@ class AiAgentSession {
       if (destination['new_row'] is! Map) {
         final ref = destination['row_ref'];
         if (ref is! Map || ref['output'] != 'row' ||
-            !created.contains(ref['command_id'])) return false;
+            !created.contains(ref['command_id'])) {
+          return false;
+        }
         populated.add(ref['command_id'] as String);
       }
       hasClip = true;
