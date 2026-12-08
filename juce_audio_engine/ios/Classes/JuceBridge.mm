@@ -4472,7 +4472,9 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 
 + (void)pauseObjC
 {
-    juce::MessageManager::callAsync([]
+    // Flutter awaits pause before it seeks or resumes. Commit it before
+    // returning so a delayed pause cannot stop the next playback.
+    juce::MessageManager::callSync([]
                                     { JuceEngine::get().pause(); });
 }
 
@@ -5300,7 +5302,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 
 + (void)setTransportSecondsObjC:(double)seconds
 {
-    juce::MessageManager::callAsync([seconds]
+    juce::MessageManager::callSync([seconds]
                                     { JuceEngine::get().setTransportSeconds(seconds); });
 }
 
