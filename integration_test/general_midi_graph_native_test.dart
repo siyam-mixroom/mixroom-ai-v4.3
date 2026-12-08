@@ -11,6 +11,7 @@ import 'package:juce_audio_engine/juce_audio_engine.dart';
 
 const _encodedBank = String.fromEnvironment('MIXROOM_TEST_GM_GRAPH_BANK');
 const _legacyIosRoute = bool.fromEnvironment('MIXROOM_TEST_GM_IOS_LEGACY');
+const _iosProofName = String.fromEnvironment('MIXROOM_TEST_GM_IOS_PROOF_NAME');
 final _events = Uint8List.fromList([
   0x4d,
   0x54,
@@ -175,7 +176,16 @@ Future<void> _exerciseNativeGraph({void Function(String)? progress}) async {
       'The native graph sounded before playback',
     );
     progress?.call('starting playback on the native output device');
-    _check(await JuceAudioEngine.play(), 'No usable native playback route');
+    for (final start in [.02, .18, .34]) {
+      await JuceAudioEngine.pause();
+      await JuceAudioEngine.seekTransport(start);
+      final paused = await JuceAudioEngine.getTransportSeconds();
+      _check((paused - start).abs() < .011, 'A paused seek was not applied');
+      _check(await JuceAudioEngine.play(), 'No usable native playback route');
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final playing = await JuceAudioEngine.getTransportSeconds();
+      _check(playing > start + .02, 'Playback stopped after a pause and seek');
+    }
     await JuceAudioEngine.setLoopRegion(
       enabled: true,
       startSeconds: .2,
@@ -237,25 +247,38 @@ Future<void> _exerciseNativeGraph({void Function(String)? progress}) async {
 }
 
 Future<void> main() async {
-  final proof = Platform.environment['MIXROOM_MIDI_GRAPH_PROOF'];
-  if (proof != null && Platform.isWindows) {
-    // Use a real Windows Flutter runner even when its debug service cannot
-    // attach in CI. The exact native assertions also run through the test host.
+  File? proof;
+  if (Platform.isWindows) {
+    final path = Platform.environment['MIXROOM_MIDI_GRAPH_PROOF'];
+    if (path != null) proof = File(path);
+  } else if (Platform.isIOS && _iosProofName.isNotEmpty) {
+    proof = File('${Directory.systemTemp.path}/$_iosProofName');
+  }
+  if (proof != null) {
+    // Both process launchers run the same native assertions as the test host.
     WidgetsFlutterBinding.ensureInitialized();
     runApp(const SizedBox.shrink());
+    var status = 0;
+    var message = 'native-midi-graph:${Platform.operatingSystem}';
     try {
-      final stage = File('$proof.stage');
+      final stage = File('${proof.path}.stage');
       stage.writeAsStringSync('Flutter entrypoint started', flush: true);
       await WidgetsBinding.instance.endOfFrame;
       await _exerciseNativeGraph(
         progress: (step) => stage.writeAsStringSync(step, flush: true),
       );
-      await File(proof).writeAsString('native-midi-graph:windows', flush: true);
-      exit(0);
     } catch (error, stack) {
       stderr.writeln('$error\n$stack');
-      exit(1);
+      status = 1;
+      message = 'Native MIDI failed: $error';
     }
+    if (status == 0 || Platform.isIOS) {
+      final pending = File('${proof.path}.tmp');
+      await pending.writeAsString(message, flush: true);
+      await pending.rename(proof.path);
+    }
+    if (Platform.isWindows) exit(status);
+    return;
   }
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('the native JUCE graph plays, seeks and auditions a GM clip', (
