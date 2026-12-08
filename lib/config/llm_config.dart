@@ -44,6 +44,11 @@ class LlmConfig {
     defaultValue: '',
   );
 
+  static const bool aiAgentApiGateway = bool.fromEnvironment(
+    'AI_AGENT_API_GATEWAY',
+    defaultValue: false,
+  );
+
   static bool get aiAgentEnabled => aiAgentBaseUrl.trim().isNotEmpty;
 
   static const String proxyPath = String.fromEnvironment(
