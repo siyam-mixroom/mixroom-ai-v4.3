@@ -32,8 +32,6 @@ PODS:
   - HLSCachingReverseProxyServer (0.1.0):
     - GCDWebServer (~> 3.5)
     - PINCache (>= 3.0.1-beta.3)
-  - image_gallery_saver (2.0.2):
-    - Flutter
   - juce_audio_engine (0.0.1):
     - Flutter
     - onnxruntime-objc (= 1.22.0)
@@ -83,7 +81,6 @@ DEPENDENCIES:
   - flutter_onnxruntime (from `.symlinks/plugins/flutter_onnxruntime/ios`)
   - flutter_secure_storage (from `.symlinks/plugins/flutter_secure_storage/ios`)
   - flutter_webrtc (from `.symlinks/plugins/flutter_webrtc/ios`)
-  - image_gallery_saver (from `.symlinks/plugins/image_gallery_saver/ios`)
   - juce_audio_engine (from `.symlinks/plugins/juce_audio_engine/ios`)
   - open_file_ios (from `.symlinks/plugins/open_file_ios/ios`)
   - permission_handler_apple (from `.symlinks/plugins/permission_handler_apple/ios`)
@@ -121,8 +118,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/flutter_secure_storage/ios"
   flutter_webrtc:
     :path: ".symlinks/plugins/flutter_webrtc/ios"
-  image_gallery_saver:
-    :path: ".symlinks/plugins/image_gallery_saver/ios"
   juce_audio_engine:
     :path: ".symlinks/plugins/juce_audio_engine/ios"
   open_file_ios:
@@ -147,7 +142,6 @@ SPEC CHECKSUMS:
   flutter_webrtc: c3e21fc0dcd9d8eb246ae4d5256fcbeb2f5ecd22
   GCDWebServer: 2c156a56c8226e2d5c0c3f208a3621ccffbe3ce4
   HLSCachingReverseProxyServer: 59935e1e0244ad7f3375d75b5ef46e8eb26ab181
-  image_gallery_saver: 14711d79da40581063e8842a11acf1969d781ed7
   juce_audio_engine: 353be95e1555c3df3ac7d98fedfbe8820384352a
   libwebp: 02b23773aedb6ff1fd38cec7a77b81414c6842a8
   onnxruntime-c: 7f778680e96145956c0a31945f260321eed2611a

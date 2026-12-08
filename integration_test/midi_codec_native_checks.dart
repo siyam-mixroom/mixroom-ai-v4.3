@@ -1,7 +1,13 @@
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:collection/collection.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
+
+void _check(String field, Object? actual, Object? expected) {
+  if (!const DeepCollectionEquality().equals(actual, expected)) {
+    throw StateError('$field expected $expected, received $actual.');
+  }
+}
 
 Future<void> exerciseNativeMidiCodec({
   void Function(String step)? progress,
@@ -62,12 +68,12 @@ Future<void> exerciseNativeMidiCodec({
 
     progress?.call('ordinary native decode');
     final ordinary = await readStandardMidiFile(midi.path);
-    expect(ordinary.performance, isNull);
-    expect(ordinary.parts.single.program, 9);
-    expect(ordinary.parts.single.notes.single.startBeat, 0);
-    expect(ordinary.parts.single.notes.single.lengthBeats, 1);
-    expect(ordinary.parts.single.initialMix?.volume, 105);
-    expect(ordinary.parts.single.initialMix?.panUi, .5);
+    _check('ordinary performance payload', ordinary.performance, null);
+    _check('program', ordinary.parts.single.program, 9);
+    _check('note onset', ordinary.parts.single.notes.single.startBeat, 0);
+    _check('note duration', ordinary.parts.single.notes.single.lengthBeats, 1);
+    _check('initial volume', ordinary.parts.single.initialMix?.volume, 105);
+    _check('initial pan', ordinary.parts.single.initialMix?.panUi, .5);
 
     progress?.call('timed native decode');
     final timed = await readStandardMidiFile(
@@ -75,15 +81,14 @@ Future<void> exerciseNativeMidiCodec({
       includePerformance: true,
     );
     final performance = timed.performance!;
-    expect(performance.events.map((event) => event.status), [
-      0xb0,
-      0xb0,
-      0xc0,
-      0x90,
-      0x80,
-    ]);
-    expect(performance.secondsAtTick(480), .5);
-    expect(
+    _check(
+      'source event order',
+      performance.events.map((event) => event.status).toList(),
+      [0xb0, 0xb0, 0xc0, 0x90, 0x80],
+    );
+    _check('source clock', performance.secondsAtTick(480), .5);
+    _check(
+      'ordinary and timed note projection',
       timed.parts.single.notes.single.toJson(),
       ordinary.parts.single.notes.single.toJson(),
     );
