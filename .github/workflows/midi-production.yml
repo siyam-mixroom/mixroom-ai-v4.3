@@ -137,3 +137,10 @@ jobs:
       - name: Verify native General MIDI playback, audition and WAV
         shell: bash
         run: tool/test/run_midi_native_codec_fixture.sh windows windows graph
+      - name: Record Windows audio endpoint availability
+        if: failure()
+        shell: powershell
+        run: |
+          Get-Service Audiosrv,AudioEndpointBuilder | Format-Table Name,Status
+          Get-CimInstance Win32_SoundDevice | Format-Table Name,Status
+          Get-CimInstance Win32_PnPEntity -Filter "PNPClass = 'AudioEndpoint'" | Format-Table Name,Status
