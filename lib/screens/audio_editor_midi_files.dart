@@ -1312,6 +1312,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       'one complementary instrument clip on a new track at the same position. '
       'Keep the imported clip and its notes unchanged.',
     );
+    _midiReferenceDraft = true;
     _chatTextController.value = TextEditingValue(
       text: prompt,
       selection: TextSelection.collapsed(offset: prompt.length),

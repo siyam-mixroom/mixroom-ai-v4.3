@@ -173,14 +173,26 @@ void main() {
       expect(controller.snapshot()['tempo_bpm'], tempo);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => controller.waitForEditorShutdown().timeout(
+          const Duration(seconds: 30),
+        ),
+      );
       await gateway.close();
     }
   }, skip: !enabled || liveDirectMidi);
 
   const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
-  for (final editImported in [false, true]) {
+  for (final scenario in ['create', 'edit', 'reference', 'reference-new-row']) {
+    final reference = scenario == 'reference';
+    final newReferenceRow = scenario == 'reference-new-row';
+    final editImported = scenario == 'edit' || reference;
     testWidgets(
-      editImported
+      reference
+          ? 'V4 rejects a mixed mutation batch for an imported reference'
+          : newReferenceRow
+          ? 'V4 creates a complementary part on a generated row for a MIDI reference'
+          : editImported
           ? 'V4 edits imported MIDI notes while preserving the performance archive'
           : 'V4 MIDI keeps its instrument beside an imported GM performance',
       (tester) async {
@@ -276,18 +288,60 @@ void main() {
               'args': {'clip_id': clips.first['clip_id'], 'notes': replacement},
             });
           }
-          await tester.runAsync(
-            () => editor
-                .submit(
-                  editImported
-                      ? 'Add the motif and adjust the first imported note.'
-                      : 'Add the deterministic motif on a new synth track.',
-                )
-                .timeout(const Duration(seconds: 45)),
-          );
+          if (newReferenceRow) {
+            commands.single['args']['destination'] = {
+              'row_ref': {'command_id': 'new-part', 'output': 'row'},
+            };
+            commands.insert(0, {
+              'command_id': 'new-part',
+              'name': 'row.create',
+              'args': {
+                'name': 'V4 motif',
+                'lane': {'kind': 'midi', 'instrument_id': instrument},
+                'position': {'kind': 'end'},
+              },
+            });
+          }
+          if (reference || newReferenceRow) {
+            await editor.midiFixture(
+              'stage_reference_for_verification',
+              path: clips.first['clip_id'] as String,
+            );
+            await tester.runAsync(
+              () => editor
+                  .sendChatInput('Write a complementary motif on a new track.')
+                  .timeout(const Duration(seconds: 45)),
+            );
+          } else {
+            await tester.runAsync(
+              () => editor
+                  .submit(
+                    editImported
+                        ? 'Add the motif and adjust the first imported note.'
+                        : 'Add the deterministic motif on a new synth track.',
+                  )
+                  .timeout(const Duration(seconds: 45)),
+            );
+          }
+          if (reference) {
+            expect(gateway.errors, isEmpty);
+            expect(gateway.receipts, hasLength(2));
+            for (final receipt in gateway.receipts) {
+              expect(receipt['ok'], false);
+              expect(receipt['rolled_back'], true);
+              expect(receipt['error']['message'], contains('reference'));
+            }
+            expect(editor.snapshot()['clips'], before['clips']);
+            expect(editor.snapshot()['undo_depth'], before['undo_depth']);
+            return;
+          }
           expect(gateway.errors, isEmpty);
           expect(gateway.receipts, hasLength(2));
-          expect(gateway.receipts.first['ok'], isTrue);
+          expect(
+            gateway.receipts.first['ok'],
+            isTrue,
+            reason: 'Native receipt: ${gateway.receipts.first}',
+          );
           expect(
             gateway.receipts.last['state_digest'],
             gateway.receipts.first['state_digest'],
@@ -308,6 +362,10 @@ void main() {
             expect(all.skip(1).take(clips.length - 1), clips.skip(1));
           }
           expect(added['instrument_id'], instrument);
+          if (newReferenceRow) {
+            expect(after['selected_row_id'], added['row_id']);
+            expect(after['selected_clip_ids'], [clips.first['clip_id']]);
+          }
           expect((added['midi_notes'] as List).map((note) => note['pitch']), [
             72,
             76,
@@ -450,7 +508,9 @@ class _LoopbackGateway {
               'project_id': _project,
               'batch_id': 'set-tempo',
               'transaction_id': run,
-              'label': 'Set tempo',
+              'label': commands == null
+                  ? 'Set tempo'
+                  : 'Apply the requested MIDI edit',
               'requires_confirmation': false,
               'expected_state_digest': digest,
               'cursor': '2-0',
@@ -479,7 +539,11 @@ class _LoopbackGateway {
                 'run_id': run,
                 'project_id': _project,
                 'cursor': '3-0',
-                'text': 'The tempo is now 111 BPM.',
+                'text': frame['ok'] != true
+                    ? 'The edit was refused.'
+                    : commands == null
+                    ? 'The tempo is now 111 BPM.'
+                    : 'The MIDI edit was verified.',
               });
             }
         }

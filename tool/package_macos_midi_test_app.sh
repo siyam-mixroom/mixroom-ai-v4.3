@@ -57,9 +57,25 @@ awk '/^ALTERNATIVE A - MIT License/ {capture=1; next} capture && /^---/ {exit} c
   dart run tool/check_midi_release_assets.dart "$app/Contents/Frameworks/App.framework/Resources/flutter_assets"
   dart run tool/check_midi_release_assets.dart --local-macos-app "$app"
 )
-/bin/mv -n "$app" "$destination"
-if [[ -e "$app" ]]; then
-  echo 'The test application destination was created by another process.' >&2
-  exit 73
-fi
+# Both paths are on the destination volume. Use the exclusive rename so a
+# concurrent publisher cannot replace the bundle or move a bundle inside it.
+python3 - "$app" "$destination" <<'PYTHON'
+import ctypes
+import errno
+import os
+import sys
+
+source, destination = map(os.fsencode, sys.argv[1:])
+rename = ctypes.CDLL(None, use_errno=True).renamex_np
+rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+rename.restype = ctypes.c_int
+rename_exclusive = 0x00000004  # Darwin RENAME_EXCL in sys/stdio.h.
+
+if rename(source, destination, rename_exclusive) != 0:
+    error = ctypes.get_errno()
+    if error == errno.EEXIST:
+        print('The test application destination was created by another process.', file=sys.stderr)
+        sys.exit(73)
+    raise OSError(error, os.strerror(error), os.fsdecode(destination))
+PYTHON
 printf 'Prepared local macOS General MIDI test app at %s\n' "$destination"
