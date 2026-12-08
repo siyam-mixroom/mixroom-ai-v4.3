@@ -30,7 +30,9 @@ class _GeneralMidiAudition {
   ) async {
     final asset = bank.releaseAsset;
     final notice = bank.releaseNoticeAsset;
-    if (asset == null || notice == null || approvedBank(bank.sha256Digest) != bank) {
+    if (asset == null ||
+        notice == null ||
+        approvedBank(bank.sha256Digest) != bank) {
       throw const MidiFileException(
         'The saved General MIDI bank is unavailable.',
       );
@@ -572,6 +574,106 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _projectAccessError == null &&
       _pendingSharedAccessReduction == null;
 
+  bool get _canExportMacWavStems =>
+      _canExportMidiFile &&
+      Platform.isMacOS &&
+      !_isRecording &&
+      !_isMidiClipRecording &&
+      !_recordTransitionInFlight &&
+      _audioTracks.any((clip) => clip.engineClipId >= 0);
+
+  Future<void> _exportMacWavStems() async {
+    if (!_canExportMacWavStems || _midiFileBusy) return;
+    _midiFileBusy = true;
+    Directory? staging;
+    var showingProgress = false;
+    try {
+      final location = await _runFilePickerRequest(
+        () => FilePicker.platform.getDirectoryPath(
+          dialogTitle: L10n.translate(context, 'Choose WAV stems folder'),
+          lockParentWindow: true,
+        ),
+      );
+      if (location == null || !mounted || !_canExportMacWavStems) return;
+      _safeAudioEditorStateSetter(() => _isLoadingNextScreen = true);
+      showingProgress = true;
+      if (_isPlaying) await _togglePlayPauseAudio(_safeAudioEditorStateSetter);
+      staging = await Directory(location).createTemp('.mixroom-stems-');
+      final files = await _writeMacWavStems(staging);
+      if (!mounted || !_canExportMacWavStems) return;
+      final label = ExportSaveDialog.buildSuggestedFileName(
+        baseName: '$_projectName stems',
+        extension: '',
+      );
+      final suffix = p.basename(staging.path).split('-').last;
+      await staging.rename(p.join(location, '$label-$suffix'));
+      staging = null;
+      if (mounted) _showSmallNotice('Saved ${files.length} WAV stems.');
+    } catch (_) {
+      if (mounted) _showSmallNotice('Could not save WAV stems.');
+    } finally {
+      if (staging != null) {
+        try {
+          await staging.delete(recursive: true);
+        } on FileSystemException catch (_) {}
+      }
+      _midiFileBusy = false;
+      if (mounted && showingProgress) {
+        _safeAudioEditorStateSetter(() => _isLoadingNextScreen = false);
+      }
+    }
+  }
+
+  /// Mask clips in the offline snapshot so the live mixer and undo history
+  /// keep their existing state. The full snapshot aligns every stem at zero.
+  Future<List<File>> _writeMacWavStems(Directory directory) async {
+    if (!_canExportMacWavStems) {
+      throw const MidiFileException(
+        'WAV stems are unavailable for this project.',
+      );
+    }
+    await _prepareNativeEngineStateForExport((_) {});
+    await _refreshHostedInstrumentStatesForPersistence();
+    final snapshot = _buildNativeExportClipSnapshotJson();
+    final rows = <int, List<int>>{};
+    for (final clip in _audioTracks) {
+      final row = _rowIndexForId(clip.rowId);
+      if (row >= 0 && clip.engineClipId >= 0) {
+        (rows[row] ??= []).add(clip.engineClipId);
+      }
+    }
+    if (rows.isEmpty) {
+      throw const MidiFileException('There are no tracks to export.');
+    }
+    final stems = <File>[];
+    for (final row in rows.keys.toList()..sort()) {
+      if (!mounted || !_canExportMacWavStems) {
+        throw const MidiFileException('WAV stem export stopped.');
+      }
+      final name = ExportSaveDialog.buildSuggestedFileName(
+        baseName: '${row + 1} - ${_rowDisplayName(row)}',
+        extension: 'wav',
+      );
+      final file = File(p.join(directory.path, name));
+      final rendered = await JuceAudioEngine.exportMix(
+        file.path,
+        sampleRate: 48000,
+        wavBitDepth: 24,
+        wavDithering: false,
+        clipSnapshotJson: snapshot,
+        audibleClipIds: rows[row],
+        bypassMasterProcessing: true,
+      );
+      if (rendered != file.path ||
+          !await file.exists() ||
+          await file.length() <= 44) {
+        throw const MidiFileException('A WAV stem could not be rendered.');
+      }
+      stems.add(file);
+    }
+    return stems;
+  }
+
   bool get _canPrepareMidiReference =>
       LlmConfig.aiAgentEnabled &&
       _canMutateProject &&
@@ -1096,11 +1198,29 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         });
       }
       _scheduleProjectAutosave();
-      _showSmallNotice(
-        L10n.translateWithParams(context, 'Imported {count} MIDI parts.', {
-          'count': selected.length.toString(),
-        }),
-      );
+      if (Platform.isMacOS &&
+          archivedPerformance != null &&
+          _usesRealtimeMidiPerformance) {
+        final prepared = imported
+            .where(
+              (entry) =>
+                  _realtimeMidiTimelineClips[entry.$1.engineClipId] ==
+                  entry.$1.clipId,
+            )
+            .length;
+        final fallback = imported.length - prepared;
+        _showSmallNotice(
+          fallback == 0
+              ? 'Imported $prepared General MIDI parts.'
+              : 'Imported $prepared General MIDI and $fallback Mixroom instrument parts.',
+        );
+      } else {
+        _showSmallNotice(
+          L10n.translateWithParams(context, 'Imported {count} MIDI parts.', {
+            'count': selected.length.toString(),
+          }),
+        );
+      }
     } finally {
       _updateMidiImportApplying(false);
     }
@@ -1117,7 +1237,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       text: prompt,
       selection: TextSelection.collapsed(offset: prompt.length),
     );
-    setState(() {
+    _safeAudioEditorStateSetter(() {
       _restoreAiV3ClipSelection(
         selectedClipIds: [clip.clipId],
         primaryClipId: clip.clipId,

@@ -12773,6 +12773,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             null,
           );
           await File(path).writeAsBytes(bytes, flush: true);
+        } else if (action == 'write_mac_wav_stems_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null &&
+            ProjectManager.isInTestLibrary(Directory(path))) {
+          final files = await _writeMacWavStems(Directory(path));
+          return {'files': files.map((file) => file.path).toList()};
         } else if (_inMidiPerformanceTestLibrary &&
             _isValidRowIndex(_selectedRow) &&
             action.startsWith('verify_midi_row_')) {
@@ -36985,7 +36991,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'lengthSec': math.max(0.0, _clipTimelineDurationSec(clip)),
         'inFileOffsetSec': math.max(
           0.0,
-          clip.trimStart.inMilliseconds / 1000.0,
+          clip.trimStart.inMicroseconds / 1000000.0,
         ),
         'pitchSemitones': _effectiveClipPitchSemitones(clip),
         'reversed': !clip.isMidi && clip.isReversed,
@@ -39112,11 +39118,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       baseName: _projectName,
       extension: ext,
     );
-    final savedPath = await ExportSaveDialog.saveExportedFile(
+    Future<String?> saveExport() => ExportSaveDialog.saveExportedFile(
       sourceFilePath: completedExportPath,
       suggestedFileName: suggestedFileName,
       desktopDialogTitle: L10n.translate(context, 'Save export'),
     );
+    final savedPath = Platform.isMacOS
+        ? await _runFilePickerRequest(saveExport)
+        : await saveExport();
 
     if (savedPath != null) {
       String? resolvedSavedDisplayName;
@@ -50106,6 +50115,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           }
                                         : null,
                                     child: Text(L10n.translate(context, 'Export MIDI file')),
+                                  ),
+                                if (!kIsWeb && Platform.isMacOS)
+                                  EditorPopupButton(
+                                    key: const ValueKey('editor_export_mac_wav_stems'),
+                                    onPressed: _canExportMacWavStems
+                                        ? () async {
+                                            await _closeProjectSettings();
+                                            if (mounted) await _exportMacWavStems();
+                                          }
+                                        : null,
+                                    child: Text(L10n.translate(context, 'Export WAV stems')),
                                   ),
                                 const SizedBox(height: 10),
                               ],

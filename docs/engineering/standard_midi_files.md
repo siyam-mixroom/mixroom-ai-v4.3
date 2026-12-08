@@ -90,6 +90,13 @@ when it is available. [Shared lane projection](../../lib/helpers/midi_performanc
 
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
 
+On macOS, **Project Settings → Export WAV stems** creates one 48 kHz, 24-bit WAV
+per populated track in a new folder. All files share the project start and
+full arrangement length. Stems follow the source track's mix state and
+bypass master processing. The renderer masks other tracks in the offline
+snapshot and keeps the live mixer state and undo history. The normal **Export**
+action saves the mix through the native format-specific panel.
+
 ```sh
 cd backend/ai_agent
 uv sync --extra dev

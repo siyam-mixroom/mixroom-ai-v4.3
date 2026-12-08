@@ -464,26 +464,28 @@ void main() {
                 );
 
                 final stems = <Digest>{};
-                for (final id in prepared.values) {
-                  final stem = File(
-                    p.join(directory.path, 'editor-stem-$id.wav'),
+                final stemLengths = <int>{};
+                final stemDirectory = await directory.createTemp(
+                  'editor-stems-',
+                );
+                try {
+                  final rendered = await controller.midiFixture(
+                    'write_mac_wav_stems_for_verification',
+                    path: stemDirectory.path,
                   );
-                  expect(
-                    await JuceAudioEngine.exportMix(
-                      stem.path,
-                      sampleRate: 48000,
-                      wavBitDepth: 24,
-                      wavDithering: false,
-                      clipSnapshotJson: controller.audioExportClipSnapshot(),
-                      audibleClipIds: [id],
-                    ),
-                    stem.path,
-                  );
-                  final samples = await stem.readAsBytes();
-                  expect(_wavHasSignal(samples), isTrue);
-                  stems.add(sha256.convert(samples));
+                  final paths = (rendered?['files'] as List).cast<String>();
+                  expect(paths, hasLength(prepared.length));
+                  for (final stemPath in paths) {
+                    final samples = await File(stemPath).readAsBytes();
+                    expect(_wavHasSignal(samples), isTrue);
+                    stems.add(sha256.convert(samples));
+                    stemLengths.add(samples.length);
+                  }
+                } finally {
+                  await stemDirectory.delete(recursive: true);
                 }
                 expect(stems, hasLength(prepared.length));
+                expect(stemLengths, hasLength(1));
 
                 await JuceAudioEngine.setMasterMeterEnabled(true);
                 try {
