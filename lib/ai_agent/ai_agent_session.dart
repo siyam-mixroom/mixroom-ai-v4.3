@@ -760,6 +760,7 @@ class AiAgentSession {
           ),
         );
       case AiAgentFrameType.commandExecBatch:
+        final receivingTurn = _turn;
         _runState = 'running';
         await _respond(
           frame,
@@ -768,7 +769,8 @@ class AiAgentSession {
             () => _operations.answerBatch(
               frame,
               scope: jsonEncode([_scope, _runId]),
-              stopped: () => _closed || _cancelled,
+              // The journal can wait while a terminal status ends this turn.
+              stopped: () => !queryActive || _turn != receivingTurn,
               expired: expired,
             ),
           ),

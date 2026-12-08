@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,123 @@ void main() {
         ..add('Edit this');
       expect(queue.takePrompt(), (text: 'Edit this', midiReference: true));
       expect(queue.takePrompt(), (text: 'Edit this', midiReference: false));
+    },
+  );
+
+  test(
+    'a cancelled reference batch can never use the next turn permissions',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'mixroom-reference-cancel-',
+      );
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final journal = _DelayedBatchJournal(root);
+      final dispatched = <String>[];
+      final session = AiAgentSession(
+        url: 'ws://127.0.0.1:${server.port}/v1/ai/ws',
+        tokenProvider: () async => 'test',
+        projectId: 'project',
+        locale: 'en',
+        manifest: {},
+        journal: journal,
+        onQuery: (_, _) async => {},
+        onAsk: (_) async => const AiAgentUserReply.cancelled(),
+        onBatch: (frame) async {
+          final id = frame['batch_id'] as String;
+          dispatched.add(id);
+          return aiAgentCommandResult(
+            batchId: id,
+            ok: true,
+            stateDigest: 'digest',
+          );
+        },
+      );
+      server.listen((request) async {
+        if (!WebSocketTransformer.isUpgradeRequest(request)) {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+          return;
+        }
+        final socket = await WebSocketTransformer.upgrade(request);
+        void send(Map<String, Object?> frame) =>
+            socket.add(jsonEncode({'project_id': 'project', ...frame}));
+        var requests = 0;
+        socket.listen((raw) async {
+          final frame = jsonDecode(raw as String) as Map;
+          switch (frame['type']) {
+            case 'hello':
+              send({'type': 'session.ready', 'replay': true});
+            case 'user.message':
+              final first = ++requests == 1;
+              final run = first ? 'reference-run' : 'ordinary-run';
+              send({
+                'type': 'run.status',
+                'run_id': run,
+                'state': 'queued',
+                'request_id': frame['message_id'],
+              });
+              send({
+                'type': 'command.exec_batch',
+                'run_id': run,
+                'batch_id': first ? 'delayed' : 'ordinary',
+                'commands': [
+                  {
+                    'name': 'midi.replace_notes',
+                    'args': {'clip_id': 'existing'},
+                  },
+                ],
+              });
+              if (first) {
+                await journal.entered.future;
+                send({
+                  'type': 'run.status',
+                  'run_id': run,
+                  'state': 'cancelled',
+                });
+              } else {
+                journal.release.complete();
+              }
+            case 'command.result':
+              if (frame['batch_id'] != 'ordinary') return;
+              send({
+                'type': 'assistant.done',
+                'run_id': 'ordinary-run',
+                'text': 'Done.',
+              });
+          }
+        });
+      });
+      try {
+        await journal.installationId();
+        await expectLater(
+          session
+              .send(
+                'Compose a new part.',
+                conversationId: 'ref',
+                midiReference: true,
+              )
+              .timeout(const Duration(seconds: 8)),
+          throwsA(
+            isA<AiAgentException>().having(
+              (error) => error.code,
+              'code',
+              'cancelled',
+            ),
+          ),
+        );
+        expect(
+          await session
+              .send('Edit the source.', conversationId: 'ordinary')
+              .timeout(const Duration(seconds: 8)),
+          'Done.',
+        );
+        expect(dispatched, ['ordinary']);
+      } finally {
+        if (!journal.release.isCompleted) journal.release.complete();
+        await session.close();
+        await server.close(force: true);
+        await root.delete(recursive: true);
+      }
     },
   );
 
@@ -207,5 +325,25 @@ void main() {
         }
       },
     );
+  }
+}
+
+class _DelayedBatchJournal extends AiAgentJournal {
+  _DelayedBatchJournal(super.supportDirectory);
+
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<Map<String, dynamic>?> execute(
+    String scope,
+    String batchId,
+    Future<Map<String, dynamic>> Function() apply,
+  ) async {
+    if (batchId == 'delayed') {
+      entered.complete();
+      await release.future;
+    }
+    return super.execute(scope, batchId, apply);
   }
 }
