@@ -75,12 +75,15 @@ void main() {
   }, skip: !enabled);
 
   const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
-  for (final scenario in ['create', 'edit', 'reference']) {
+  for (final scenario in ['create', 'edit', 'reference', 'reference-new-row']) {
     final reference = scenario == 'reference';
-    final editImported = scenario != 'create';
+    final newReferenceRow = scenario == 'reference-new-row';
+    final editImported = scenario == 'edit' || reference;
     testWidgets(
       reference
           ? 'V4 rejects a mixed mutation batch for an imported reference'
+          : newReferenceRow
+          ? 'V4 creates a complementary part on a generated row for a MIDI reference'
           : editImported
           ? 'V4 edits imported MIDI notes while preserving the performance archive'
           : 'V4 MIDI keeps its instrument beside an imported GM performance',
@@ -177,7 +180,21 @@ void main() {
               'args': {'clip_id': clips.first['clip_id'], 'notes': replacement},
             });
           }
-          if (reference) {
+          if (newReferenceRow) {
+            commands.single['args']['destination'] = {
+              'row_ref': {'command_id': 'new-part', 'output': 'row'},
+            };
+            commands.insert(0, {
+              'command_id': 'new-part',
+              'name': 'row.create',
+              'args': {
+                'name': 'V4 motif',
+                'lane': {'kind': 'midi', 'instrument_id': instrument},
+                'position': {'kind': 'end'},
+              },
+            });
+          }
+          if (reference || newReferenceRow) {
             await editor.midiFixture(
               'stage_reference_for_verification',
               path: clips.first['clip_id'] as String,
@@ -187,6 +204,18 @@ void main() {
                   .sendChatInput('Write a complementary motif on a new track.')
                   .timeout(const Duration(seconds: 45)),
             );
+          } else {
+            await tester.runAsync(
+              () => editor
+                  .submit(
+                    editImported
+                        ? 'Add the motif and adjust the first imported note.'
+                        : 'Add the deterministic motif on a new synth track.',
+                  )
+                  .timeout(const Duration(seconds: 45)),
+            );
+          }
+          if (reference) {
             expect(gateway.errors, isEmpty);
             expect(gateway.receipts, hasLength(2));
             for (final receipt in gateway.receipts) {
@@ -198,15 +227,6 @@ void main() {
             expect(editor.snapshot()['undo_depth'], before['undo_depth']);
             return;
           }
-          await tester.runAsync(
-            () => editor
-                .submit(
-                  editImported
-                      ? 'Add the motif and adjust the first imported note.'
-                      : 'Add the deterministic motif on a new synth track.',
-                )
-                .timeout(const Duration(seconds: 45)),
-          );
           expect(gateway.errors, isEmpty);
           expect(gateway.receipts, hasLength(2));
           expect(gateway.receipts.first['ok'], isTrue);

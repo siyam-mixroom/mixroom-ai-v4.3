@@ -234,7 +234,7 @@ class AiAgentSession {
   Future<Map<String, dynamic>> _applyTurnBatch(Map<String, dynamic> frame) async {
     if (!_midiReference) return onBatch(frame);
     final commands = frame['commands'];
-    if (commands is List && commands.isNotEmpty && commands.every(_createsNewMidiTrack)) {
+    if (commands is List && _writesOnlyNewMidiTracks(commands)) {
       return onBatch(frame);
     }
     return aiAgentCommandResult(
@@ -247,13 +247,36 @@ class AiAgentSession {
     );
   }
 
-  static bool _createsNewMidiTrack(Object? command) {
-    if (command is! Map || command['name'] != 'midi.create_clip') return false;
-    final args = command['args'];
-    final destination = args is Map ? args['destination'] : null;
-    return destination is Map &&
-        destination.length == 1 &&
-        destination['new_row'] is Map;
+  // Composer can split one part over multiple clips on a row it creates
+  // earlier in the same batch. The editor validates notes and instruments.
+  static bool _writesOnlyNewMidiTracks(List<dynamic> commands) {
+    final created = <String>{};
+    final populated = <String>{};
+    var hasClip = false;
+    for (final command in commands) {
+      if (command is! Map || command['args'] is! Map) return false;
+      final args = command['args'] as Map;
+      if (command['name'] == 'row.create') {
+        final id = command['command_id'];
+        final lane = args['lane'];
+        final position = args['position'];
+        if (id is! String || id.isEmpty || !created.add(id) ||
+            lane is! Map || lane['kind'] != 'midi' ||
+            position is! Map || position['kind'] != 'end') return false;
+        continue;
+      }
+      if (command['name'] != 'midi.create_clip') return false;
+      final destination = args['destination'];
+      if (destination is! Map || destination.length != 1) return false;
+      if (destination['new_row'] is! Map) {
+        final ref = destination['row_ref'];
+        if (ref is! Map || ref['output'] != 'row' ||
+            !created.contains(ref['command_id'])) return false;
+        populated.add(ref['command_id'] as String);
+      }
+      hasClip = true;
+    }
+    return hasClip && populated.length == created.length;
   }
 
   void _checkAvailable() {

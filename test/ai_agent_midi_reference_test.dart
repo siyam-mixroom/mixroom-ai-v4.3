@@ -121,6 +121,40 @@ void main() {
                     ]);
                   case 'existing':
                     batch('complement', [create]);
+                  case 'complement':
+                    batch('segmented', [
+                      {
+                        'command_id': 'part',
+                        'name': 'row.create',
+                        'args': {
+                          'lane': {'kind': 'midi'},
+                          'position': {'kind': 'end'},
+                        },
+                      },
+                      for (var i = 0; i < 2; i++)
+                        {
+                          'name': 'midi.create_clip',
+                          'args': {
+                            'destination': {
+                              'row_ref': {
+                                'command_id': 'part',
+                                'output': 'row',
+                              },
+                            },
+                          },
+                        },
+                    ]);
+                  case 'segmented':
+                    batch('stale-row-ref', [
+                      {
+                        'name': 'midi.create_clip',
+                        'args': {
+                          'destination': {
+                            'row_ref': {'command_id': 'part', 'output': 'row'},
+                          },
+                        },
+                      },
+                    ]);
                   default:
                     send({
                       'type': 'assistant.done',
@@ -152,14 +186,20 @@ void main() {
                 )
                 .timeout(const Duration(seconds: 8));
           }
-          expect(results.map((entry) => entry['ok']), [false, false, true]);
+          expect(results.map((entry) => entry['ok']), [
+            false,
+            false,
+            true,
+            true,
+            false,
+          ]);
           expect(results.first['rolled_back'], isTrue);
-          expect(dispatched, ['complement']);
+          expect(dispatched, ['complement', 'segmented']);
           ordinary = true;
           await session
               .send('Now edit the source.', conversationId: 'next')
               .timeout(const Duration(seconds: 8));
-          expect(dispatched, ['complement', 'explicit-edit']);
+          expect(dispatched, ['complement', 'segmented', 'explicit-edit']);
         } finally {
           await session.close();
           await server.close(force: true);
