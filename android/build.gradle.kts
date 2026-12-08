@@ -12,16 +12,26 @@ allprojects {
 val newBuildDir: Directory = rootProject.layout.buildDirectory.dir("../../build").get()
 rootProject.layout.buildDirectory.value(newBuildDir)
 
+// These pinned legacy plugins declare their package only in their manifests.
+val legacyPluginNamespaces = mapOf(
+    "better_player" to "com.jhomlala.better_player",
+    "image_gallery_saver" to "com.example.imagegallerysaver",
+)
+
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 
-    if (name == "better_player") {
+    legacyPluginNamespaces[name]?.let { manifestPackage ->
         pluginManager.withPlugin("com.android.library") {
             val library = extensions.getByType(LibraryExtension::class.java)
-            // Version 0.0.84 declares this package only in its legacy manifest.
             if (library.namespace == null) {
-                library.namespace = "com.jhomlala.better_player"
+                library.namespace = manifestPackage
+            }
+            if (name == "image_gallery_saver") {
+                // Its pinned Kotlin plugin uses the build JVM's target.
+                library.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+                library.compileOptions.targetCompatibility = JavaVersion.VERSION_17
             }
         }
     }

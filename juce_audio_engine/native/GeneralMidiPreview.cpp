@@ -42,7 +42,24 @@ PreparedBank& workerBank()
 
 Synth loadBank(const juce::File& file)
 {
-    Synth synth(tsf_load_filename(file.getFullPathName().toRawUTF8()), tsf_close);
+    auto stream = file.createInputStream();
+    smf::require(stream != nullptr && stream->openedOk(),
+                 "The General MIDI sound bank could not be opened.");
+    tsf_stream input{
+        stream.get(),
+        [](void* context, void* data, unsigned length) -> int
+        {
+            auto& fileStream = *static_cast<juce::FileInputStream*>(context);
+            return fileStream.read(data, static_cast<int>(
+                std::min(length, static_cast<unsigned>(std::numeric_limits<int>::max()))));
+        },
+        [](void* context, unsigned length) -> int
+        {
+            auto& fileStream = *static_cast<juce::FileInputStream*>(context);
+            const auto next = fileStream.getPosition() + length;
+            return next <= fileStream.getTotalLength() && fileStream.setPosition(next);
+        }};
+    Synth synth(tsf_load(&input), tsf_close);
     smf::require(synth != nullptr, "The General MIDI sound bank could not be loaded.");
     for (int program = 0; program < 128; ++program)
         smf::require(tsf_get_presetindex(synth.get(), 0, program) >= 0,
@@ -99,6 +116,19 @@ inline bool applyGmMessage(tsf* synth, int status, int data1, int data2)
         case 0xe0:
             return tsf_channel_set_pitchwheel(synth, channel, (data2 << 7) | data1) != 0;
         case 0xb0:
+            // TinySoundFont releases sustained voices for CC123. GM treats
+            // this as key release and keeps the damper active until CC64.
+            if (data1 == 123 && synth->channels->channels[channel].sustain)
+            {
+                for (int i = 0; i < synth->voiceNum; ++i)
+                {
+                    auto& voice = synth->voices[i];
+                    if (voice.playingPreset != -1 && voice.playingChannel == channel &&
+                        voice.ampenv.segment < TSF_SEGMENT_RELEASE)
+                        voice.heldSustain = 1;
+                }
+                return true;
+            }
             switch (data1)
             {
                 case 0: case 32: return data2 == 0;
@@ -355,11 +385,13 @@ struct ScheduledEvent
 {
     int frame;
     std::uint8_t status, data1, data2;
+    std::uint16_t voices = 0;
 };
 
 struct HeldNote
 {
     std::uint16_t preset;
+    std::uint16_t voices;
     std::uint8_t key, velocity;
     bool keyDown;
 };
@@ -369,7 +401,23 @@ struct ChannelCheckpoint
     tsf_channel controls{};
     std::array<HeldNote, maxHeldNotes> held{};
     int used = 0;
+    int voices = 0;
 };
+
+int matchingVoiceCount(const tsf& synth, int preset, int key, int velocity)
+{
+    const auto& instrument = synth.presets[preset];
+    if (instrument.regionNum <= 0) return 0;
+    // Match TinySoundFont's fractional velocity conversion to an integer.
+    const auto midiVelocity = static_cast<short>((velocity / 127.0f) * 127);
+    return static_cast<int>(std::count_if(
+        instrument.regions, instrument.regions + instrument.regionNum,
+        [&](const tsf_region& region)
+        {
+            return region.lokey <= key && key <= region.hikey &&
+                   region.lovel <= midiVelocity && midiVelocity <= region.hivel;
+        }));
+}
 
 bool applyArrangedEvent(RuntimeVoicePool& pool, ChannelCheckpoint& state,
                         int channel, const ScheduledEvent& event) noexcept
@@ -378,8 +426,11 @@ bool applyArrangedEvent(RuntimeVoicePool& pool, ChannelCheckpoint& state,
     auto& synth = pool.synth;
     if (kind == 0x90 && event.data2 != 0)
     {
-        if (state.used == maxHeldNotes) return false;
-        state.held[state.used++] = {state.controls.presetIndex, event.data1, event.data2, true};
+        if (state.used == maxHeldNotes || state.voices + event.voices > timelineVoices)
+            return false;
+        state.voices += event.voices;
+        state.held[state.used++] = {
+            state.controls.presetIndex, event.voices, event.data1, event.data2, true};
     }
     else if (kind == 0x80 || kind == 0x90)
     {
@@ -394,6 +445,7 @@ bool applyArrangedEvent(RuntimeVoicePool& pool, ChannelCheckpoint& state,
                 first->keyDown = false;
             else
             {
+                state.voices -= first->voices;
                 std::move(first + 1, end, first);
                 --state.used;
             }
@@ -405,12 +457,26 @@ bool applyArrangedEvent(RuntimeVoicePool& pool, ChannelCheckpoint& state,
         if (!applyGmMessage(&synth, event.status, event.data1, event.data2))
             return false;
         const auto next = synth.channels->channels[channel];
-        if (kind == 0xf0 || (kind == 0xb0 && (event.data1 == 120 || event.data1 == 123)))
+        if (kind == 0xf0 || (kind == 0xb0 && (event.data1 == 120 ||
+            (event.data1 == 123 && !next.sustain))))
+        {
             state.used = 0;
+            state.voices = 0;
+        }
+        else if (kind == 0xb0 && event.data1 == 123)
+        {
+            for (int i = 0; i < state.used; ++i)
+                state.held[i].keyDown = false;
+        }
         else if (state.controls.sustain && !next.sustain)
         {
             auto* end = std::remove_if(state.held.data(), state.held.data() + state.used,
-                                       [](const HeldNote& note) { return !note.keyDown; });
+                                       [&](const HeldNote& note)
+            {
+                if (note.keyDown) return false;
+                state.voices -= note.voices;
+                return true;
+            });
             state.used = static_cast<int>(end - state.held.data());
         }
         state.controls = next;
@@ -483,8 +549,16 @@ ClipSchedulePtr prepareClipSchedule(const void* bytes, size_t size,
     for (size_t i = 0; i < schedule->events.size(); ++i)
     {
         if (i % checkpointStride == 0) schedule->checkpoints.push_back(state);
-        const auto& event = schedule->events[i];
+        auto& event = schedule->events[i];
         const int kind = event.status & 0xf0;
+        if (kind == 0x90 && event.data2 != 0)
+        {
+            const auto needed = matchingVoiceCount(
+                preparation.synth, state.controls.presetIndex, event.data1, event.data2);
+            smf::require(needed > 0 && needed <= timelineVoices,
+                         "The General MIDI bank cannot sound a note within the voice budget.");
+            event.voices = static_cast<std::uint16_t>(needed);
+        }
         if (!auditionPresetSet && kind == 0x90 && event.data2 != 0)
         {
             schedule->auditionPreset = state.controls.presetIndex;

@@ -121,10 +121,52 @@ void main() {
           numerator: 4,
           denominator: 4,
         ),
-        throwsA(isA<MidiFileException>()),
+        throwsA(
+          isA<MidiFileException>().having(
+            (error) => error.message,
+            'message',
+            contains('channel 10'),
+          ),
+        ),
       );
     },
   );
+
+  test('separated clips reuse channels without carrying controller state', () {
+    final source = archive('source');
+    final bytes = buildEditedMidiPerformanceFile(
+      [
+        for (var i = 0; i < 20; i++) clip(source, at: i * 2),
+        clip(source, at: 2, drums: true),
+        clip(source, at: 4, drums: true),
+      ],
+      bpm: 120,
+      numerator: 4,
+      denominator: 4,
+    );
+    expect(bytes.sublist(8, 12), [0, 1, 0, 23]);
+    expect(bytes, containsAllInOrder([0xb9, 120, 0, 0xb9, 121, 0]));
+    expect(bytes, containsAllInOrder([0xb9, 10, 64, 0xe9, 0, 64, 0xc9, 0]));
+  });
+
+  test('the sixteenth simultaneous melodic lane reports the output limit', () {
+    final source = archive('source');
+    expect(
+      () => buildEditedMidiPerformanceFile(
+        [for (var i = 0; i < 16; i++) clip(source)],
+        bpm: 120,
+        numerator: 4,
+        denominator: 4,
+      ),
+      throwsA(
+        isA<MidiFileException>().having(
+          (error) => error.message,
+          'message',
+          contains('15 independent melodic channels'),
+        ),
+      ),
+    );
+  });
 
   test(
     'nested notes with an ambiguous repeated-pitch release are rejected',

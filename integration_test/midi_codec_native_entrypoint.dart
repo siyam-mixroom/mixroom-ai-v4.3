@@ -13,7 +13,12 @@ Future<void> main() async {
   }
   runApp(const SizedBox.shrink());
   try {
-    await exerciseNativeMidiCodec();
+    final stage = File('$result.stage');
+    stage.writeAsStringSync('Flutter entrypoint started', flush: true);
+    await WidgetsBinding.instance.endOfFrame;
+    await exerciseNativeMidiCodec(
+      progress: (step) => stage.writeAsStringSync(step, flush: true),
+    );
     await File(result).writeAsString(
       'native-midi-ordinary-and-timed:${Platform.operatingSystem}',
       flush: true,

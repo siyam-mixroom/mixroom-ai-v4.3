@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 
-Future<void> exerciseNativeMidiCodec() async {
+Future<void> exerciseNativeMidiCodec({
+  void Function(String step)? progress,
+}) async {
   final scratch = await Directory.systemTemp.createTemp(
     'mixroom-midi-codec-native',
   );
@@ -58,6 +60,7 @@ Future<void> exerciseNativeMidiCodec() async {
       0,
     ]);
 
+    progress?.call('ordinary native decode');
     final ordinary = await readStandardMidiFile(midi.path);
     expect(ordinary.performance, isNull);
     expect(ordinary.parts.single.program, 9);
@@ -66,6 +69,7 @@ Future<void> exerciseNativeMidiCodec() async {
     expect(ordinary.parts.single.initialMix?.volume, 105);
     expect(ordinary.parts.single.initialMix?.panUi, .5);
 
+    progress?.call('timed native decode');
     final timed = await readStandardMidiFile(
       midi.path,
       includePerformance: true,
