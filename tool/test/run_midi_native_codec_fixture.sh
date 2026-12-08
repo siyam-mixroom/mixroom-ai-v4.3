@@ -89,6 +89,33 @@ if [[ "$variant" == graph ]]; then
     exit
   fi
   bank="$(base64 < "$scratch/graph.sf2" | tr -d '\r\n')"
+  if [[ "$platform" == ios && "${MIXROOM_TEST_GM_IOS_DEVICE_PROOF:-false}" == true ]]; then
+    proof_name="midi-graph-$(uuidgen).txt"
+    # An AOT development build can launch independently of the Dart debugger.
+    "$flutter_bin" build ios --profile --no-pub \
+      --dart-define=MIXROOM_TEST_GM_GRAPH_BANK="$bank" \
+      --dart-define=MIXROOM_TEST_GM_IOS_PROOF_NAME="$proof_name" \
+      --target=integration_test/general_midi_graph_native_test.dart
+    ios_app="$app/build/ios/iphoneos/Runner.app"
+    bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ios_app/Info.plist")"
+    xcrun devicectl device install app --timeout 75 --device "$device" "$ios_app"
+    xcrun devicectl device process launch --timeout 30 --device "$device" \
+      --terminate-existing "$bundle_id"
+    for (( attempt=0; attempt<20; ++attempt )); do
+      if xcrun devicectl device copy from --timeout 5 --device "$device" \
+          --domain-type appDataContainer --domain-identifier "$bundle_id" \
+          --source "tmp/$proof_name" --destination "$scratch/$proof_name" \
+          > "$scratch/device-proof-copy.log" 2>&1; then
+        cat "$scratch/$proof_name"
+        [[ "$(cat "$scratch/$proof_name")" == native-midi-graph:ios ]]
+        exit
+      fi
+      sleep 2
+    done
+    cat "$scratch/device-proof-copy.log" >&2
+    echo "The paired iOS app did not return a fresh native MIDI proof." >&2
+    exit 1
+  fi
   "$flutter_bin" test --no-pub --reporter expanded -d "$device" \
     --dart-define=MIXROOM_TEST_GM_GRAPH_BANK="$bank" \
     --dart-define=MIXROOM_TEST_GM_IOS_LEGACY="${MIXROOM_TEST_GM_IOS_LEGACY:-false}" \
