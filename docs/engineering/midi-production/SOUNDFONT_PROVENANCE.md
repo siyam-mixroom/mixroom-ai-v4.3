@@ -40,7 +40,10 @@ ships these components. [TinySoundFont header](../../../juce_audio_engine/native
 Use a disposable checkout and set a distinct `PRODUCT_NAME` and
 `PRODUCT_BUNDLE_IDENTIFIER` in `macos/Runner/Configs/AppInfo.xcconfig` to give
 the test app its own macOS identity. Build the isolated editor in debug
-mode. Include the loopback URL for V4 when a local gateway is running.
+mode with Xcode, CocoaPods, Flutter 3.47.4 and Python 3. If the local debug
+build needs FFmpeg dylibs, set `MIXROOM_DYLIB_FALLBACK_DIR` to the matching
+`Contents/Frameworks` directory of a working local Mixroom build. Include the
+loopback URL for V4 when a local gateway is running.
 
 ```sh
 library="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-qa.XXXXXX")"
@@ -55,7 +58,7 @@ flutter build macos --debug --target=integration_test/general_midi_test_app.dart
 
 The packaging script creates a separate signed app and copies the pinned bank
 and notices into its native resources. Pass the app under
-`build/macos/Build/Products/Debug/` as the source. The script downloads missing
+`build/macos/Build/Products/Debug/` as the source. The script publishes the checked bundle to a fresh path with an exclusive rename. It downloads missing
 files over HTTPS and keeps a verified copy in the user's cache. Point
 `MIXROOM_DEV_GM_DOWNLOAD_CACHE` to a folder with the verified upstream files
 for offline packaging.
