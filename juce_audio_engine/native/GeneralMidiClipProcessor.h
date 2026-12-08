@@ -1,7 +1,11 @@
 #pragma once
 
 #include "GeneralMidiRuntime.h"
+#if JUCE_ANDROID
+#include "../android/src/main/cpp/JuceEngine.h"
+#else
 #include "../ios/Classes/JuceEngine.h"
+#endif
 
 namespace mixroom::midi
 {

@@ -12759,6 +12759,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             useGeneralMidiPlayback: false,
             instrumentOverrides: const <int, String>{},
           ), preview.parts.map(_midiImportInstrument).toList());
+        } else if (action == 'show_midi_import_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null) {
+          await _importMidiFile(droppedPath: path);
         } else if (action == 'write_midi_for_verification' &&
             _inMidiPerformanceTestLibrary &&
             path != null &&
