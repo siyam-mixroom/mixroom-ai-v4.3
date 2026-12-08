@@ -10,6 +10,7 @@ import 'package:juce_audio_engine/audio_route_v2.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
 
 const _encodedBank = String.fromEnvironment('MIXROOM_TEST_GM_GRAPH_BANK');
+const _legacyIosRoute = bool.fromEnvironment('MIXROOM_TEST_GM_IOS_LEGACY');
 final _events = Uint8List.fromList([
   0x4d,
   0x54,
@@ -116,23 +117,27 @@ Future<void> _exerciseNativeGraph({void Function(String)? progress}) async {
         : await File(bankFile).readAsBytes();
     await bank.writeAsBytes(bytes, flush: true);
     final digest = sha256.convert(bytes).toString();
-    final v2 = Platform.isAndroid || Platform.isIOS;
+    final v2 = Platform.isAndroid || (Platform.isIOS && !_legacyIosRoute);
     progress?.call('initialising the native engine');
-    _check(
-      await JuceAudioEngine.initialiseForImplementation(
-        v2 ? BluetoothImplementationV2.v2 : BluetoothImplementationV2.legacy,
-      ),
-      'The JUCE engine did not initialise',
+    final ready = await JuceAudioEngine.initialiseForImplementation(
+      v2 ? BluetoothImplementationV2.v2 : BluetoothImplementationV2.legacy,
     );
-    if (Platform.isWindows) {
+    final startup = JuceAudioEngine.lastPlaybackStartupResultV2;
+    final routeCode = startup?.diagnosticCode ?? 'legacy_initialisation';
+    _check(
+      ready && startup?.playbackDeferred != true,
+      'The native audio route did not start ($routeCode)',
+    );
+    if (!v2 && (Platform.isWindows || Platform.isIOS)) {
       final route = await JuceAudioEngine.getEngineDiagnostics();
+      final platform = Platform.operatingSystem;
       _check(
         route.outputChannelCount > 0 && route.sampleRate > 1000,
-        'Windows has no usable JUCE playback route '
+        '$platform has no usable JUCE playback route '
         '(${route.outputChannelCount} output channels, ${route.sampleRate} Hz)',
       );
       debugPrint(
-        'Windows output ${route.outputDeviceName}, ${route.sampleRate} Hz, '
+        '$platform output ${route.outputDeviceName}, ${route.sampleRate} Hz, '
         '${route.bufferSize} frames',
       );
     }
@@ -222,7 +227,8 @@ Future<void> _exerciseNativeGraph({void Function(String)? progress}) async {
       'The native WAV did not contain audible PCM',
     );
     debugPrint(
-      'Native GM graph ${Platform.operatingSystem}: playback=$playback audition=$audition',
+      'Native GM graph ${Platform.operatingSystem} (${v2 ? 'v2' : 'legacy'}): '
+      'playback=$playback audition=$audition',
     );
   } finally {
     await JuceAudioEngine.shutdown();

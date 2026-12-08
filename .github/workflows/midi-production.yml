@@ -134,6 +134,15 @@ jobs:
           channel: stable
           flutter-version: 3.47.4
           cache: true
+      - name: Start the Windows audio services
+        shell: powershell
+        run: |
+          foreach ($name in @('AudioEndpointBuilder', 'Audiosrv')) {
+            if ((Get-Service $name).StartType -eq 'Disabled') {
+              Set-Service $name -StartupType Manual
+            }
+            Start-Service $name
+          }
       - name: Verify native General MIDI playback, audition and WAV
         shell: bash
         run: tool/test/run_midi_native_codec_fixture.sh windows windows graph
