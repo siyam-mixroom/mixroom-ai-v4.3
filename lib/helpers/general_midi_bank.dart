@@ -18,6 +18,8 @@ class GeneralMidiBankDescriptor {
     required this.licenseReference,
     required this.attributionReference,
     this.releaseAsset,
+    this.releaseNoticeAsset,
+    this.releaseNoticeSha256,
   });
 
   final String id;
@@ -31,6 +33,19 @@ class GeneralMidiBankDescriptor {
 
   /// A release-reviewed, signed-in-app asset path. Reference banks supply none.
   final String? releaseAsset;
+  final String? releaseNoticeAsset;
+  final String? releaseNoticeSha256;
+
+  void verifyReleaseNotice(List<int> bytes) {
+    if (releaseNoticeAsset == null ||
+        releaseNoticeSha256 == null ||
+        bytes.isEmpty ||
+        bytes.length > 256 * 1024 ||
+        sha256.convert(bytes).toString() != releaseNoticeSha256 ||
+        utf8.decode(bytes).trim().isEmpty) {
+      throw const FormatException('The exact General MIDI notice is required.');
+    }
+  }
 
   static const referenceDigest =
       '5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3';

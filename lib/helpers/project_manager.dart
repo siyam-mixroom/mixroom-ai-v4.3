@@ -893,7 +893,7 @@ class ProjectManager {
   /// must not change the identity used by the working copy and published music.
   static Future<void> prepareFirstPublicationClipIdentities(
     Directory dir, {required void Function() requireWrite}) =>
-      ProjectFileOperations.exclusive(dir, () async {
+      ProjectFileOperations.exclusiveWrite(dir, () async {
         requireWrite();
         if (SharedCloudCachePaths.isManaged(dir)) return;
         // Let each publication caller retain its existing missing-source error.
@@ -921,7 +921,7 @@ class ProjectManager {
     Directory dir,
     Map<String, dynamic> json, {
     void Function()? requireWrite,
-  }) => ProjectFileOperations.exclusive(dir, () => _writeProjectJson(dir, json, requireWrite: requireWrite));
+  }) => ProjectFileOperations.exclusiveWrite(dir, () => _writeProjectJson(dir, json, requireWrite: requireWrite));
 
   static Future<void> _writeProjectJson(
     Directory dir,
@@ -959,7 +959,7 @@ class ProjectManager {
   static Future<void> mergeCloudPublication(Directory dir,
       FutureOr<void> Function(Map<String,dynamic>) merge, {required void Function() requireWrite,
       bool skipIfUnchanged = false}) =>
-    ProjectFileOperations.exclusive(dir, () async {
+    ProjectFileOperations.exclusiveWrite(dir, () async {
       requireWrite();
       final json = await readProjectJson(dir);
       final before = skipIfUnchanged ? jsonEncode(json) : null;
@@ -1898,7 +1898,7 @@ class ProjectBundleImport {
       }
       await incomingJsonFile.writeAsString(jsonEncode(jsonMap), flush: true);
 
-      await ProjectFileOperations.exclusive(projectDir, () async {
+      await ProjectFileOperations.exclusiveWrite(projectDir, () async {
         try {
           await cloudContext?.checkLocal(projectDir);
           _requireMidiSafeReplacement(await ProjectManager.readProjectJson(projectDir));

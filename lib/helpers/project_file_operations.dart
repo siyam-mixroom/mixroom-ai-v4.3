@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 /// Serializes local writes with a cloud replacement's final commit.
-/// No persistent locks; existing update files handle process interruption.
 class ProjectFileOperations {
   static final _pending = <String, Future<void>>{};
   static final _backgroundSaves = <String, Future<void>>{};
@@ -83,6 +84,35 @@ class ProjectFileOperations {
       if (identical(_backgroundSaves[key], saved)) return;
     }
   }
+
+  /// Serialize the revision check and commit across current app processes.
+  /// The lock file lives outside the project so directory swaps and bundle
+  /// export do not replace its inode or package it. The kernel releases the
+  /// lock when a writer closes its descriptor or the process exits.
+  static Future<T> exclusiveWrite<T>(
+    Directory directory,
+    Future<T> Function() action,
+  ) => exclusive(directory, () async {
+    final canonical = p.normalize(
+      await directory.exists()
+          ? await directory.resolveSymbolicLinks()
+          : directory.absolute.path,
+    );
+    final pathKey = Platform.isWindows ? canonical.toLowerCase() : canonical;
+    final digest = sha256.convert(utf8.encode(pathKey));
+    final locks = Directory(
+      p.join(Directory.systemTemp.path, 'mixroom-project-write-locks'),
+    );
+    await locks.create(recursive: true);
+    final lock = await File(p.join(locks.path, '$digest.lock'))
+        .open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      return await action();
+    } finally {
+      await lock.close();
+    }
+  });
 
   static Future<T> exclusive<T>(
     Directory directory,

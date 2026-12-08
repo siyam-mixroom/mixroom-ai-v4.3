@@ -29,11 +29,19 @@ class _GeneralMidiAudition {
     GeneralMidiBankDescriptor bank,
   ) async {
     final asset = bank.releaseAsset;
-    if (asset == null || approvedBank(bank.sha256Digest) != bank) {
+    final notice = bank.releaseNoticeAsset;
+    if (asset == null || notice == null || approvedBank(bank.sha256Digest) != bank) {
       throw const MidiFileException(
         'The saved General MIDI bank is unavailable.',
       );
     }
+    final noticeBytes = await rootBundle.load(notice);
+    bank.verifyReleaseNotice(
+      noticeBytes.buffer.asUint8List(
+        noticeBytes.offsetInBytes,
+        noticeBytes.lengthInBytes,
+      ),
+    );
     final store = await (_releaseStore ??= getApplicationSupportDirectory()
         .then(
           (root) => GeneralMidiBankStore(
