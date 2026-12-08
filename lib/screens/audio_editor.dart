@@ -8869,6 +8869,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   late final ChatPipeline _chatPipeline;
   AiAgentSession? _aiAgentSession;
   AiAgentJournal? _aiAgentJournal;
+  bool _midiReferenceDraft = false;
   final AiAgentFollowUps _aiAgentFollowUps = AiAgentFollowUps();
   bool _aiAgentTurnRunning = false;
   Completer<AiAgentUserReply>? _aiAgentChoice;
@@ -9277,6 +9278,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _handleChatTextChanged() {
     final hasText = _chatTextController.text.trim().isNotEmpty;
+    if (!hasText) _midiReferenceDraft = false;
     if (_chatHasText == hasText || !mounted) return;
     setState(() {
       _chatHasText = hasText;
@@ -12741,6 +12743,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } else if (action == 'change_midi_fixture_tempo' &&
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
+        } else if (action == 'stage_reference_for_verification' &&
+            _inMidiPerformanceTestLibrary && _canPrepareMidiReference) {
+          final clip = _audioTracks.firstWhere((clip) => clip.clipId == path);
+          _prepareImportedMidiReference(clip);
         } else if (action == 'configure_mac_midi_fixture_buffer' &&
             _inMidiPerformanceTestLibrary && Platform.isMacOS) {
           final frames = int.tryParse(path ?? '');
@@ -86668,6 +86674,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<bool> _submitAiAgentPrompt(
     String userText, {
+    bool midiReference = false,
     String? displayText,
   }) async {
     if (_isThinking) return false;
@@ -86677,7 +86684,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!mounted || _isThinking) return false;
       if (await session.hasSavedRun(conversationId)) {
         if (!mounted || _isThinking) return false;
-        _queueAiAgentFollowUp(userText);
+        _queueAiAgentFollowUp(userText, midiReference: midiReference);
         final ok = await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
         if (ok) unawaited(_sendAiAgentFollowUps());
         return ok;
@@ -86689,22 +86696,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _reportAiChatFailure(error, stackTrace, stage: 'ai_agent_recovery');
       return false;
     }
-    final ok = await _runAiAgentTurn(userText, displayText: displayText);
+    final ok = await _runAiAgentTurn(
+      userText,
+      displayText: displayText,
+      midiReference: midiReference,
+    );
     unawaited(_sendAiAgentFollowUps());
     return ok;
   }
 
   /// Text typed while a turn runs is shown now and sent after the turn ends.
-  void _queueAiAgentFollowUp(String text) {
-    _aiAgentFollowUps.add(text);
+  void _queueAiAgentFollowUp(String text, {bool midiReference = false}) {
+    _aiAgentFollowUps.add(text, midiReference: midiReference);
     _insertUserChatText(text);
   }
 
   Future<void> _sendAiAgentFollowUps() async {
     while (mounted && !_isThinking && !_aiAgentTurnRunning) {
-      final next = _aiAgentFollowUps.take();
+      final next = _aiAgentFollowUps.takePrompt();
       if (next == null) return;
-      await _runAiAgentTurn(next, bubbleShown: true);
+      await _runAiAgentTurn(
+        next.text,
+        bubbleShown: true,
+        midiReference: next.midiReference,
+      );
     }
   }
 
@@ -86712,6 +86727,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String userText, {
     String? displayText,
     bool bubbleShown = false,
+    bool midiReference = false,
     String? resumedConversation,
   }) async {
     _aiAgentStatusPhase = null;
@@ -86734,6 +86750,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               userText,
               conversationId: conversationId,
               selection: _aiAgentSelection(),
+              midiReference: midiReference,
             );
       final completion = session.lastCompletion;
       if (completion != null) {
@@ -88197,6 +88214,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<bool> _submitChatPrompt(
     String userText, {
+    bool midiReference = false,
     CommentSuggestionIntent? commentSuggestion,
     ValueChanged<CommentSuggestionUseResult>? onSuggestionResult,
     String? displayText,
@@ -88207,7 +88225,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (trimmed.isEmpty) return false;
     if (_completePendingAiAgentChoice(trimmed, displayText)) return true;
     if (LlmConfig.aiAgentEnabled && commentSuggestion == null) {
-      return _submitAiAgentPrompt(trimmed, displayText: displayText);
+      return _submitAiAgentPrompt(
+        trimmed,
+        displayText: displayText,
+        midiReference: midiReference,
+      );
     }
     final promptTraceId = const Uuid().v4();
     if (_isThinking) {
@@ -90149,15 +90171,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _submitBottomChatPrompt() async {
     if (!_allowProjectMutation()) return;
     final text = _chatTextController.text.trim();
+    final midiReference = _midiReferenceDraft;
     if (text.isNotEmpty &&
         _aiAgentTurnRunning &&
         (_aiAgentChoice == null || _aiAgentChoice!.isCompleted)) {
       _chatTextController.clear();
-      if (await _aiAgentSession?.steer(text) ?? false) {
+      if (!midiReference && (await _aiAgentSession?.steer(text) ?? false)) {
         _insertUserChatText(text);
         return;
       }
-      _queueAiAgentFollowUp(text);
+      _queueAiAgentFollowUp(text, midiReference: midiReference);
       unawaited(_sendAiAgentFollowUps());
       return;
     }
@@ -90176,7 +90199,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
     }
     _chatFocusNode.unfocus();
-    await _submitChatPrompt(text);
+    await _submitChatPrompt(text, midiReference: midiReference);
   }
 
   Future<void> _openLocalComments(Map<String, dynamic> project) async {

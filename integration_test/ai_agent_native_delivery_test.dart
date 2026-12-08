@@ -75,9 +75,13 @@ void main() {
   }, skip: !enabled);
 
   const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
-  for (final editImported in [false, true]) {
+  for (final scenario in ['create', 'edit', 'reference']) {
+    final reference = scenario == 'reference';
+    final editImported = scenario != 'create';
     testWidgets(
-      editImported
+      reference
+          ? 'V4 rejects a mixed mutation batch for an imported reference'
+          : editImported
           ? 'V4 edits imported MIDI notes while preserving the performance archive'
           : 'V4 MIDI keeps its instrument beside an imported GM performance',
       (tester) async {
@@ -172,6 +176,27 @@ void main() {
               'name': 'midi.replace_notes',
               'args': {'clip_id': clips.first['clip_id'], 'notes': replacement},
             });
+          }
+          if (reference) {
+            await editor.midiFixture(
+              'stage_reference_for_verification',
+              path: clips.first['clip_id'] as String,
+            );
+            await tester.runAsync(
+              () => editor
+                  .sendChatInput('Write a complementary motif on a new track.')
+                  .timeout(const Duration(seconds: 45)),
+            );
+            expect(gateway.errors, isEmpty);
+            expect(gateway.receipts, hasLength(2));
+            for (final receipt in gateway.receipts) {
+              expect(receipt['ok'], false);
+              expect(receipt['rolled_back'], true);
+              expect(receipt['error']['message'], contains('reference'));
+            }
+            expect(editor.snapshot()['clips'], before['clips']);
+            expect(editor.snapshot()['undo_depth'], before['undo_depth']);
+            return;
           }
           await tester.runAsync(
             () => editor
