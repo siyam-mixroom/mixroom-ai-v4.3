@@ -19,6 +19,11 @@ try {
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
   if (!$process.WaitForExit(120000)) {
     Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+    Get-Content -LiteralPath $stdout, $stderr
+    $stage = "$env:MIXROOM_MIDI_CODEC_PROOF.stage"
+    if (Test-Path -LiteralPath $stage) {
+      Write-Host ('Last Dart stage: ' + (Get-Content -LiteralPath $stage -Raw))
+    }
     throw 'The native Flutter MIDI executable timed out before writing its proof.'
   }
   $process.WaitForExit()

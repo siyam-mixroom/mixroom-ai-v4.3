@@ -42,7 +42,24 @@ PreparedBank& workerBank()
 
 Synth loadBank(const juce::File& file)
 {
-    Synth synth(tsf_load_filename(file.getFullPathName().toRawUTF8()), tsf_close);
+    auto stream = file.createInputStream();
+    smf::require(stream != nullptr && stream->openedOk(),
+                 "The General MIDI sound bank could not be opened.");
+    tsf_stream input{
+        stream.get(),
+        [](void* context, void* data, unsigned length) -> int
+        {
+            auto& fileStream = *static_cast<juce::FileInputStream*>(context);
+            return fileStream.read(data, static_cast<int>(
+                std::min(length, static_cast<unsigned>(std::numeric_limits<int>::max()))));
+        },
+        [](void* context, unsigned length) -> int
+        {
+            auto& fileStream = *static_cast<juce::FileInputStream*>(context);
+            const auto next = fileStream.getPosition() + length;
+            return next <= fileStream.getTotalLength() && fileStream.setPosition(next);
+        }};
+    Synth synth(tsf_load(&input), tsf_close);
     smf::require(synth != nullptr, "The General MIDI sound bank could not be loaded.");
     for (int program = 0; program < 128; ++program)
         smf::require(tsf_get_presetindex(synth.get(), 0, program) >= 0,

@@ -55,6 +55,16 @@ end
 
 target 'Runner' do
   use_frameworks! :linkage => :static
+  # Local build fallback for the exact pinned ONNX packages. The preparation
+  # script verifies Microsoft's NuGet and source archives before staging.
+  if ENV['MIXROOM_IOS_ONNXRUNTIME_PODS']
+    onnx_root = File.expand_path(ENV.fetch('MIXROOM_IOS_ONNXRUNTIME_PODS'))
+    ['onnxruntime-c', 'onnxruntime-objc'].each do |name|
+      path = File.join(onnx_root, name)
+      raise "Missing verified iOS package #{name} at #{path}" unless File.file?(File.join(path, "#{name}.podspec.json"))
+      pod name, :path => path
+    end
+  end
   # pod 'ffmpeg-kit-ios-full-gpl', :git => 'https://github.com/Chihoc/ffmpeg-kit-ios-full-gpl.git'
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
