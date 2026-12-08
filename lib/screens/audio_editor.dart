@@ -12741,20 +12741,64 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } else if (action == 'change_midi_fixture_tempo' &&
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
-        } else if (action == 'import_midi_for_verification' &&
+        } else if (action == 'configure_mac_midi_fixture_buffer' &&
+            _inMidiPerformanceTestLibrary && Platform.isMacOS) {
+          final frames = int.tryParse(path ?? '');
+          if (frames == null || !_dawBufferSizeOptions.contains(frames)) return null;
+          _safeAudioEditorStateSetter(() => _preferredDawBufferSize = frames);
+          final applied = await _applyAudioEngineSettingsToNative(
+            reason: 'midi_mac_fixture',
+            notifyOnFailure: false,
+          );
+          return {'applied': applied};
+        } else if (action == 'add_mac_midi_fixture_synth' &&
+            _inMidiPerformanceTestLibrary && Platform.isMacOS) {
+          const instrument = 'mixroom.basic_synth';
+          final rowId = await _createAiRow(
+            name: 'QA Basic Synth',
+            midi: true,
+            instrumentId: instrument,
+            position: 'end',
+            referenceRowId: null,
+          );
+          final row = _rowIndexForId(rowId);
+          if (!_isValidRowIndex(row)) return null;
+          await _addMidiTrack(
+            instrumentId: instrument,
+            instrumentName: 'Basic Synth',
+            instrumentParams: {},
+            midiNotes: [
+              for (var i = 0; i < 32; i++)
+                MidiNote(
+                  id: 'qa-synth-$i',
+                  pitch: 43 + i % 4,
+                  startBeat: i * .5,
+                  lengthBeats: .4,
+                  velocity: .33,
+                ),
+            ],
+            row: row,
+            timeMs: 0,
+            trimEndRequested: const Duration(seconds: 8),
+            stretchToProjectTempo: false,
+          );
+          return {'row': row};
+        } else if ((action == 'import_midi_for_verification' ||
+                action == 'import_ordinary_midi_for_verification') &&
             _inMidiPerformanceTestLibrary &&
             path != null) {
+          final performance = action == 'import_midi_for_verification';
           final preview = await readStandardMidiFile(
             path,
-            includePerformance: true,
-            includeOriginal: true,
+            includePerformance: performance,
+            includeOriginal: performance,
           );
           await _applyMidiFileImport(preview, (
             partIndices: [for (var i = 0; i < preview.parts.length; i++) i],
             destinationRowId: null,
             startBeat: 0,
             adoptTempo: false,
-            keepFileTiming: true,
+            keepFileTiming: performance,
             prepareAiReference: false,
             useGeneralMidiPlayback: false,
             instrumentOverrides: const <int, String>{},

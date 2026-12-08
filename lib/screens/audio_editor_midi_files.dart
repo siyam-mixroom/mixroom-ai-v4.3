@@ -20,6 +20,7 @@ class _GeneralMidiAudition {
   static const _bankDigest = GeneralMidiBankDescriptor.referenceDigest;
   static Future<GeneralMidiBankStore>? _referenceStore;
   static Future<GeneralMidiBankStore>? _releaseStore;
+  static bool _reportedReferencePreparation = false;
 
   static GeneralMidiBankDescriptor? approvedBank(String digest) =>
       GeneralMidiBankDescriptor.approvedForRelease
@@ -131,6 +132,7 @@ class _GeneralMidiAudition {
   }
 
   static Future<File> prepareBank() async {
+    final elapsed = Stopwatch()..start();
     if (!enabled) {
       throw const MidiFileException('The reference SoundFont is unavailable.');
     }
@@ -165,7 +167,14 @@ class _GeneralMidiAudition {
         Directory(p.join(root.path, 'verified-gm-banks')),
       ),
     ));
-    return store.obtain(descriptor, openSource: source.openRead);
+    final file = await store.obtain(descriptor, openSource: source.openRead);
+    if (_bundledReference && !_reportedReferencePreparation) {
+      _reportedReferencePreparation = true;
+      debugPrint(
+        'Local General MIDI bank verified in ${elapsed.elapsedMilliseconds} ms.',
+      );
+    }
+    return file;
   }
 
   Future<void> close() async {

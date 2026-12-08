@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/core/privacy/privacy_preferences.dart';
 import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
@@ -39,10 +41,12 @@ Future<void> main() async {
   if (existing.isEmpty) {
     project = (await createDevelopmentEvalFixture('empty_one_row')).directory;
     final saved = await ProjectManager.readProjectJson(project);
-    saved['name'] = 'MIDI Playback Test';
+    saved['name'] = LlmConfig.aiAgentEnabled
+        ? 'Mixroom V4 MIDI Test'
+        : 'MIDI Playback Test';
     saved['ui'] = {
       ...(saved['ui'] as Map? ?? const {}),
-      'aiCompanion': {'enabled': false},
+      'aiCompanion': {'enabled': LlmConfig.aiAgentEnabled},
     };
     await ProjectManager.writeProjectJson(project, saved);
   } else {
@@ -68,6 +72,7 @@ class _MidiTestHome extends StatefulWidget {
 
 class _MidiTestHomeState extends State<_MidiTestHome> {
   Map<String, dynamic>? _saved;
+  var _soakStarted = false;
 
   @override
   void initState() {
@@ -77,7 +82,9 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
     });
   }
 
-  Future<void> _openProject() async {
+  Future<void> _openProject({
+    void Function(AudioEditorEvaluationController)? onOpen,
+  }) async {
     final editor = AudioEditorEvaluationController();
     Set<String> lastPrepared = {};
     var openMidi = Platform.environment['MIXROOM_MIDI_FOREGROUND_INPUT'];
@@ -112,8 +119,12 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
           ),
         ),
       );
+      onOpen?.call(editor);
       final soakMidi = Platform.environment['MIXROOM_MIDI_SOAK_INPUT'];
-      if (soakMidi != null) unawaited(_runSoak(editor, soakMidi));
+      if (soakMidi != null && !_soakStarted) {
+        _soakStarted = true;
+        unawaited(_runSoak(editor, soakMidi, route));
+      }
       await route;
     } finally {
       observer.cancel();
@@ -125,6 +136,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
   Future<void> _runSoak(
     AudioEditorEvaluationController editor,
     String midiPath,
+    Future<void> route,
   ) async {
     final evidence = File('${widget.project.parent.path}/midi-soak.jsonl')
         .openWrite();
@@ -133,6 +145,13 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
         editor,
         midiPath: midiPath,
         evidence: evidence,
+        ordinaryOnly: Platform.environment['MIXROOM_MIDI_SOAK_ORDINARY'] == '1',
+        expectedGmLanes: int.tryParse(
+          Platform.environment['MIXROOM_MIDI_SOAK_EXPECT_GM'] ?? '',
+        ),
+        requestedBufferFrames: int.tryParse(
+          Platform.environment['MIXROOM_MIDI_SOAK_BUFFER'] ?? '',
+        ),
         duration: Duration(
           seconds:
               int.tryParse(
@@ -141,6 +160,60 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
               1800,
         ),
       );
+      if (Platform.environment['MIXROOM_MIDI_SOAK_REOPEN'] == '1' && mounted) {
+        await editor.midiFixture('save');
+        final before = editor.snapshot();
+        final expected = (before['realtime_midi_clips'] as Map).length;
+        final expectedClips = (before['clips'] as List).length;
+        final openRss = ProcessInfo.currentRss;
+        if (!mounted) {
+          throw StateError('The test editor closed before reopening');
+        }
+        Navigator.of(context).pop();
+        await route;
+        await Future<void>.delayed(const Duration(seconds: 1));
+        evidence.writeln(
+          jsonEncode({
+            'event': 'closed',
+            'rssBeforeBytes': openRss,
+            'rssAfterBytes': ProcessInfo.currentRss,
+          }),
+        );
+        for (var attempt = 1; attempt <= 2; attempt++) {
+          final opened = Completer<AudioEditorEvaluationController>();
+          final elapsed = Stopwatch()..start();
+          final reopened = _openProject(onOpen: opened.complete);
+          final reloaded = await opened.future.timeout(
+            const Duration(seconds: 5),
+          );
+          while (!reloaded.isAttached ||
+              reloaded.snapshot()['project_ready'] != true) {
+            if (elapsed.elapsed > const Duration(minutes: 2)) {
+              throw StateError('Project reopening timed out');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          final current = reloaded.snapshot();
+          if ((current['clips'] as List).length != expectedClips ||
+              (current['realtime_midi_clips'] as Map).length != expected) {
+            throw StateError('Project reopening changed its playback paths');
+          }
+          evidence.writeln(
+            jsonEncode({
+              'event': 'reopened',
+              'attempt': attempt,
+              'elapsedMs': elapsed.elapsedMicroseconds / 1000,
+              'rssBytes': ProcessInfo.currentRss,
+            }),
+          );
+          if (!mounted) {
+            throw StateError('The reopened editor closed unexpectedly');
+          }
+          Navigator.of(context).pop();
+          await reopened;
+        }
+      }
+      evidence.writeln('{"event":"passed"}');
     } catch (error, stack) {
       evidence.writeln('FAILED: $error');
       debugPrintStack(label: 'MIDI soak failed: $error', stackTrace: stack);
