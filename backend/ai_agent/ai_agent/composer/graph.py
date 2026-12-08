@@ -1,9 +1,8 @@
 """Turn one CompositionBrief into MIDI commands: a new clip, or new notes for an existing clip.
 
-    load skills → pattern search → write_spec → validate
-    A failed spec is rewritten at most twice. Library patterns are examples in
-    the prompt. The model still returns notation, and the renderer still expands it.
-    The caller inserts the commands in the same transaction as the rest of the batch.
+The notation provider renders a CompositionSpec. Direct MIDI supplies the events
+itself. The caller inserts validated commands in the same transaction as the rest
+of the batch.
 """
 from __future__ import annotations
 
@@ -22,6 +21,7 @@ from ..graphs.common import stable_id
 from ..observability.logging import get_logger
 from .brief import build_brief, compose_problem, find_clip
 from .context import brief_length, build_context, harmony_problem, harmony_spans, resolve_references
+from .direct_midi import generate_direct_midi
 from .evaluate import comparable_preferences, evaluate
 from .models import Candidate, MidiNote, MidiTrack, contract_problems
 from .patterns import retrieve_patterns
@@ -66,12 +66,15 @@ async def realize_commands(
     share_new_row: bool = False,
     provider_diagnostics: list[dict[str, Any]] | None = None,
     repair_with_rules: bool = False,
+    allow_direct_midi: bool = True,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
 
     expanded: list[dict[str, Any]] = []
-    deadline = time.monotonic() + get_settings().composer_request_timeout
+    settings = get_settings()
+    deadline = time.monotonic() + settings.composer_request_timeout
+    default_provider = "llm" if not allow_direct_midi and settings.composer_provider == "direct_midi" else settings.composer_provider
     for command in commands:
         if command["name"] not in COMPOSE_NAMES:
             expanded.append(command)
@@ -79,6 +82,12 @@ async def realize_commands(
         args = command["args"]
         if problem := compose_problem(args):
             return [], f"I couldn't write that part safely, so I didn't change the project. {problem}"
+        provider = args.get("provider") or ("llm" if writer is not None else default_provider)
+        if args.get("operation"):
+            provider = "rules"
+        direct_midi = provider == "direct_midi"
+        if direct_midi and (not settings.is_local or not allow_direct_midi):
+            return [], "Direct MIDI is available only for Compose in local development."
         source_notes = None
         if args.get("clip_id"):
             clip = find_clip(snapshot, args["clip_id"])
@@ -115,18 +124,18 @@ async def realize_commands(
                 brief["harmony_origin"] = "approved_plan" if args.get("approved_harmony") else "plan"
             else:
                 brief["harmony_origin"] = "explicit"
-        brief["musical_context"] = await build_context(brief, snapshot, read_notes, args.get("staged_parts"))
+        brief["musical_context"] = await build_context(
+            brief, snapshot, read_notes, args.get("staged_parts"), include_note_events=direct_midi,
+        )
         if missing := brief["musical_context"].get("missing_references"):
             return [], f"I couldn't read the requested MIDI references within the project limits: {', '.join(missing)}."
         if not brief.get("harmony") and any(item["relation"] == "follow_harmony" for item in brief["relationships"]):
             if not brief["musical_context"]["harmony_spans"]:
                 return [], "I couldn't verify the requested reference harmony within the target section."
-        provider = args.get("provider") or ("llm" if writer is not None else get_settings().composer_provider)
         if args.get("operation"):
             brief["operation"] = args["operation"]
             brief["variation_kind"] = args.get("variation_kind")
             brief["variation_amount"] = args.get("variation_amount")
-            provider = "rules"
         controls = {key: val for key, val in (brief.get("groove") or {}).items() if key in {"swing", "humanize"}}
         if args.get("performance") is not None:
             if problems := contract_problems("Performance", args["performance"]):
@@ -141,7 +150,7 @@ async def realize_commands(
             async with asyncio.timeout(max(0., deadline - time.monotonic())):
                 candidate, report, rejected = await _select_candidate(
                     brief, manifest, provider, args.get("provider") is not None, writer, pattern_store, usage, deadline, provider_diagnostics,
-                    repair_with_rules=repair_with_rules and not source_notes)
+                    repair_with_rules=repair_with_rules and not source_notes, user_request=user_text)
             if time.monotonic() >= deadline:
                 raise TimeoutError
         except TimeoutError:
@@ -159,6 +168,7 @@ async def realize_commands(
             evidence.append({"candidate_id": candidate.candidate_id, "provider": candidate.provider,
                              "provider_revision": candidate.provider_revision, "seed": candidate.seed, "provenance": candidate.provenance,
                              "project_revision": candidate.project_revision, "generation_seconds": round(candidate.generation_seconds, 3),
+                             **({"model_usage": candidate.model_usage} if candidate.model_usage else {}),
                              "evaluation": report, "rejected": rejected[:3]})
     limits = manifest.get("limits") or {}
     if len(expanded) > (limits.get("max_commands_per_batch") or 16):
@@ -172,13 +182,15 @@ async def realize_commands(
 
 
 async def _select_candidate(brief, manifest, provider, explicit, writer, pattern_store, usage, deadline, provider_diagnostics,
-                            *, repair_with_rules=False):
+                            *, repair_with_rules=False, user_request=""):
     settings = get_settings()
     count = brief.get("n_candidates") or 1
-    refinements = min(brief.get("refinement_cycles", 0), count - 1)
+    refinements = 0 if provider == "direct_midi" else min(brief.get("refinement_cycles", 0), count - 1)
     initial_count = count - refinements
     order = [provider]
-    if provider == "hybrid":
+    if provider == "direct_midi":
+        order = [provider] * count
+    elif provider == "hybrid":
         order = ["llm", "midi_llm", "rules"] if settings.composer_midi_llm_enabled else ["llm", "rules"]
     elif provider == "midi_llm" and not explicit:
         order.append("llm")
@@ -207,6 +219,10 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
                     reserved = max(1, reserved)
                 limit = _ATTEMPTS - refinements - len(attempts) - reserved
                 candidate = await _llm_candidate(variation, manifest, writer, pattern_store, usage, attempts, limit)
+            elif kind == "direct_midi":
+                remaining_slots = len(order) - index - 1
+                limit = min(2, _ATTEMPTS - len(attempts) - remaining_slots)
+                candidate = await generate_direct_midi(variation, manifest, user_request, usage=usage, attempts=attempts, limit=limit)
             else:
                 adapter = MidiLlmProvider(settings) if kind == "midi_llm" else RulesProvider()
                 if isinstance(adapter, MidiLlmProvider):

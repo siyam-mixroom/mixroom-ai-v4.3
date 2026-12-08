@@ -1229,7 +1229,7 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
         selection = ctx.payload.get("selection")
         composition_snapshot = {**full, "selection": selection} if isinstance(selection, dict) else full
         commands, error = await realize_commands(
-            commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=said,
+            commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=str(ctx.payload.get("text") or said),
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
             read_notes=reader, evidence=composition,
         )

@@ -50,7 +50,7 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "compose clip_id must be the id of a MIDI clip from the snapshot"
     if args.get("brief") is not None and not isinstance(args["brief"], str):
         return "compose brief must be text"
-    if args.get("provider") not in (None, "llm", "rules", "midi_llm", "hybrid"):
+    if args.get("provider") not in (None, "llm", "rules", "midi_llm", "hybrid", "direct_midi"):
         return "compose provider is unavailable"
     if args.get("operation") not in (None, "humanize", "variation", "harmonize", "reharmonize"):
         return "compose source operation is unsupported"

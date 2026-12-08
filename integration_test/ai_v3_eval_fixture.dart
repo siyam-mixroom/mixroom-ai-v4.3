@@ -19,9 +19,10 @@ class DevelopmentEvalFixture {
 Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   String fixtureId, {
   int refinementVariant = 0,
+  String? projectName,
 }) async {
   final directory = await ProjectManager.createNewProjectDir(
-    name: 'AI Eval $fixtureId',
+    name: projectName ?? 'AI Eval $fixtureId',
   );
   final audioDirectory = ProjectManager.audioDir(directory);
   await audioDirectory.create(recursive: true);

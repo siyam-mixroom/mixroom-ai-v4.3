@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
+import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/project_manager.dart';
@@ -19,6 +20,108 @@ void main() {
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   final endpoint = Uri.tryParse(LlmConfig.aiAgentBaseUrl);
   final enabled = endpoint?.scheme == 'ws' && endpoint?.host == '127.0.0.1';
+  const liveDirectMidi = bool.fromEnvironment('AI_AGENT_DIRECT_MIDI_LIVE');
+  const directMidiCapture = String.fromEnvironment(
+    'AI_AGENT_DIRECT_MIDI_CAPTURE',
+  );
+
+  testWidgets('local V4 Compose writes editable Direct MIDI through JUCE', (
+    tester,
+  ) async {
+    final root = await Directory.systemTemp.createTemp('mixroom-direct-midi-');
+    ProjectManager.setRootDirectoryForTesting(root);
+    addTearDown(() async {
+      ProjectManager.setRootDirectoryForTesting(null);
+      await root.delete(recursive: true);
+    });
+    final fixture = await createDevelopmentEvalFixture('empty_one_row');
+    final editor = AudioEditorEvaluationController();
+    try {
+      await tester.pumpWidget(
+        buildIntegrationTestApp(
+          home: AudioEditorScreen(
+            mode: 'edit',
+            projectDir: fixture.directory,
+            isProEntitled: true,
+            evaluationController: editor,
+          ),
+        ),
+      );
+      final watch = Stopwatch()..start();
+      while (!editor.isAttached || editor.snapshot()['project_ready'] != true) {
+        if (watch.elapsed > const Duration(seconds: 30)) {
+          fail('The Direct MIDI editor did not start.');
+        }
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final before = editor.snapshot();
+      final beforeRevision = editor.stateDigest;
+      await tester.runAsync(
+        () => editor
+            .submit(
+              'Use Compose to write one new editable two-bar Upright Piano melody '
+              'at beat zero on a new track. Make it tender and expressive with '
+              'a clear ending. Apply it to this project.',
+            )
+            .timeout(const Duration(minutes: 3)),
+      );
+      final after = editor.snapshot();
+      expect(before['clips'], isEmpty);
+      final clip = ((after['clips'] as List).single as Map);
+      final notes = (clip['midi_notes'] as List).cast<Map>();
+      expect(clip['instrument_id'], 'sfz.vsco.upright_piano');
+      expect(notes.length, greaterThan(2));
+      expect(
+        notes.map((note) => note['velocity']).toSet().length,
+        greaterThan(1),
+      );
+      expect(after['undo_depth'], (before['undo_depth'] as int) + 1);
+      expect(editor.stateDigest, isNot(beforeRevision));
+      await tester.runAsync(() async {
+        final wave = File('${root.path}/direct-midi.wav');
+        final output = await JuceAudioEngine.exportMix(
+          wave.path,
+          sampleRate: 48000,
+          wavDithering: false,
+          clipSnapshotJson: editor.audioExportClipSnapshot(),
+        );
+        expect(output, wave.path);
+        expect(await wave.length(), greaterThan(4096));
+        final measured = await aiAgentMeasurePcmWave(
+          wave,
+          durationSeconds: (clip['length_ms'] as num) / 1000,
+        );
+        expect(measured['sample_peak_dbfs'], greaterThan(-70));
+        if (directMidiCapture.isNotEmpty) {
+          final folder = Directory(directMidiCapture);
+          expect(await folder.exists(), isTrue);
+          final capture = File('${folder.path}/native-clip.json');
+          expect(await capture.exists(), isFalse);
+          await capture.writeAsString(
+            jsonEncode({
+              'revision': editor.stateDigest,
+              'notes': notes,
+              'instrument_id': clip['instrument_id'],
+            }),
+          );
+          await wave.copy('${folder.path}/direct-midi.wav');
+        }
+      });
+      await tester.runAsync(editor.undo);
+      expect(editor.snapshot()['clips'], before['clips']);
+      await tester.runAsync(editor.redo);
+      expect(
+        ((editor.snapshot()['clips'] as List).single as Map)['midi_notes'],
+        notes,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () =>
+            editor.waitForEditorShutdown().timeout(const Duration(seconds: 30)),
+      );
+    }
+  }, skip: !enabled || !Platform.isMacOS || !liveDirectMidi);
 
   testWidgets('native assistant tempo edit is applied once across reconnect', (
     tester,
@@ -72,7 +175,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await gateway.close();
     }
-  }, skip: !enabled);
+  }, skip: !enabled || liveDirectMidi);
 
   const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
   for (final editImported in [false, true]) {
@@ -245,7 +348,7 @@ void main() {
           await gateway.close();
         }
       },
-      skip: !enabled || !Platform.isMacOS || source.isEmpty,
+      skip: !enabled || liveDirectMidi || !Platform.isMacOS || source.isEmpty,
     );
   }
 }

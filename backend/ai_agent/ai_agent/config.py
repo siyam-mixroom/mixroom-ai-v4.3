@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     doc_min_similarity: float = Field(default=0.25, ge=0, le=1)
     example_embedding_model: str = "lexical-v1"
     pattern_embedding_model: str = "lexical-v1"
-    composer_provider: Literal["llm", "rules", "midi_llm", "hybrid"] = "llm"
+    composer_provider: Literal["llm", "rules", "midi_llm", "hybrid", "direct_midi"] = "llm"
     composer_midi_llm_enabled: bool = False
     composer_whole_song_peak_enabled: bool = False
     composer_whole_song_peak_candidates: int = Field(default=2, ge=1, le=2)

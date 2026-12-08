@@ -727,6 +727,7 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
         share_new_row=True,
         evidence=evidence,
         repair_with_rules=not job["args"].get("clip_id"),
+        allow_direct_midi=False,
     )
     return job, commands, error, evidence
 

@@ -202,7 +202,7 @@ def _existing_harmony(notes: list[MidiNote], offset: float, length: float) -> li
 
 
 async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_notes: NoteReader | None,
-                        staged: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                        staged: list[dict[str, Any]] | None = None, *, include_note_events: bool = False) -> dict[str, Any]:
     left = brief["target"]["start_beat"]
     length = brief_length(brief)
     right = left + length
@@ -229,8 +229,14 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         return role or None
 
     selected_ids = (snapshot.get("selection") or {}).get("clip_ids") or []
+    target_row = (brief["target"].get("destination") or {}).get("row_id")
+
+    def precedes_on_target(clip: dict[str, Any]) -> bool:
+        return (include_note_events and target_row is not None and clip.get("row_id") == target_row
+                and 0 <= left - (clip["start_beat"] + clip["length_beats"]) <= length)
+
     candidates = [clip for clip in clips if overlaps(clip) or clip["clip_id"] in selected_ids
-                  or any(related(clip, item) for item in relationships)]
+                  or any(related(clip, item) for item in relationships) or precedes_on_target(clip)]
     candidates.sort(key=lambda clip: (
         not any(related(clip, item) for item in relationships), clip["clip_id"] not in selected_ids,
         not overlaps(clip), clip_role(clip) not in {"chords", "pad", "drums", "bass"},
@@ -257,6 +263,16 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
                              clip_id=clip["clip_id"], detailed=bool(brief.get("song_direction")))
         part["reference_only"] = reference_only
         part["requested_relations"] = [item["relation"] for item in requested if related(clip, item)]
+        if include_note_events:
+            # Keep the original clip-relative timing, including held notes. For an
+            # extension, the most recent notes are the relevant end of the phrase.
+            ordered = sorted(notes, key=lambda note: (note.start_beat, note.pitch))
+            if not reference_only:
+                ordered = [note for note in ordered if note.end_beat + origin > left and note.start_beat + origin < right]
+            limit = 256
+            part["note_events"] = [note.model_dump() for note in
+                                   (ordered[-limit:] if precedes_on_target(clip) else ordered[:limit])]
+            part["note_events_truncated"] = len(ordered) > limit
         measured.append(clip)
         if len(parts) < 8:
             parts.append(part)
@@ -271,8 +287,9 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
             relationships.append({"target": {"clip_id": clip["clip_id"]}, "relation": "lock_to_groove" if role == "drums" else "complement"})
     harmony = brief.get("harmony")
     spans = harmony_spans(harmony, length) if harmony else observed
+    bounded = unavailable or len(candidates) > read_limit or any(part.get("note_events_truncated") for part in parts)
     return {
-        "coverage": "bounded" if unavailable or len(candidates) > read_limit else "complete",
+        "coverage": "bounded" if bounded else "complete",
         "overlapping_clips": sum(overlaps(clip) for clip in clips), "unavailable_clips": unavailable,
         "measured_clips": len(measured),
         "missing_references": [str(next(iter(item["target"].values()))) for item in requested

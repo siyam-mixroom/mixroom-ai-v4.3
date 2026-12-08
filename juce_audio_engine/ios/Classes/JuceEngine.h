@@ -4241,6 +4241,11 @@ private:
         candidateAssetPaths.addIfNotAlreadyThere(assetPath);
         candidateAssetPaths.addIfNotAlreadyThere(
             assetPath.replace("#", "%23"));
+#if JUCE_MAC
+        // Flutter's macOS bundle escapes spaces in asset keys on disk.
+        candidateAssetPaths.addIfNotAlreadyThere(
+            assetPath.replace(" ", "%20").replace("#", "%23"));
+#endif
 
         {
             const juce::ScopedLock lock(flutterAssetRootLock());

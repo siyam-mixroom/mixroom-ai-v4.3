@@ -120,6 +120,8 @@ def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
         properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
     settings = get_settings()
     choices = ["llm", "rules", "hybrid"]
+    if settings.is_local:
+        choices.append("direct_midi")
     if settings.is_local and settings.composer_midi_llm_enabled:
         choices.append("midi_llm")
     properties["provider"] = {"type": "string", "enum": choices,
