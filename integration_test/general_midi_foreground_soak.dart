@@ -32,12 +32,19 @@ Future<double> _rowRms(int row) async {
 }
 
 Future<double> _masterPeak() async {
-  final meter = await JuceAudioEngine.getMasterMeterValues();
-  _require(
-    meter.length == 4 && meter.every((v) => v.isFinite),
-    'Invalid meter',
+  // Read the callback's recent waveform without depending on the UI meter
+  // being enabled or waiting for its smoothing envelope to decay.
+  final samples = await JuceAudioEngine.getRecentMasterStereoWaveform(
+    sampleCount: 1536,
   );
-  return math.max(meter[0], meter[1]);
+  _require(
+    samples.isNotEmpty && samples.every((v) => v.isFinite),
+    'Invalid master waveform',
+  );
+  return samples.fold<double>(
+    0,
+    (peak, sample) => math.max(peak, sample.abs()),
+  );
 }
 
 Future<Map<String, Object?>> _diagnostics() async {
@@ -91,6 +98,10 @@ Future<void> runGeneralMidiForegroundSoak(
   final id = clip['clip_id'] as String;
   final row = clip['row_index'] as int;
   final pitch = (clip['midi_notes'] as List).first['pitch'] as int;
+  final gmRows = clips
+      .where((item) => gm.containsKey(item['clip_id']))
+      .map((item) => item['row_index'] as int)
+      .toSet();
   final ordinaryClip = gm.values.reduce(math.max) + 1;
 
   final ordinary = await JuceAudioEngine.addRow('QA Basic Synth');
@@ -131,15 +142,49 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   await JuceAudioEngine.setMasterMeterEnabled(true);
   await JuceAudioEngine.setRowMetersEnabled(true);
-  await JuceAudioEngine.setLoopRegion(
-    enabled: true,
-    startSeconds: 0,
-    endSeconds: 7.94,
+  await editor.transportControl('restart');
+  await editor.transportControl('enable_loop');
+  final loop = editor.snapshot()['transport'] as Map;
+  _require(
+    loop['loop_enabled'] == true &&
+        loop['loop_start_ms'] == 0 &&
+        (loop['loop_end_ms'] as int) >= 8000,
+    'Unexpected editor loop for the four-bar fixture',
   );
-  await JuceAudioEngine.pause();
-  await JuceAudioEngine.seekTransport(0);
   await JuceAudioEngine.resetRealtimePerformanceStats();
   final initial = await _diagnostics();
+
+  Future<void> pauseEditor() async {
+    if (editor.snapshot()['transport']['playing'] == true) {
+      await editor.transportControl('toggle_play_pause');
+    }
+    _require(
+      editor.snapshot()['transport']['playing'] == false,
+      'The editor did not pause',
+    );
+  }
+
+  Future<bool> gmRowsAreQuiet() async {
+    await JuceAudioEngine.setRowMetersEnabled(true);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final outputPeak = await _masterPeak();
+    // The smoothed row taps need a separate settling interval.
+    await JuceAudioEngine.setRowMetersEnabled(true);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    var loudestRow = 0.0;
+    for (final index in gmRows) {
+      loudestRow = math.max(loudestRow, await _rowRms(index));
+    }
+    final quiet = outputPeak <= _threshold && loudestRow <= _threshold;
+    if (!quiet) {
+      emit({
+        'event': 'outputAfterPause',
+        'outputPeakAt250Ms': outputPeak,
+        'maxGmRowRmsAt500Ms': loudestRow,
+      });
+    }
+    return quiet;
+  }
 
   Future<double?> playToMeter(Stopwatch clock, {required bool gmOnly}) async {
     await editor.transportControl('play');
@@ -156,6 +201,14 @@ Future<void> runGeneralMidiForegroundSoak(
       if (signal > _threshold) return clock.elapsedMicroseconds / 1000.0;
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
+    emit({
+      'event': 'meterTimeout',
+      'gmRow': gmOnly ? row : null,
+      'transportSeconds': await JuceAudioEngine.getTransportSeconds(),
+      'editorTransport': editor.snapshot()['transport'],
+      'rowRms': await _rowRms(row),
+      'masterWaveformPeak': await _masterPeak(),
+    });
     return null;
   }
 
@@ -171,6 +224,7 @@ Future<void> runGeneralMidiForegroundSoak(
     'bufferFrames': initial['bufferSize'],
     'sampleRate': initial['sampleRate'],
     'outputDeviceName': initial['outputDeviceName'],
+    'editorLoopEndMs': loop['loop_end_ms'],
   });
   await evidence.flush();
   var edits = 0;
@@ -191,23 +245,47 @@ Future<void> runGeneralMidiForegroundSoak(
         await _rowRms(ordinaryIndex),
       );
       if (elapsed >= nextEdit) {
+        final transport = editor.snapshot()['transport'] as Map;
+        if (transport['playing'] != true) {
+          emit({
+            'event': 'transportStopped',
+            'elapsedMs': elapsed.inMilliseconds,
+            'transportSeconds': await JuceAudioEngine.getTransportSeconds(),
+            'editorTransport': transport,
+            'masterWaveformPeak': await _masterPeak(),
+          });
+          throw StateError('The editor stopped during the loop');
+        }
         nextEdit += const Duration(seconds: 10);
         await JuceAudioEngine.seekTransport((edits % 7) + .437);
         if (edits % 3 == 0) {
           // Pause isolates the changed GM clip from already sounding material.
-          await editor.transportControl('pause');
-          await JuceAudioEngine.setRowMetersEnabled(true);
-          await Future<void>.delayed(const Duration(milliseconds: 250));
-          if (await _rowRms(row) > _threshold) quietFailures++;
+          await pauseEditor();
+          if (!await gmRowsAreQuiet()) quietFailures++;
+          // Resume uses the editor clock and would overwrite a native-only seek.
+          await editor.transportControl('restart');
+          _require(
+            editor.snapshot()['transport']['playhead_ms'] == 0,
+            'The editor did not rewind to the changed note',
+          );
           final latency = Stopwatch()..start();
           await editor.repitchMidiNote(id, pitch + 1);
-          await JuceAudioEngine.seekTransport(0);
           restartLatencies.add(await playToMeter(latency, gmOnly: true));
         } else {
           await editor.repitchMidiNote(id, pitch + 1);
         }
-        final afterEdit = editor.snapshot()['realtime_midi_clips'] as Map;
-        _require(afterEdit.containsKey(id), 'An edit fell back from live GM');
+        final afterEdit = editor.snapshot();
+        _require(
+          (afterEdit['realtime_midi_clips'] as Map).containsKey(id),
+          'An edit fell back from live GM',
+        );
+        final editedClip = (afterEdit['clips'] as List).cast<Map>().firstWhere(
+          (item) => item['clip_id'] == id,
+        );
+        _require(
+          (editedClip['midi_notes'] as List).first['pitch'] == pitch + 1,
+          'The edited note did not change pitch',
+        );
         await editor.undo();
         if (edits % 6 == 2) {
           _require(
@@ -249,12 +327,10 @@ Future<void> runGeneralMidiForegroundSoak(
       await Future<void>.delayed(const Duration(milliseconds: 60));
     }
   } finally {
-    await editor.transportControl('pause');
+    await pauseEditor();
   }
 
-  await JuceAudioEngine.setRowMetersEnabled(true);
-  await Future<void>.delayed(const Duration(milliseconds: 250));
-  if (await _rowRms(row) > _threshold) quietFailures++;
+  if (!await gmRowsAreQuiet()) quietFailures++;
   final data = await _diagnostics();
   emit({
     'event': 'finished',
@@ -280,4 +356,13 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   _require(edits >= 1 && gmAuditionCount >= 1, 'No edit or audition verified');
   _require(quietFailures == 0, 'GM lane failed to fall silent after pause');
+  _require(
+    data['realtimeCallbackOverBudgetCount'] == 0,
+    'An audio callback exceeded its device deadline',
+  );
+  final initialXruns = initial['callbackProfileDeviceXruns'] as int;
+  _require(
+    initialXruns >= 0 && data['callbackProfileDeviceXruns'] == initialXruns,
+    'An underrun occurred or the device did not report its underrun counter',
+  );
 }
