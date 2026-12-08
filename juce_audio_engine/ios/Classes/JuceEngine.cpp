@@ -2562,7 +2562,9 @@ void JuceEngine::armOutputSafetyForCurrentRouteLocked() noexcept
 
 void JuceEngine::recordRealtimeAudioCallback(int numSamples,
                                              double sampleRate,
-                                             std::int64_t elapsedTicks) noexcept
+                                             std::int64_t startTicks,
+                                             std::int64_t elapsedTicks,
+                                             std::int64_t graphTicks) noexcept
 {
     if (elapsedTicks <= 0)
         return;
@@ -2593,11 +2595,17 @@ void JuceEngine::recordRealtimeAudioCallback(int numSamples,
             (std::int64_t)(((double)ticksPerSecond * (double)numSamples) / sampleRate);
         if (budgetTicks > 0 && elapsedTicks > budgetTicks)
             realtimeCallbackOverBudgetCount.fetch_add(1, std::memory_order_relaxed);
+        realtimeCallbackProfile.record(startTicks, elapsedTicks, graphTicks,
+                                       budgetTicks, ticksPerSecond);
     }
 }
 
 void JuceEngine::resetRealtimePerformanceStats() noexcept
 {
+#if JUCE_MAC && !JUCE_IOS && JUCE_DEBUG
+    const auto* profile = std::getenv("MIXROOM_MIDI_CALLBACK_PROFILE");
+    realtimeCallbackProfile.reset(profile != nullptr && profile[0] == '1' && profile[1] == '\0');
+#endif
     realtimeTicksPerSecond.store(
         (std::int64_t)juce::Time::getHighResolutionTicksPerSecond(),
         std::memory_order_relaxed);
@@ -10529,6 +10537,25 @@ juce::NamedValueSet JuceEngine::getEngineDiagnostics()
                 : 0.0);
     out.set("realtimeCallbackOverBudgetCount", juce::var((juce::int64)overBudgetCount));
     out.set("realtimeCallbackMaxSamples", maxSamples);
+    if (realtimeCallbackProfile.isEnabled())
+    {
+        juce::Array<juce::var> buckets;
+        for (const auto& count : realtimeCallbackProfile.buckets)
+            buckets.add((juce::int64)count.load(std::memory_order_relaxed));
+        out.set("callbackProfileBuckets", juce::var(buckets));
+        out.set("callbackProfileBucketWidthMs", RealtimeCallbackProfile::bucketWidthMs);
+        out.set("callbackProfileLongestMs", ticksToMilliseconds(
+            realtimeCallbackProfile.longestTicks.load(std::memory_order_acquire), ticksPerSecond));
+        out.set("callbackProfileLongestGraphMs", ticksToMilliseconds(
+            realtimeCallbackProfile.longestGraphTicks.load(std::memory_order_relaxed), ticksPerSecond));
+        out.set("callbackProfileLongestDeadlineMs", ticksToMilliseconds(
+            realtimeCallbackProfile.longestDeadlineTicks.load(std::memory_order_relaxed), ticksPerSecond));
+        out.set("callbackProfileInvalidShape", (juce::int64)
+            realtimeCallbackProfile.invalidShapeCount.load(std::memory_order_relaxed));
+        out.set("callbackProfileLateStarts", (juce::int64)
+            realtimeCallbackProfile.gapCount.load(std::memory_order_relaxed));
+        out.set("callbackProfileDeviceXruns", device != nullptr ? device->getXRunCount() : -1);
+    }
     out.set("realtimeGraphRebuildCommittedCount", juce::var((juce::int64)committedRebuilds));
     out.set("realtimeGraphRebuildImmediateCount", juce::var((juce::int64)immediateRebuilds));
     out.set("realtimeGraphRebuildDeferredCount", juce::var((juce::int64)deferredRebuilds));

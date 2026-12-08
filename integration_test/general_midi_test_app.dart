@@ -9,6 +9,7 @@ import 'package:mixroom/screens/audio_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_v3_eval_fixture.dart';
+import 'general_midi_foreground_soak.dart';
 import 'test_harness.dart';
 
 Future<void> main() async {
@@ -87,7 +88,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
       }
     });
     try {
-      await Navigator.of(context).push(
+      final route = Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => AudioEditorScreen(
             mode: 'edit',
@@ -97,11 +98,41 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
           ),
         ),
       );
+      final soakMidi = Platform.environment['MIXROOM_MIDI_SOAK_INPUT'];
+      if (soakMidi != null) unawaited(_runSoak(editor, soakMidi));
+      await route;
     } finally {
       observer.cancel();
     }
     final saved = await ProjectManager.readProjectJson(widget.project);
     if (mounted) setState(() => _saved = saved);
+  }
+
+  Future<void> _runSoak(
+    AudioEditorEvaluationController editor,
+    String midiPath,
+  ) async {
+    final evidence = File('${widget.project.parent.path}/midi-soak.jsonl')
+        .openWrite();
+    try {
+      await runGeneralMidiForegroundSoak(
+        editor,
+        midiPath: midiPath,
+        evidence: evidence,
+        duration: Duration(
+          seconds:
+              int.tryParse(
+                Platform.environment['MIXROOM_MIDI_SOAK_SECONDS'] ?? '',
+              ) ??
+              1800,
+        ),
+      );
+    } catch (error, stack) {
+      evidence.writeln('FAILED: $error');
+      debugPrintStack(label: 'MIDI soak failed: $error', stackTrace: stack);
+    } finally {
+      await evidence.close();
+    }
   }
 
   @override
