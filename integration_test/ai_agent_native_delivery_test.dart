@@ -70,6 +70,11 @@ void main() {
       expect(controller.snapshot()['tempo_bpm'], tempo);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => controller.waitForEditorShutdown().timeout(
+          const Duration(seconds: 30),
+        ),
+      );
       await gateway.close();
     }
   }, skip: !enabled);
@@ -229,7 +234,11 @@ void main() {
           }
           expect(gateway.errors, isEmpty);
           expect(gateway.receipts, hasLength(2));
-          expect(gateway.receipts.first['ok'], isTrue);
+          expect(
+            gateway.receipts.first['ok'],
+            isTrue,
+            reason: 'Native receipt: ${gateway.receipts.first}',
+          );
           expect(
             gateway.receipts.last['state_digest'],
             gateway.receipts.first['state_digest'],
@@ -392,7 +401,9 @@ class _LoopbackGateway {
               'project_id': _project,
               'batch_id': 'set-tempo',
               'transaction_id': run,
-              'label': 'Set tempo',
+              'label': commands == null
+                  ? 'Set tempo'
+                  : 'Apply the requested MIDI edit',
               'requires_confirmation': false,
               'expected_state_digest': digest,
               'cursor': '2-0',
@@ -421,7 +432,11 @@ class _LoopbackGateway {
                 'run_id': run,
                 'project_id': _project,
                 'cursor': '3-0',
-                'text': 'The tempo is now 111 BPM.',
+                'text': frame['ok'] != true
+                    ? 'The edit was refused.'
+                    : commands == null
+                    ? 'The tempo is now 111 BPM.'
+                    : 'The MIDI edit was verified.',
               });
             }
         }
