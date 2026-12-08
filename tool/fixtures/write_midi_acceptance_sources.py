@@ -65,6 +65,22 @@ def score(programs: list[int], density: int, beats: int = 16,
     return b"MThd" + pack(">IHHH", 6, 1, len(lanes) + 1, 480) + conductor + b"".join(lanes)
 
 
+def voice_budget_score() -> bytes:
+    # The reference SF3's drawbar organ has one matching region per
+    # key at velocity 73 across this range. Each chord uses 64 voices.
+    events = [
+        (0, b"\xff\x51\x03\x07\xa1\x20"),
+        (0, b"\xff\x58\x04\x04\x02\x18\x08"),
+        (0, bytes([0xc0, 16])),
+        (0, bytes([0xb0, 7, 24])),
+    ]
+    for start in range(0, 16 * 480, 960):
+        for key in range(24, 88):
+            events.append((start, bytes([0x90, key, 73])))
+            events.append((start + 840, bytes([0x80, key, 0])))
+    return b"MThd" + pack(">IHHH", 6, 0, 1, 480) + track(events)
+
+
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
@@ -79,3 +95,4 @@ if __name__ == "__main__":
         score([0] * 31, 4, polyphony=4, controller_bursts=True),
     )
     (output / "long.mid").write_bytes(score([0, 24, 48], 1, beats=392))
+    (output / "polyphony.mid").write_bytes(voice_budget_score())

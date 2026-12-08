@@ -143,6 +143,11 @@ int main(int argc, char** argv)
         };
         for (int program = 0; program < 128; ++program) verifyProgram(program, 0, 60);
         for (int pitch = 35; pitch <= 81; ++pitch) verifyProgram(0, 9, pitch);
+        auto full = sequence(16, 0, 60, false, 64);
+        ClipSynth fullPolyphony(prepareClipSchedule(full.data(), full.size(), bank,
+                                                   "synthetic-test-bank"));
+        check(peak(render(fullPolyphony, 0)) > .0001f,
+              "the admitted 64-voice schedule rendered silence");
         auto crowded = sequence(16, 0, 60, false, 65);
         bool rejected = false;
         try

@@ -2,10 +2,20 @@
 
 Run the isolated test application with its own library. Run tests with
 synthetic and private inputs locally. The prepared sample generator creates
-acoustic, orchestral, electronic, pop, dense and long MIDI files.
+acoustic, orchestral, electronic, pop, dense, 64-voice and long MIDI files.
 
 ```sh
 python3 tool/fixtures/write_midi_acceptance_sources.py /tmp/mixroom-midi-fixtures
+```
+
+The isolated app opens an editable test project on launch. Undo a test import
+before comparing playback modes, or open a fresh local library in a separate
+instance of the same test bundle.
+
+```sh
+library="$(mktemp -d "${TMPDIR:-/tmp}/mixroom-midi-manual.XXXXXX")"
+touch "$library/.mixroom-midi-test"
+open -n -a "/path/to/isolated-Mixroom.app" --env "MIXROOM_MANUAL_MIDI_LIBRARY=$library"
 ```
 
 1. In an empty project choose **Add → Import MIDI file**. Open `acoustic.mid`.
