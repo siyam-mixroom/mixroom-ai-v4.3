@@ -259,6 +259,10 @@ void main() {
             expect(all.skip(1).take(clips.length - 1), clips.skip(1));
           }
           expect(added['instrument_id'], instrument);
+          if (newReferenceRow) {
+            expect(after['selected_row_id'], added['row_id']);
+            expect(after['selected_clip_ids'], [clips.first['clip_id']]);
+          }
           expect((added['midi_notes'] as List).map((note) => note['pitch']), [
             72,
             76,

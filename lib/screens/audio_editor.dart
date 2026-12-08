@@ -98651,17 +98651,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                         primaryClipIndex,
                                                         origin,
                                                       ) {
+                                                        // Rebuilding the clip list can report the same
+                                                        // selection while a command selects a new row.
+                                                        final primaryChanged =
+                                                            primaryClipIndex !=
+                                                            _timelinePrimarySelectedClipIndex;
                                                         _timelineSelectedClipIndices =
                                                             List<int>.from(
                                                               selectedClipIndices,
                                                             );
                                                         _timelinePrimarySelectedClipIndex =
                                                             primaryClipIndex;
-                                                        if (primaryClipIndex >=
-                                                                0 &&
-                                                            primaryClipIndex <
-                                                                _audioTracks
-                                                                    .length) {
+                                                        if ((primaryChanged ||
+                                                                origin ==
+                                                                    TimelineSelectionChangeOrigin.interaction) &&
+                                                            _isValidClipIndex(primaryClipIndex)) {
                                                           final clipRow =
                                                               _audioTracks[primaryClipIndex]
                                                                   .rowIndex;
