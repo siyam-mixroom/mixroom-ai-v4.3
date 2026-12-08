@@ -38,6 +38,12 @@ Set `MIXROOM_MIDI_EXPORT_EVIDENCE` to a disposable directory when running `test/
 
 The General MIDI runtime fixture exercises the native Flutter-to-JUCE load, audition and export path with a pinned local bank. See [runtime checks and launch instructions](midi-production/IMPLEMENTATION_STATUS.md).
 
+Use the `graph` variant of `tool/test/run_midi_native_codec_fixture.sh` on a
+target with audio output. It verifies playback, loop, seek, audition release and
+actual PCM in the exported WAV. The codec variant verifies file interchange.
+For Mac timing, run the isolated full-app workload and retain the peak
+callback, device xrun and source-edit timing data. [Reproduction commands](midi-production/IMPLEMENTATION_STATUS.md#reproduction)
+
 ## Fast Local Checks
 
 Composer coverage includes the `segmented` macOS case in

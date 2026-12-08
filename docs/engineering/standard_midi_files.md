@@ -106,3 +106,9 @@ Roll back by reverting the MIDI interchange commits in reverse order. Projects k
 ### Real-time General MIDI rollout candidate
 
 Add `MIXROOM_TEST_GM_REALTIME=true` to the isolated test app to render MIDI in the native timeline and offline graphs. The native preparation worker verifies the bank, shares decoded samples and schedules the current notes and source controls. Playback instances keep independent voices and row mixing. Read the implementation status for platform evidence, acceptance gates, and the isolated launch command. [General MIDI implementation status](midi-production/IMPLEMENTATION_STATUS.md)
+
+Edited performance export can allocate up to 127 clips with one conductor
+track. A melodic or percussion channel can be reused after an idle MIDI tick.
+Concurrent use of the same percussion channel and more than 15 independent
+melodic channels get separate diagnostics. Keep the original-file export for
+source order or routing that an edited one-port file cannot express.
