@@ -100,7 +100,13 @@ Uint8List? buildMidiPerformanceTimelineSource({
 
   // The editable notes own key, onset, duration and velocity. The source channel
   // owns controller state. Off edges precede on edges where two notes touch.
-  for (final note in notes) {
+  final orderedNotes = notes.indexed.toList()
+    ..sort((a, b) {
+      final onset = a.$2.startBeat.compareTo(b.$2.startBeat);
+      return onset == 0 ? a.$1.compareTo(b.$1) : onset;
+    });
+  final previousEnds = <int, int>{};
+  for (final (_, note) in orderedNotes) {
     if (!note.startBeat.isFinite ||
         !note.lengthBeats.isFinite ||
         !note.velocity.isFinite ||
@@ -120,6 +126,10 @@ Uint8List? buildMidiPerformanceTimelineSource({
     );
     if (exportFrames != null) end = math.min(end, exportFrames);
     if (end > maxFrames) return null;
+    // MIDI 1.0 releases the oldest outstanding note of a key on this lane.
+    // A nested edit would release a different note from the one in the editor.
+    if ((previousEnds[note.pitch] ?? 0) > end) return null;
+    previousEnds[note.pitch] = end;
     add(start, 2, [0x90 | channel, note.pitch, velocity]);
     add(end, 0, [0x80 | channel, note.pitch, 0]);
     lastFrame = math.max(lastFrame, end);

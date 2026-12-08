@@ -22,6 +22,9 @@ typedef MidiPerformanceExportClip = ({
 typedef _Event = ({double seconds, int priority, int order, List<int> bytes});
 
 const _maxEvents = MidiPerformance.maxEvents;
+// One of the importer-supported 128 tracks is reserved for the conductor.
+const _maxEditedClips = 127;
+const _percussionChannel = 9;
 
 Uint8List buildEditedMidiPerformanceFile(
   List<MidiPerformanceExportClip> clips, {
@@ -30,7 +33,7 @@ Uint8List buildEditedMidiPerformanceFile(
   required int denominator,
 }) {
   if (clips.isEmpty ||
-      clips.length > 16 ||
+      clips.length > _maxEditedClips ||
       !bpm.isFinite ||
       bpm <= 0 ||
       numerator < 1 ||
@@ -43,28 +46,53 @@ Uint8List buildEditedMidiPerformanceFile(
     );
   }
 
+  for (final clip in clips) {
+    _validateTiming(clip);
+  }
   final clock = _ExportClock(clips, bpm);
   final tracks = <Uint8List>[
     _encodeTrack(clock.temposAndMeters(numerator, denominator), clock.tick),
   ];
-  final used = <int>{};
+  final occupiedThrough = List<int?>.filled(16, null);
+  final sortedClips = clips.indexed.toList()
+    ..sort((a, b) {
+      final start = a.$2.startSec.compareTo(b.$2.startSec);
+      return start == 0 ? a.$1.compareTo(b.$1) : start;
+    });
   var eventCount = 0;
-  for (final clip in clips) {
-    final preferred = clip.drums ? 9 : (clip.binding?.channel ?? 1) - 1;
+  for (final (_, clip) in sortedClips) {
+    final firstTick = clock.tick(clip.startSec);
+    final lastTick = clock.tick(clip.startSec + clip.lengthSec);
+    final preferred = clip.drums
+        ? _percussionChannel
+        : (clip.binding?.channel ?? 1) - 1;
+    final available = [
+      for (var channel = 0; channel < occupiedThrough.length; channel++)
+        if (channel != _percussionChannel &&
+            (occupiedThrough[channel] ?? -1) < firstTick)
+          channel,
+    ];
     var channel = preferred;
-    if (!clip.drums && (channel == 9 || used.contains(channel))) {
-      channel = List.generate(
-        16,
-        (index) => index,
-      ).indexWhere((value) => value != 9 && !used.contains(value));
+    if (!clip.drums &&
+        (!available.contains(preferred) ||
+            occupiedThrough[preferred] != null)) {
+      // Preserve one track per clip and unused channels when possible.
+      channel =
+          available.where((c) => occupiedThrough[c] == null).firstOrNull ??
+          (available.contains(preferred) ? preferred : available.firstOrNull) ??
+          -1;
     }
-    if (channel < 0 || !used.add(channel)) {
-      throw const MidiFileException(
-        'This selection needs independent MIDI output channels. Export fewer clips together.',
+    if (channel < 0 || (occupiedThrough[channel] ?? -1) >= firstTick) {
+      throw MidiFileException(
+        clip.drums
+            ? 'Independent percussion clips need channel 10 at the same MIDI tick. Export them separately or export the original MIDI.'
+            : 'This mix needs more than 15 independent melodic channels at the same MIDI tick. Export a smaller selection or export the original MIDI.',
       );
     }
+    final reused = occupiedThrough[channel] != null;
+    occupiedThrough[channel] = lastTick;
 
-    final events = _projectClip(clip, channel, clock.tick);
+    final events = _projectClip(clip, channel, clock.tick, reused: reused);
     eventCount += events.length + 1;
     if (eventCount > _maxEvents - 1024) {
       throw const MidiFileException(
@@ -190,11 +218,7 @@ class _ExportClock {
   }
 }
 
-List<_Event> _projectClip(
-  MidiPerformanceExportClip clip,
-  int channel,
-  int Function(double) tick,
-) {
+void _validateTiming(MidiPerformanceExportClip clip) {
   final start = clip.trimSec;
   final end = start + clip.lengthSec;
   if (!start.isFinite ||
@@ -203,11 +227,21 @@ List<_Event> _projectClip(
       end <= start ||
       !clip.startSec.isFinite ||
       clip.startSec < 0 ||
+      !(clip.startSec + clip.lengthSec).isFinite ||
       !clip.noteBpm.isFinite ||
       clip.noteBpm <= 0) {
     throw const MidiFileException('The MIDI clip has invalid timing.');
   }
+}
 
+List<_Event> _projectClip(
+  MidiPerformanceExportClip clip,
+  int channel,
+  int Function(double) tick, {
+  required bool reused,
+}) {
+  final start = clip.trimSec;
+  final end = start + clip.lengthSec;
   final events = <_Event>[];
   void add(double sourceSeconds, int priority, List<int> bytes) {
     final at =
@@ -218,6 +252,23 @@ List<_Event> _projectClip(
       order: events.length,
       bytes: bytes,
     ));
+  }
+
+  if (reused) {
+    // The previous track has sent All Sound Off at an earlier MIDI tick.
+    // Restore a neutral channel before the next clip's archived controls.
+    for (final message in [
+      [0xb0 | channel, 121, 0],
+      [0xb0 | channel, 0, 0],
+      [0xb0 | channel, 32, 0],
+      [0xb0 | channel, 7, 100],
+      [0xb0 | channel, 10, 64],
+      [0xb0 | channel, 11, 127],
+      [0xe0 | channel, 0, 64],
+      [0xc0 | channel, 0],
+    ]) {
+      add(start, 0, message);
+    }
   }
 
   final archive = clip.archive;
@@ -291,11 +342,14 @@ List<_Event> _projectClip(
     if (programs.isNotEmpty) add(start, 1, [0xc0 | channel, programs.single]);
   }
 
-  final notes = clip.notes.toList()
-    ..sort((a, b) => a.startBeat.compareTo(b.startBeat));
+  final notes = clip.notes.indexed.toList()
+    ..sort((a, b) {
+      final start = a.$2.startBeat.compareTo(b.$2.startBeat);
+      return start == 0 ? a.$1.compareTo(b.$1) : start;
+    });
   final previousEnds = <int, double>{};
   var audible = 0;
-  for (final note in notes) {
+  for (final (_, note) in notes) {
     final on = note.startBeat * 60 / clip.noteBpm;
     final off = on + note.lengthBeats * 60 / clip.noteBpm;
     if (!on.isFinite ||
