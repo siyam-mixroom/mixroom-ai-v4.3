@@ -43,7 +43,10 @@ Future<Map<String, Object?>> _diagnostics() async {
 }
 
 double _percentile(Map<String, Object?> data, double quantile) {
-  final buckets = (data['callbackProfileBuckets'] as List).cast<int>();
+  // The Apple diagnostics bridge returns JUCE array elements as strings.
+  final buckets = (data['callbackProfileBuckets'] as List)
+      .map((value) => int.parse(value.toString()))
+      .toList(growable: false);
   final count = buckets.fold<int>(0, (a, b) => a + b);
   final rank = (count * quantile).ceil();
   var total = 0;
@@ -79,6 +82,7 @@ Future<void> runGeneralMidiForegroundSoak(
   final id = clip['clip_id'] as String;
   final row = clip['row_index'] as int;
   final pitch = (clip['midi_notes'] as List).first['pitch'] as int;
+  final ordinaryClip = gm.values.reduce(math.max) + 1;
 
   final ordinary = await JuceAudioEngine.addRow('QA Basic Synth');
   final ordinaryIndex = (await JuceAudioEngine.getRows()).indexWhere(
@@ -87,7 +91,7 @@ Future<void> runGeneralMidiForegroundSoak(
   _require(ordinary >= 0 && ordinaryIndex >= 0, 'Missing ordinary synth row');
   _require(
     await JuceAudioEngine.loadMidiClip(
-      1000000,
+      ordinaryClip,
       ordinary,
       instrumentId: 'mixroom.basic_synth',
       instrumentName: 'Basic Synth',
@@ -118,6 +122,10 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   await JuceAudioEngine.setMasterMeterEnabled(true);
   await JuceAudioEngine.setRowMetersEnabled(true);
+  _require(
+    await JuceAudioEngine.preparePlaybackRoute(reason: 'generalMidiQa'),
+    'Could not prepare the native playback route',
+  );
   await JuceAudioEngine.setLoopRegion(
     enabled: true,
     startSeconds: 0,

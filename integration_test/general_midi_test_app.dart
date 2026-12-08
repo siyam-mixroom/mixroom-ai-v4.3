@@ -14,7 +14,9 @@ import 'test_harness.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  const rootPath = String.fromEnvironment('MIXROOM_MANUAL_MIDI_LIBRARY');
+  final rootPath =
+      Platform.environment['MIXROOM_MANUAL_MIDI_LIBRARY'] ??
+      const String.fromEnvironment('MIXROOM_MANUAL_MIDI_LIBRARY');
   if (rootPath.isEmpty || !Platform.isMacOS) {
     throw StateError('The MIDI playback test needs a dedicated Mac library.');
   }
