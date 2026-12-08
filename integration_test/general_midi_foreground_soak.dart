@@ -31,6 +31,15 @@ Future<double> _rowRms(int row) async {
   return math.max(meter[2], meter[3]);
 }
 
+Future<double> _masterPeak() async {
+  final meter = await JuceAudioEngine.getMasterMeterValues();
+  _require(
+    meter.length == 4 && meter.every((v) => v.isFinite),
+    'Invalid meter',
+  );
+  return math.max(meter[0], meter[1]);
+}
+
 Future<Map<String, Object?>> _diagnostics() async {
   final data = await _engine.invokeMapMethod<String, Object?>(
     'getEngineDiagnostics',
@@ -129,19 +138,26 @@ Future<void> runGeneralMidiForegroundSoak(
   );
   await JuceAudioEngine.pause();
   await JuceAudioEngine.seekTransport(0);
-  await _until(() async => await _rowRms(row) <= _threshold);
   await JuceAudioEngine.resetRealtimePerformanceStats();
   final initial = await _diagnostics();
 
-  Future<double> playToMeter(Stopwatch clock) async {
-    _require(await JuceAudioEngine.play(), 'Device failed to play');
-    await _until(() async => await _rowRms(row) > _threshold);
-    return clock.elapsedMicroseconds / 1000.0;
+  Future<double?> playToMeter(Stopwatch clock, {required bool gmOnly}) async {
+    await editor.transportControl('play');
+    _require(
+      editor.snapshot()['transport']['playing'] == true,
+      'Editor did not play',
+    );
+    final poll = Stopwatch()..start();
+    while (poll.elapsed < const Duration(seconds: 5)) {
+      final signal = gmOnly ? await _rowRms(row) : await _masterPeak();
+      if (signal > _threshold) return clock.elapsedMicroseconds / 1000.0;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    return null;
   }
 
   final wall = Stopwatch()..start();
-  final firstSound = await playToMeter(Stopwatch()..start());
-  await _until(() async => await _rowRms(ordinaryIndex) > _threshold);
+  final firstSound = await playToMeter(Stopwatch()..start(), gmOnly: false);
   emit({
     'event': 'started',
     'gmClips': gm.length,
@@ -160,23 +176,29 @@ Future<void> runGeneralMidiForegroundSoak(
   var nextEdit = const Duration(seconds: 10);
   var nextReport = const Duration(seconds: 30);
   var peakRowRms = 0.0;
-  final restartLatencies = <double>[];
+  var peakOrdinaryRowRms = 0.0;
+  final restartLatencies = <double?>[];
   try {
     while (wall.elapsed < duration) {
       final elapsed = wall.elapsed;
+      await JuceAudioEngine.setRowMetersEnabled(true);
       peakRowRms = math.max(peakRowRms, await _rowRms(row));
+      peakOrdinaryRowRms = math.max(
+        peakOrdinaryRowRms,
+        await _rowRms(ordinaryIndex),
+      );
       if (elapsed >= nextEdit) {
         nextEdit += const Duration(seconds: 10);
         await JuceAudioEngine.seekTransport((edits % 7) + .437);
         if (edits % 3 == 0) {
           // Pause isolates the changed GM clip from already sounding material.
-          await JuceAudioEngine.pause();
+          await editor.transportControl('pause');
           await Future<void>.delayed(const Duration(milliseconds: 250));
           if (await _rowRms(row) > _threshold) quietFailures++;
           final latency = Stopwatch()..start();
           await editor.repitchMidiNote(id, pitch + 1);
           await JuceAudioEngine.seekTransport(0);
-          restartLatencies.add(await playToMeter(latency));
+          restartLatencies.add(await playToMeter(latency, gmOnly: true));
         } else {
           await editor.repitchMidiNote(id, pitch + 1);
         }
@@ -185,8 +207,12 @@ Future<void> runGeneralMidiForegroundSoak(
         await editor.undo();
         if (edits % 6 == 2) {
           _require(
-            (await editor.midiFixture('audition_general_midi'))?['played'] ==
-                true,
+            await JuceAudioEngine.playPreviewMidiNote(
+              gm[id]!,
+              pitch: pitch + 5,
+              velocity: .65,
+              durationMs: 160,
+            ),
             'GM audition failed',
           );
           gmAuditionCount++;
@@ -219,7 +245,7 @@ Future<void> runGeneralMidiForegroundSoak(
       await Future<void>.delayed(const Duration(milliseconds: 60));
     }
   } finally {
-    await JuceAudioEngine.pause();
+    await editor.transportControl('pause');
   }
 
   await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -232,6 +258,7 @@ Future<void> runGeneralMidiForegroundSoak(
     'auditions': gmAuditionCount,
     'quietFailures': quietFailures,
     'peakGmRowRms': peakRowRms,
+    'peakOrdinaryRowRms': peakOrdinaryRowRms,
     'editRestartToSoundMs': restartLatencies,
     'p50MsUpper': _percentile(data, .5),
     'p95MsUpper': _percentile(data, .95),
@@ -239,6 +266,13 @@ Future<void> runGeneralMidiForegroundSoak(
     ...data,
   });
   await evidence.flush();
+  _require(firstSound != null, 'Missing master output after playback start');
+  _require(peakOrdinaryRowRms > _threshold, 'Ordinary synth remained silent');
+  _require(peakRowRms > _threshold, 'General MIDI remained silent');
+  _require(
+    !restartLatencies.contains(null),
+    'An edited restart remained silent',
+  );
   _require(edits >= 1 && gmAuditionCount >= 1, 'No edit or audition verified');
   _require(quietFailures == 0, 'GM lane failed to fall silent after pause');
 }
