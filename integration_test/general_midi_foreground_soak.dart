@@ -149,6 +149,9 @@ Future<void> runGeneralMidiForegroundSoak(
     );
     final poll = Stopwatch()..start();
     while (poll.elapsed < const Duration(seconds: 5)) {
+      // Transport transitions recompute UI meter demand. Keep the probe on
+      // while the mixer is closed so an inactive meter cannot look like silence.
+      if (gmOnly) await JuceAudioEngine.setRowMetersEnabled(true);
       final signal = gmOnly ? await _rowRms(row) : await _masterPeak();
       if (signal > _threshold) return clock.elapsedMicroseconds / 1000.0;
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -193,6 +196,7 @@ Future<void> runGeneralMidiForegroundSoak(
         if (edits % 3 == 0) {
           // Pause isolates the changed GM clip from already sounding material.
           await editor.transportControl('pause');
+          await JuceAudioEngine.setRowMetersEnabled(true);
           await Future<void>.delayed(const Duration(milliseconds: 250));
           if (await _rowRms(row) > _threshold) quietFailures++;
           final latency = Stopwatch()..start();
@@ -248,6 +252,7 @@ Future<void> runGeneralMidiForegroundSoak(
     await editor.transportControl('pause');
   }
 
+  await JuceAudioEngine.setRowMetersEnabled(true);
   await Future<void>.delayed(const Duration(milliseconds: 250));
   if (await _rowRms(row) > _threshold) quietFailures++;
   final data = await _diagnostics();
