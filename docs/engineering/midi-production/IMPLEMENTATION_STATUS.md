@@ -1,5 +1,41 @@
 # General MIDI production implementation
 
+## December 8 production acceptance
+
+The reviewed starting point was draft #23 at `6fc65b81cf744362c521b1e7020e2f1ee525893c`. GitHub readback confirmed the unchanged stack from #17 through #23 before work began. The hardening stack stays in draft. Production approval requires closing the performance, platform, licensing and older-writer gates below.
+
+| Area | Draft and implementation | Verification and release disposition |
+| --- | --- | --- |
+| A. macOS | [#24](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/24). `RealtimeCallbackProfile.h` captures the real device callback. `general_midi_foreground_soak.dart` drives the full app with repeated edits under playback. | The native foreground test imported six orchestral tracks, played them, duplicated and deleted a row, undid and redid the duplicate, and reopened 192 notes with one archived performance. The file panels exposed a disabled confirmation during automation. The soak recorded a CoreAudio xrun and a deadline miss, which blocks release. |
+| B. Platforms | [#25](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/25). Windows JUCE initializes after DLL loading and posts completion to the host window. The pinned ONNX artifacts use verified upstream packages. GM schedules enter JUCE through the platform bridges. | The original Windows job failed before any Dart tests. A direct process run identified `0xc0000005`, and the host-window fix reached the native assertions. iOS CocoaPods installed both exact 1.22.0 packages. Physical Windows audio and Android hardware verification remain open. |
+| C. Fidelity | [#26](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/26). The exporter reuses disjoint channels with neutral controller state. Scheduling checks layered voice needs and restores pedal-held notes. | Native synthesis and the Dart and Mido export fixtures passed. A single MIDI port still provides one conventional percussion channel and 15 melodic channels. Simultaneous ownership collisions get explicit diagnostics. |
+| D. Safety and bank | [#27](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/27). A local kernel lock covers the MIDI revision comparison and commit. Release packaging validates exact bank and notice hashes. | Two separate Flutter test processes opened one project by its original and aliased paths. One committed revision 2 and one rejected its stale snapshot. The bank and project suite passed 33 tests. The release manifest is empty. Older writers do not participate in the new lock and advanced canonical cloud writes remain disabled. |
+| E. Upstream | [MIDI-only integration sequence](UPSTREAM_INTEGRATION.md). Andrew main was fetched and inspected at `ee72fe45aa92752731a822190d9cdc3b95a5b7c0`. | A local dry run found 19 conflicting paths in the MIDI delta. The integration was planned against Andrew's actual code. |
+
+### Fidelity boundaries
+
+- Original SMF bytes are available for exact export when they fit the existing 64 KiB source archive. The bounded performance archive separately retains the ordered source channel events. Reconstructed edits retain controller order and place touching note-offs before note-ons. They cannot recover all original interleaving after an arbitrary note edit.
+- Independent lanes sharing a source channel use separate synth instances with copied source controller state. An edited export with overlapping independent percussion streams needs separate files or the original SMF. Disjoint reuses must be separated by at least one exported tick to avoid ambiguous ordering across SMF tracks.
+- The runtime admits FIFO same-pitch releases and rejects nested releases it cannot honor. A seek or loop rebuilds key and pedal state and retriggers held pitched notes. Sample position, envelope phase and old percussion tails are outside that recovery contract.
+- A clip allows 64 held sample voices, 16 audition voices and 512 scheduled events per source second. SoundFont regions may consume multiple voices per note. Release tails can be reclaimed independently. The graph caps live GM clips at 32. One decoded bank can be resident at a time while verified bank versions can coexist on disk.
+- Graph retirement keeps displaced processors and bank leases alive beyond the render-generation grace interval. Preparation, bank decoding and normal retirement occur off the callback. The existing exports and realtime fixtures exercise rebuilds and repeated edits. Production still needs tighter evidence for worst-case controller bursts across many simultaneous lanes.
+
+### Reproduction
+
+```sh
+python3 tool/fixtures/write_midi_acceptance_sources.py /tmp/mixroom-midi-fixtures
+tool/test/run_general_midi_runtime.sh
+tool/test/run_midi_project_process_fixture.sh
+dart run tool/check_midi_release_assets.dart
+python3 tool/test/prepare_midi_ios_onnxruntime.py /tmp/mixroom-ort-pods \
+  --downloads /tmp/mixroom-ort-downloads
+MIXROOM_IOS_ONNXRUNTIME_PODS=/tmp/mixroom-ort-pods \
+  tool/test/run_midi_native_codec_fixture.sh ios <simulator-id> graph
+tool/test/run_midi_native_codec_fixture.sh android <emulator-id> graph
+```
+
+The Mac soak uses the opt-in macOS debug profiler, a marked disposable library and the original electronic fixture. The monitor polls the native meters every 20 ms for start and edit-restart latency. These are software observations of output signal. The device's xrun and callback timing are measured separately.
+
 [Importer PR #17](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/17) is independently releasable at `a1408066079e6221a5991cf9a8b2a0daa6337a89`. [Pilot PR #18](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/18) is the stack base at `9379823356bde9d64c549a8ddd8d4e6384f377bd`. GitHub reported successful existing CI for both drafts. The verified pilot is the baseline for this stack.
 
 | Priority | Branch | Depends on | Status and acceptance |
