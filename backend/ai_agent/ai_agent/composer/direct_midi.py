@@ -12,11 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..graphs.common import stable_id
 from ..llm.registry import get_registry
 from ..llm.usage import UsageCallback, UsageLimit
-from .context import brief_length
+from .context import brief_length, harmony_spans
 from .models import Candidate, MidiNote, MidiTrack
 from .providers import ProviderError
 from .render import drum_lane_pitches
 from .source import note_limit
+from .theory import chord_classes
 from .validate import validate_notes
 
 
@@ -92,6 +93,13 @@ async def generate_direct_midi(
                                     pitched=brief["role"] != "drums", enforce_style_heuristics=False)
             if not result.ok:
                 raise ProviderError("candidate_rejected", ". ".join(result.errors[:3]))
+            if constraints.get("preserve_pitch_sequence"):
+                original = sorted(brief["source"]["notes"], key=lambda note: (note[1], note[0]))
+                generated = sorted(draft.notes, key=lambda note: (note.start_beat, note.pitch))
+                if [note[0] for note in original] != [note.pitch for note in generated]:
+                    raise ProviderError("candidate_rejected", "Keep the original pitches and note count in chronological order.")
+            if constraints.get("exact_harmony"):
+                _check_exact_harmony(draft.notes, brief, length)
         except UsageLimit as exc:
             raise ProviderError("model_budget", str(exc)) from exc
         except ProviderError as exc:
@@ -113,6 +121,18 @@ async def generate_direct_midi(
             provenance={"writer": "structured_midi", "musical_plan": draft.musical_plan},
         )
     raise ProviderError("direct_midi_failed", f"Direct MIDI could not write a valid part. {error}")
+
+
+def _check_exact_harmony(notes: list[MidiNote], brief: dict[str, Any], length: float) -> None:
+    project = brief["project"]
+    for start, end, chord in harmony_spans(brief["harmony"], length):
+        tones = set(chord_classes(chord, project["key"], project["scale"]))
+        sounded = {note.pitch % 12 for note in notes
+                   if note.velocity > 0 and min(note.end_beat, end) - max(note.start_beat, start) > 1e-6}
+        if sounded - tones:
+            raise ProviderError("candidate_rejected", f"Use only {chord} chord tones from beat {start:g} to {end:g}.")
+        if brief["role"] in {"chords", "pad"} and tones - sounded:
+            raise ProviderError("candidate_rejected", f"Voice all tones of {chord} from beat {start:g} to {end:g}.")
 
 
 async def _write(request: dict[str, Any], feedback: str, usage: UsageCallback | None) -> tuple[DirectMidiDraft, str, dict[str, int | float]]:

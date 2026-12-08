@@ -92,7 +92,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       withBoundarySilence: withBoundarySilence,
       durationMs: durationMs,
     );
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -122,7 +122,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       throw StateError('Missing bundled audio fixture: $assetPath');
     }
     await source.copy(p.join(audioDirectory.path, fileName));
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -141,7 +141,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     double offset = 0,
     int durationMs = 1200,
   }) {
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -1191,7 +1191,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   );
 }
 
-Map<String, dynamic> _track({
+Map<String, dynamic> developmentEvalTrack({
   required String clipId,
   required String label,
   required int row,

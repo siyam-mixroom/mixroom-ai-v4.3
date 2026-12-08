@@ -1313,8 +1313,11 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
             payload["changes"] = changes or "No change shows in the snapshot (effect settings and automation shapes are not listed there)."
         if prepared.get("warnings"):
             payload["warnings"] = prepared["warnings"]
-        if prepared.get("composition"):
-            payload["composition"] = prepared["composition"]
+        if composition := prepared.get("composition"):
+            payload["composition"] = composition
+            if get_settings().is_local:
+                log.info("composer.compose_applied", run_id=ctx.run_id, providers=[item["provider"] for item in composition],
+                         receipts=len(result.receipts))
         snapshot_text = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else ""
         return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts),
                 "snapshot_text": snapshot_text, "revision_after": result.state_digest}

@@ -109,6 +109,11 @@ async def realize_commands(
             return [], f"I couldn't write that part safely, so I didn't change the project. {_short_write_error(exc)}"
         if problems := contract_problems("CompositionBrief", brief):
             return [], f"I couldn't use that composition brief. {problems[0]}"
+        constraints = brief["constraints"]
+        if constraints.get("preserve_pitch_sequence") and (not direct_midi or not source_notes):
+            return [], "Keeping the exact pitch sequence requires a Direct MIDI rewrite of an existing MIDI clip."
+        if constraints.get("exact_harmony") and (not direct_midi or not brief.get("harmony") or brief["role"] == "drums"):
+            return [], "Exact harmony requires a pitched Direct MIDI part and an explicit chord progression."
         if brief.get("harmony") and (problem := harmony_problem(brief["harmony"], brief["project"])):
             return [], f"I couldn't use the shared harmony. {problem}"
         if brief.get("harmony"):

@@ -53,7 +53,7 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "brief": {
             "type": "string",
             "maxLength": 1000,
-            "description": "What the part should sound like and do, in your words: feel, rhythm, register, what to keep and what to change. The composer reads only this, not the chat.",
+            "description": "What the part should sound like and do, in your words: feel, rhythm, register, what to keep and what to change. Always include this for the notation provider.",
         },
         "clip_id": {
             "type": "string",
@@ -92,7 +92,7 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "constraints": {
             "type": "object", "additionalProperties": False,
             "properties": {
-                key: value for key, value in get_contracts().schemas["composition.schema.json"]["$defs"]["CompositionBrief"]
+                key: value for key, value in _COMPOSITION["CompositionBrief"]
                 ["properties"]["constraints"]["properties"].items()
                 if key in {"pitch_range", "avoid_pitch_classes", "max_notes", "diatonic_only"}
             },
@@ -122,6 +122,12 @@ def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
     choices = ["llm", "rules", "hybrid"]
     if settings.is_local:
         choices.append("direct_midi")
+        constraint_schema = properties["constraints"]
+        direct_constraints = _COMPOSITION["CompositionBrief"]["properties"]["constraints"]["properties"]
+        properties["constraints"] = {**constraint_schema, "properties": {
+            **constraint_schema["properties"],
+            **{name: direct_constraints[name] for name in ("preserve_pitch_sequence", "exact_harmony")},
+        }}
     if settings.is_local and settings.composer_midi_llm_enabled:
         choices.append("midi_llm")
     properties["provider"] = {"type": "string", "enum": choices,

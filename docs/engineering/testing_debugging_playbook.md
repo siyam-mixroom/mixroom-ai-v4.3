@@ -52,6 +52,8 @@ worker, PostgreSQL and Redis to verify same-row MIDI segments and atomic Undo.
 The separate native listening fixture builds disposable projects and exports
 blinded WAV pairs for producer review. [Composer test report](composer_v2/TEST_REPORT.md)
 
+For Direct MIDI acceptance, rerender the saved takes on the integrated macOS app, verify note events after project load, and match each pair's playback levels. Run the separate native V4 delivery fixture against the loopback gateway and worker. It checks applied editable notes, JUCE PCM, Undo and Redo. The local `composer.compose_applied` worker event identifies the provider after a verified receipt. [Direct MIDI steps and results](composer_v2/DIRECT_MIDI_COMPOSER.md)
+
 For the [comment-control corrections](evidence/pro11_comment_controls_20261018/README.md),
 run `test/project_comments_ui_test.dart` for username/fallback, header spacing,
 reply-send contrast, resolve/reopen and localized layout checks. The isolated

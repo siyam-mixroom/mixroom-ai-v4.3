@@ -129,19 +129,76 @@ async def test_diatonic_only_is_enforced_through_the_direct_write(monkeypatch):
     assert error is not None and "explicitly requested C major" in error
 
 
-async def test_produce_uses_existing_notation_provider_with_direct_midi_enabled(monkeypatch):
+async def test_exact_pitch_sequence_rejects_added_notes_and_keeps_requested_expression(monkeypatch):
+    notes = [_note(65), _note(67, at=1.), _note(65, at=2.)]
+    clip = {**_clip(notes[0]), "midi_notes": [note.model_dump() for note in notes], "note_count": len(notes)}
+    extra_note = _note(66, at=.75)
+    expression = [_note(65, at=.13, velocity=.4), _note(67, at=1.2, length=.5), _note(65, at=2.3)]
+    writer = AsyncMock(side_effect=[_draft(*notes, extra_note), _draft(*expression)])
+    monkeypatch.setattr(direct_midi, "_write", writer)
+    args = {"clip_id": "original", "constraints": {"preserve_pitch_sequence": True}}
+    commands, error = await _compose(args=args, clips=[clip])
+    assert error is None
+    assert "note count" in writer.await_args.args[1]
+    assert commands == [{"name": "midi.replace_notes", "args": {"clip_id": "original",
+                         "notes": [note.model_dump() for note in expression]}}]
+
+    writer.side_effect = None
+    writer.return_value = _draft(_note(67), _note(65, at=1.), _note(65, at=2.))
+    commands, error = await _compose(args=args, clips=[clip])
+    assert commands == []
+    assert error and "chronological order" in error
+
+
+async def test_exact_harmony_checks_held_tones_and_complete_chord_spans(monkeypatch):
+    harmony = {"harmonic_rhythm_beats": 2, "progression": [{"chord": "C"}, {"chord": "F"}]}
+    args = {"role": "chords", "harmony": harmony, "constraints": {"exact_harmony": True}}
+    c_major = [_note(pitch, at=0., length=2.) for pitch in (60, 64, 67)]
+    f_major = [_note(pitch, at=2., length=2.) for pitch in (60, 65, 69)]
+    across_change = _note(64, at=1.9, length=.2)
+    writer = AsyncMock(side_effect=[_draft(*c_major, across_change, *f_major), _draft(*c_major, *f_major)])
+    monkeypatch.setattr(direct_midi, "_write", writer)
+    commands, error = await _compose(args=args)
+    assert error is None
+    assert "Use only F chord tones from beat 2 to 4" in writer.await_args.args[1]
+    assert commands[0]["args"]["notes"] == [note.model_dump() for note in [*c_major, *f_major]]
+
+    writer.side_effect = None
+    writer.return_value = _draft(*c_major, *f_major[:-1])
+    commands, error = await _compose(args=args)
+    assert commands == []
+    assert error and "Voice all tones of F from beat 2 to 4" in error
+
+
+@pytest.mark.parametrize(("constraints", "message"), [
+    ({"preserve_pitch_sequence": True}, "existing MIDI clip"),
+    ({"exact_harmony": True}, "explicit chord progression"),
+])
+async def test_exact_constraints_require_supported_input(monkeypatch, constraints, message):
+    writer = AsyncMock()
+    monkeypatch.setattr(direct_midi, "_write", writer)
+    commands, error = await _compose(args={"constraints": constraints})
+    assert commands == []
+    assert error and message in error
+    writer.assert_not_awaited()
+
+
+@pytest.mark.parametrize("allow_direct", [False, True])
+async def test_notation_remains_selectable_with_direct_midi_enabled(monkeypatch, allow_direct):
     writer = AsyncMock(return_value=graph.SpecDraft(instrument_id=_PIANO, reason="musical part", summary="Piano",
                        notation_json='{"kind":"line","line":{"tokens":"C4/4 D4/4 E4/4 C4/4","octave_center":4}}'))
     monkeypatch.setattr(graph, "_model_writer", writer)
-    commands, error = await _compose(allow_direct_midi=False)
+    commands, error = await _compose(args={"provider": "llm"} if allow_direct else None, allow_direct_midi=allow_direct)
     assert error is None and commands[0]["name"] == "midi.create_clip"
     writer.assert_awaited_once()
 
 
 async def test_direct_midi_is_unavailable_outside_local_compose(monkeypatch):
     assert "direct_midi" in _compose_schema({})["properties"]["provider"]["enum"]
+    assert "exact_harmony" in _compose_schema({})["properties"]["constraints"]["properties"]
     monkeypatch.setattr(get_settings(), "env", "staging")
     assert "direct_midi" not in _compose_schema({})["properties"]["provider"]["enum"]
+    assert "exact_harmony" not in _compose_schema({})["properties"]["constraints"]["properties"]
     commands, error = await _compose()
     assert commands == []
     assert error == "Direct MIDI is available only for Compose in local development."

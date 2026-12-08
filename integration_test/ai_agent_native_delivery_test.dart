@@ -303,10 +303,16 @@ void main() {
             });
           }
           if (reference || newReferenceRow) {
+            // Let the timeline reconcile the imported clips before staging the reference.
+            await tester.pump();
             await editor.midiFixture(
               'stage_reference_for_verification',
               path: clips.first['clip_id'] as String,
             );
+            await tester.pump();
+            expect(editor.snapshot()['selected_clip_ids'], [
+              clips.first['clip_id'],
+            ]);
             await tester.runAsync(
               () => editor
                   .sendChatInput('Write a complementary motif on a new track.')
