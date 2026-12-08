@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 /// Serializes local writes with a cloud replacement's final commit.
 class ProjectFileOperations {
   static final _pending = <String, Future<void>>{};
+  static final _pendingWriters = <String, Future<void>>{};
   static final _backgroundSaves = <String, Future<void>>{};
 
   /// Prefer the platform's atomic replacement. If it cannot replace an
@@ -103,45 +104,54 @@ class ProjectFileOperations {
       await exists() ? await resolve() : directory.absolute.path,
     );
     final pathKey = Platform.isWindows ? canonical.toLowerCase() : canonical;
-    final digest = sha256.convert(utf8.encode(pathKey));
-    final locks = Directory(
-      p.join(Directory.systemTemp.path, 'mixroom-project-write-locks'),
-    );
-    final file = File(p.join(locks.path, '$digest.lock'));
-    if (synchronousIo) {
-      locks.createSync(recursive: true);
-      final lock = file.openSync(mode: FileMode.append);
+    // POSIX locks belong to the process. Serialize aliases within this app
+    // before opening the descriptor so closing one cannot release the other.
+    return _serialize(_pendingWriters, pathKey, () async {
+      final digest = sha256.convert(utf8.encode(pathKey));
+      final locks = Directory(
+        p.join(Directory.systemTemp.path, 'mixroom-project-write-locks'),
+      );
+      final file = File(p.join(locks.path, '$digest.lock'));
+      if (synchronousIo) {
+        locks.createSync(recursive: true);
+        final lock = file.openSync(mode: FileMode.append);
+        try {
+          lock.lockSync(FileLock.blockingExclusive);
+          return await action();
+        } finally {
+          lock.closeSync();
+        }
+      }
+      await locks.create(recursive: true);
+      final lock = await file.open(mode: FileMode.append);
       try {
-        lock.lockSync(FileLock.blockingExclusive);
+        await lock.lock(FileLock.blockingExclusive);
         return await action();
       } finally {
-        lock.closeSync();
+        await lock.close();
       }
-    }
-    await locks.create(recursive: true);
-    final lock = await file.open(mode: FileMode.append);
-    try {
-      await lock.lock(FileLock.blockingExclusive);
-      return await action();
-    } finally {
-      await lock.close();
-    }
+    });
   });
 
   static Future<T> exclusive<T>(
     Directory directory,
     Future<T> Function() action,
+  ) => _serialize(_pending, p.normalize(directory.absolute.path), action);
+
+  static Future<T> _serialize<T>(
+    Map<String, Future<void>> pending,
+    String key,
+    Future<T> Function() action,
   ) async {
-    final key = p.normalize(directory.absolute.path);
-    final previous = _pending[key];
+    final previous = pending[key];
     final release = Completer<void>();
-    _pending[key] = release.future;
+    pending[key] = release.future;
     try {
       if (previous != null) await previous;
       return await action();
     } finally {
       release.complete();
-      if (identical(_pending[key], release.future)) _pending.remove(key);
+      if (identical(pending[key], release.future)) pending.remove(key);
     }
   }
 }
