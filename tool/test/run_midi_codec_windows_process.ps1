@@ -21,9 +21,12 @@ try {
     Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
     throw 'The native Flutter MIDI executable timed out before writing its proof.'
   }
+  $process.WaitForExit()
+  $process.Refresh()
   Get-Content -LiteralPath $stdout, $stderr
-  if ($process.ExitCode -ne 0) {
-    $code = '0x{0:X8}' -f $process.ExitCode
+  $exitCode = $process.ExitCode
+  if ($null -eq $exitCode -or $exitCode -ne 0) {
+    $code = if ($null -eq $exitCode) { 'unavailable' } else { '0x{0:X8}' -f [int]$exitCode }
     $exeName = [System.IO.Path]::GetFileName($executable)
     Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=(Get-Date).AddMinutes(-3)} `
       -ErrorAction SilentlyContinue | Where-Object { $_.Message -like "*$exeName*" } |

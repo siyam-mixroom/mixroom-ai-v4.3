@@ -34,8 +34,6 @@
 
 namespace {
 
-juce::ScopedJuceInitialiser_GUI g_juce_initialiser;
-
 const flutter::EncodableValue* FindValue(const flutter::EncodableMap* args,
                                          const char* key) {
   if (args == nullptr) return nullptr;
@@ -952,6 +950,12 @@ void JuceAudioEnginePlugin::RunRecordingTask(
 // static
 void JuceAudioEnginePlugin::RegisterWithRegistrar(
     flutter::PluginRegistrarWindows* registrar) {
+  // JUCE creates a Windows message manager. Do this on Flutter's platform
+  // thread after the DLL loader lock has been released. The engine and its
+  // message manager live until process exit.
+  static const auto* const juce_runtime = new juce::ScopedJuceInitialiser_GUI();
+  (void)juce_runtime;
+
   auto channel =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           registrar->messenger(), "juce_audio_engine",
