@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/config/llm_config.dart';
+import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
 
@@ -70,19 +73,179 @@ void main() {
       await gateway.close();
     }
   }, skip: !enabled);
+
+  const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
+  testWidgets(
+    'V4 MIDI keeps its instrument beside an imported GM performance',
+    (tester) async {
+      final root = await Directory.systemTemp.createTemp(
+        'mixroom-mac-v4-midi-',
+      );
+      ProjectManager.setRootDirectoryForTesting(root);
+      addTearDown(() async {
+        ProjectManager.setRootDirectoryForTesting(null);
+        await root.delete(recursive: true);
+      });
+      final fixture = await createDevelopmentEvalFixture('empty_one_row');
+      final editor = AudioEditorEvaluationController();
+      const instrument = 'mixroom.basic_synth';
+      final gateway = await _LoopbackGateway.start(
+        endpoint!.port,
+        commands: [
+          {
+            'command_id': 'write-motif',
+            'name': 'midi.create_clip',
+            'args': {
+              'destination': {
+                'new_row': {'name': 'V4 motif', 'instrument_id': instrument},
+              },
+              'start_beat': 0,
+              'length_beats': 4,
+              'notes': [
+                {
+                  'pitch': 72,
+                  'start_beat': 0,
+                  'length_beats': .5,
+                  'velocity': .8,
+                },
+                {
+                  'pitch': 76,
+                  'start_beat': 1,
+                  'length_beats': .5,
+                  'velocity': .6,
+                },
+              ],
+            },
+          },
+        ],
+      );
+      try {
+        await tester.pumpWidget(
+          buildIntegrationTestApp(
+            home: AudioEditorScreen(
+              mode: 'edit',
+              projectDir: fixture.directory,
+              isProEntitled: true,
+              evaluationController: editor,
+            ),
+          ),
+        );
+        final stopwatch = Stopwatch()..start();
+        while (!editor.isAttached ||
+            editor.snapshot()['project_ready'] != true) {
+          if (stopwatch.elapsed > const Duration(minutes: 2)) {
+            fail('The editor did not start.');
+          }
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.runAsync(() async {
+          await editor.midiFixture(
+            'import_midi_for_verification',
+            path: source,
+          );
+          await editor.midiFixture('save');
+        });
+        final before = editor.snapshot();
+        final prepared = before['realtime_midi_clips'] as Map;
+        final clips = (before['clips'] as List).cast<Map>();
+        expect(prepared.length, greaterThan(0));
+        final archive = (await ProjectManager.readProjectJson(
+          fixture.directory,
+        ))[MidiPerformanceImport.projectKey];
+        expect(archive, isNotEmpty);
+
+        await tester.runAsync(
+          () => editor
+              .submit('Add the deterministic motif on a new synth track.')
+              .timeout(const Duration(seconds: 45)),
+        );
+        expect(gateway.errors, isEmpty);
+        expect(gateway.receipts, hasLength(2));
+        expect(gateway.receipts.first['ok'], isTrue);
+        expect(
+          gateway.receipts.last['state_digest'],
+          gateway.receipts.first['state_digest'],
+        );
+        final after = editor.snapshot();
+        expect(after['realtime_midi_clips'], prepared);
+        expect(after['undo_depth'], (before['undo_depth'] as int) + 1);
+        final all = (after['clips'] as List).cast<Map>();
+        final added = all
+            .where((clip) => !prepared.containsKey(clip['clip_id']))
+            .single;
+        expect(all.take(clips.length), clips);
+        expect(added['instrument_id'], instrument);
+        expect((added['midi_notes'] as List).map((note) => note['pitch']), [
+          72,
+          76,
+        ]);
+        final engine = (jsonDecode(editor.audioExportClipSnapshot()) as List)
+            .cast<Map>()
+            .singleWhere((clip) => clip['rowId'] == added['row_id']);
+        expect(engine['midiInstrumentId'], instrument);
+        await tester.runAsync(() async {
+          final wav = File('${root.path}/generated-only.wav');
+          expect(
+            await JuceAudioEngine.exportMix(
+              wav.path,
+              sampleRate: 48000,
+              wavBitDepth: 24,
+              wavDithering: false,
+              clipSnapshotJson: editor.audioExportClipSnapshot(),
+              audibleClipIds: [engine['clipId'] as int],
+            ),
+            wav.path,
+          );
+          expect(_wavHasPcmSignal(await wav.readAsBytes()), isTrue);
+          await editor.midiFixture('save');
+          final saved = await ProjectManager.readProjectJson(fixture.directory);
+          expect(saved[MidiPerformanceImport.projectKey], archive);
+        });
+        await editor.undo();
+        expect(editor.snapshot()['clips'], before['clips']);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(
+          () => editor.waitForEditorShutdown().timeout(
+            const Duration(seconds: 30),
+          ),
+        );
+        await gateway.close();
+      }
+    },
+    skip: !enabled || !Platform.isMacOS || source.isEmpty,
+  );
+}
+
+bool _wavHasPcmSignal(Uint8List bytes) {
+  final data = ByteData.sublistView(bytes);
+  for (var position = 12; position + 8 <= bytes.length;) {
+    final size = data.getUint32(position + 4, Endian.little);
+    final end = position + 8 + size;
+    if (end > bytes.length) return false;
+    if (data.getUint32(position) == 0x64617461) {
+      return bytes.getRange(position + 8, end).any((byte) => byte != 0);
+    }
+    position = end + size % 2;
+  }
+  return false;
 }
 
 class _LoopbackGateway {
-  _LoopbackGateway(this.server);
+  _LoopbackGateway(this.server, this.commands);
 
-  static Future<_LoopbackGateway> start(int port) async {
+  static Future<_LoopbackGateway> start(
+    int port, {
+    List<Map<String, dynamic>>? commands,
+  }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
-    final gateway = _LoopbackGateway(server);
+    final gateway = _LoopbackGateway(server, commands);
     server.listen(gateway._handle);
     return gateway;
   }
 
   final HttpServer server;
+  final List<Map<String, dynamic>>? commands;
   final sockets = <WebSocket>[];
   final receipts = <Map<String, dynamic>>[];
   final errors = <Object>[];
@@ -155,17 +318,19 @@ class _LoopbackGateway {
               'requires_confirmation': false,
               'expected_state_digest': digest,
               'cursor': '2-0',
-              'commands': [
-                {
-                  'command_id': 'tempo',
-                  'name': 'project.set_tempo',
-                  'args': {
-                    'bpm': 111.0,
-                    'time_stretch_audio': false,
-                    'preserve_pitch': true,
-                  },
-                },
-              ],
+              'commands':
+                  commands ??
+                  [
+                    {
+                      'command_id': 'tempo',
+                      'name': 'project.set_tempo',
+                      'args': {
+                        'bpm': 111.0,
+                        'time_stretch_audio': false,
+                        'preserve_pitch': true,
+                      },
+                    },
+                  ],
             };
             send(_batch!);
           case 'command.result':
