@@ -135,13 +135,14 @@ def editor_fixture(case: Case, identity: str):
     return FakeDaw(project, platform="macos", extra_commands=("project.set_key", "project.set_time_signature"))
 
 
-async def generate_take(case: Case, identity: str, native_manifest: dict[str, Any], usage: MatrixUsage) -> dict[str, Any]:
+async def generate_take(case: Case, identity: str, native_manifest: dict[str, Any], usage: MatrixUsage, *,
+                        live_plan: bool = False) -> dict[str, Any]:
     from fakeredis.aioredis import FakeRedis
 
     started = time.monotonic()
     daw = editor_fixture(case, identity)
     original = daw.project.canonical()
-    plan = matched_plan(case)
+    plan = None if live_plan else matched_plan(case)
     manifest = copy.deepcopy(native_manifest)
     # The in-memory editor never substitutes estimates for JUCE acceptance.
     manifest["commands"] = [name for name in manifest["commands"] if name not in {
@@ -163,10 +164,13 @@ async def generate_take(case: Case, identity: str, native_manifest: dict[str, An
                                   query_timeout=8, job_timeout=600) as bridge, asyncio.timeout(420.)):
                 produce = {"kind": "new_song", "genre": case.genre, "intended_use": case.intended_use,
                            **({"reference_clip_ids": ["reference"]} if case.reference else {})}
+                if live_plan:
+                    produce["length_seconds"] = 240 * sum(case.bars) / case.tempo
                 job = JobContext(identity, identity, "local-benchmark", identity, "goal", "en", "producer", manifest,
                                  {"text": case.request, "ask_via_agent": True, "produce": produce,
                                   "selection": daw.project.selection}, bridge=bridge,
-                                 meta={"checkpointer": MemorySaver(), "planner": lambda _: plan, "usage": usage,
+                                 meta={"checkpointer": MemorySaver(), **({"planner": lambda _: plan} if plan is not None else {}),
+                                       "usage": usage,
                                        "persist_usage": False, "disable_tracing": True})
                 result = await run_goal(job)
                 if result.waiting_user:
@@ -213,7 +217,7 @@ async def run(args: argparse.Namespace) -> None:
             identity = f"{args.arm}-{case.key}-{take}"
             scope = _active_take.set(identity)
             try:
-                result = await generate_take(case, identity, manifest, usage)
+                result = await generate_take(case, identity, manifest, usage, live_plan=args.live_plan)
             except Exception as exc:
                 result = {"case": case.key, "result": {"status": "failed", "failure": type(exc).__name__},
                           "message": str(exc)[:500]}
@@ -242,6 +246,7 @@ def main() -> None:
     parser.add_argument("--takes", type=int, choices=(1, 2, 3), default=2)
     parser.add_argument("--parallel", type=int, choices=(1, 2, 3), default=2)
     parser.add_argument("--case", choices=[c.key for c in CASES], action="append")
+    parser.add_argument("--live-plan", action="store_true", help="Call the live planner for an additional qualitative run.")
     args = parser.parse_args()
     if not 0 < args.budget_usd <= 10:
         parser.error("Supply an explicitly authorized estimated cap between $0 and $10.")

@@ -32,4 +32,34 @@ python -m ai_agent.evals.composer.produce_benchmark /path/to/macos-manifest.json
 
 Stage the resulting folders with `python -m ai_agent.evals.composer.produce_listening stage EVIDENCE MANIFEST RENDER_DIR`. Run Flutter from the repository root with `-d macos --dart-define=COMPOSER_SONG_ARTIFACTS=RENDER_DIR --dart-define=COMPOSER_SONG_STEMS=true integration_test/composer_song_listening_test.dart`. The fixture verifies every staged note and instrument before export. Use a fresh render directory for any retry.
 
+For a larger matrix, build `integration_test/composer_song_render_app.dart` using `flutter build macos --debug --target=integration_test/composer_song_render_app.dart`. Run `python -m ai_agent.evals.composer.produce_listening render RENDER_DIR /path/to/Mixroom.app/Contents/MacOS/Mixroom` from the backend. This reuses the executable and gives each take its own macOS process and isolated project. The runner records the exit status and native render log for each take.
+
 With FFmpeg on the path, run `python -m ai_agent.evals.composer.produce_listening publish EVIDENCE LISTENING_DIR --native RENDER_DIR`. Repeat `--native` for multiple successful render directories. The local page provides randomized full songs and stems at matched loudness. Original-level WAVs preserve the dry balance between tracks. The separate files for measurements, version names and missing audio make the comparison reproducible. [Live generation](../../../backend/ai_agent/ai_agent/evals/composer/produce_benchmark.py) · [Native fixture](../../../integration_test/composer_song_listening_test.dart)
+
+## Hosted results
+
+| Workflow | Frozen revision | Arrangements | Authored parts | Model calls | Median elapsed | Estimated cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Reviewed notation with its existing rules repair | `07ec7e4a3f951d92640b99efc32de12037462506` | 16/16 | 138 | 148 | 57.1 s | $0.374698 |
+| Direct MIDI provider migration | `90840da5108138a2c7b2465a38ad94b5a473364e` | 16/16 | 138 | 172 | 93.0 s | $0.559256 |
+| Direct MIDI song context and variation | `5c642554a868fffae0c74f2266a4e089fc561eb9` | 16/16 | 144 | 148 | 76.3 s | $0.557735 |
+
+Source clips and rows matched exactly in all six accompaniment takes. All candidates met the approved arrangement lengths. The dry fixture stops before native mastering, so its terminal status is partial for 46 takes. Both Direct MIDI accompaniment takes completed without a global mix change. The evaluation output bounds detailed part receipts to 12 per song. Provider selection and retry logs accompany the aggregate totals.
+
+The Direct MIDI song workflow invoked the bounded critique twice, both on a potentially redundant pad in a cinematic opening. It kept one draft and accepted one replacement after the symbolic overlap finding cleared. The median Direct MIDI take in both groups had every onset on a sixteenth-note grid. A listener still needs to judge phrasing and musical fit.
+
+In the live provider-only Warm Window pilot, the approved 180-second arrangement produced all 44 clips. All 11 authored parts used Direct MIDI. The opening drum part had 23 closed hats and 11 off-grid attacks, alongside 10 kicks and 8 snares. The original opening used 16 kicks and 16 snares with quarter-note attacks. The opening pattern still repeats across much of the original plan. At the original mixer settings, the notation and Direct MIDI masters respectively measured −18.6 and −23.9 LUFS, with peaks of −1.3 and −5.6 dBTP. The keys were about 15 dB below the drums in both, which points to a balance problem separate from the note-writing provider. Estimated hosted pilot cost was $0.048517.
+
+A separate take used the live planner as well as the live part composer. It kept background intent and a 120-second limit, chose a 48-bar form at 96 BPM with an intro, core, answer, open section, return and ending, and verified all 22 required parts. It took 84.9 seconds and 16 model calls at an estimated $0.048181. This run exercises form selection outside the fixed-plan matrix.
+
+## Regression checks
+
+| Area | Verification | Result |
+| --- | --- | --- |
+| Provider pinning, context, constraints and durable production | [Goal tests](../../../backend/ai_agent/tests/test_goal_graph.py), [Direct MIDI constraints](../../../backend/ai_agent/tests/test_direct_midi_composer.py), PostgreSQL and Redis storage tests | 521 passed, 28 opt-in skips, 13 subtests passed. The separate storage suite passed 6 cases and skipped the replica and native opt-ins. |
+| V3 proxy | Existing backend proxy suite | 506 passed, 547 subtests passed. |
+| Flutter V4, V3 and General MIDI | Focused unit and widget suites | 573 passed, 5 skipped. |
+| Contracts and supported runtime | Python lint and types, schema and generated contracts, knowledge, patterns, AI IP boundary, documentation freshness, PostgreSQL migrations | Passed. Pyright reported zero errors and warnings. Alembic advanced both disposable databases to `0009`. |
+| Fit for release | Native audio evidence and human listening | Keep the drafts open while listeners compare the arrangements and determine whether the result meets their needs. The development route is the only enabled Direct MIDI Produce path. |
+
+To run the separate foreground V4 smoke fixture, build `integration_test/direct_midi_produce_live_app.dart` with `AI_AGENT_BASE_URL` set to a loopback V4 gateway and the WAV analysis tools on the Mac. Launch its executable with `AI_AGENT_PRODUCE_LIVE_CAPTURE` set to a fresh directory. The gateway and worker use an isolated PostgreSQL database, Redis namespace and explicitly authorized provider budget.

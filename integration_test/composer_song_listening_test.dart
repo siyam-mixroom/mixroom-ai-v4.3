@@ -12,7 +12,7 @@ import 'test_harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
-      LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
   const captureStems = bool.fromEnvironment('COMPOSER_SONG_STEMS');
   const cancelDuringRender = bool.fromEnvironment('COMPOSER_SONG_ABORT');
@@ -44,7 +44,9 @@ void main() {
     Future<void> closeEditor() async {
       final editor = activeEditor;
       if (editor == null) return;
-      if (editor.isAttached) await tester.pumpWidget(const SizedBox.shrink());
+      if (editor.isAttached) {
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
       await tester.runAsync(
         () =>
             editor.waitForEditorShutdown().timeout(const Duration(seconds: 30)),
@@ -164,8 +166,9 @@ void main() {
                       !entity.path
                           .split('/')
                           .last
-                          .startsWith('.composer-pending-'))
+                          .startsWith('.composer-pending-')) {
                     continue;
+                  }
                   final wave = File('${entity.path}/master.wav');
                   if (wave.existsSync() && wave.lengthSync() > 4096) {
                     sawPcm = true;

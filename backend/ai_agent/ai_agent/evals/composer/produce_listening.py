@@ -148,6 +148,37 @@ def _native_audio(render_dirs: list[Path]) -> dict[str, dict[str, Path]]:
     return result
 
 
+def render(directory: Path, executable: Path, parallel: int) -> None:
+    """Run each take in its own native editor process and retain every exit status."""
+    trials = json.loads((directory / "native-render-projects.json").read_text())
+    logs = directory / "native-logs"
+    logs.mkdir(exist_ok=True)
+
+    def one(trial: dict[str, Any]) -> dict[str, Any]:
+        identity = trial["id"]
+        manifest = directory / f"{identity}-evidence" / "manifest.json"
+        if manifest.exists():
+            return {"take": identity, "status": "existing_native_capture"}
+        env = {**os.environ, "COMPOSER_SONG_ARTIFACTS": str(directory.resolve()), "COMPOSER_SONG_TAKE": identity}
+        with (logs / f"{identity}.log").open("w") as log:
+            try:
+                result = subprocess.run([str(executable.resolve())], env=env, stdout=log, stderr=subprocess.STDOUT,
+                                        timeout=230, check=False)
+            except subprocess.TimeoutExpired:
+                return {"take": identity, "status": "native_process_timeout", "capture": manifest.exists()}
+        status = "passed" if result.returncode == 0 and manifest.exists() else "failed"
+        return {"take": identity, "status": status, "exit_code": result.returncode, "capture": manifest.exists()}
+
+    with ThreadPoolExecutor(max_workers=parallel) as executor:
+        results = []
+        for result in executor.map(one, trials):
+            results.append(result)
+            print(result["take"], result["status"], flush=True)
+    write_json(directory / "render-report.json", results)
+    if any(item["status"] not in {"passed", "existing_native_capture"} for item in results):
+        raise SystemExit("Some native renders need review. See render-report.json and native-logs.")
+
+
 def _level_match(
     ffmpeg: str, paths: list[Path], directory: Path, label: str,
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
@@ -280,6 +311,10 @@ def main() -> None:
     prepare.add_argument("directory", type=Path)
     prepare.add_argument("--arm", choices=("a", "b", "c"), action="append", default=[])
     prepare.add_argument("--case", action="append", default=[])
+    native = commands.add_parser("render")
+    native.add_argument("directory", type=Path)
+    native.add_argument("executable", type=Path)
+    native.add_argument("--parallel", type=int, choices=range(1, 5), default=3)
     finish = commands.add_parser("publish")
     finish.add_argument("evidence", type=Path)
     finish.add_argument("output", type=Path)
@@ -288,6 +323,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "stage":
         stage(args.evidence, args.manifest, args.directory, set(args.arm), set(args.case))
+    elif args.command == "render":
+        render(args.directory, args.executable, args.parallel)
     else:
         publish(args.evidence, args.native, args.output, tuple(args.pilot) if args.pilot else None)
 
