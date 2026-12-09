@@ -59,6 +59,12 @@ Follow explicitly requested constraints and harmony. Use known key and observed 
 Return events only through the schema. No code, files, pattern notation, or implied notes."""
 
 
+_GM_TOUCH = ("Section energy describes the arrangement. Choose MIDI velocity for touch and timbre. "
+             "For warm piano and soft bass under speech, start from a moderate touch "
+             "(roughly 0.45–0.65 for the main pulse), with lighter answers and releases. "
+             "Honor any requested dynamics or exact velocities. The mixer sets playback level.")
+
+
 async def generate_direct_midi(
     brief: dict[str, Any], manifest: dict[str, Any], user_request: str, *,
     usage: UsageCallback | None, attempts: list[str], limit: int, initial: DraftResult | None = None,
@@ -89,6 +95,9 @@ async def generate_direct_midi(
                      for item in instruments.values()],
     )
 
+    if ((brief.get("song_direction") or {}).get("intended_use") == "background" and brief["role"] in {"chords", "bass"}
+            and isinstance(wanted, str) and wanted.startswith("mixroom.gm.")):
+        request["performance_guidance"] = _GM_TOUCH
     if dimension := brief.get("variation_dimension"):
         request["variation_dimension"] = dimension
     started = time.monotonic()
@@ -177,10 +186,16 @@ def phrase_changed(source: list[dict[str, Any]], notes: list[MidiNote], dimensio
 
 
 async def write_ensemble(request: dict[str, Any], usage: UsageCallback | None) -> dict[str, DraftResult]:
+    if (request.get("direction") or {}).get("intended_use") == "background" and any(
+            p.get("role") in {"chords", "bass"} and str(p.get("instrument_id") or "").startswith("mixroom.gm.")
+            for p in request["parts"]):
+        request = {**request, "performance_guidance": _GM_TOUCH}
     draft, model, tokens = await _structured(request, "", usage, EnsembleDraft,
         "Compose the requested parts together as a single editable MIDI score. Write one part for each exact row_name. "
         "Hear the lead against the bass and harmony. Use contrary motion, rests and different registers where appropriate. "
         "Fit the supplied groove and chord timeline. All starts are clip-local quarter-note beats. "
+        "In a drumless duo let the piano and bass establish a shared pulse with complementary attacks and an answer phrase. "
+        "For soft playing, shape accents and releases across the phrase. Leave mix level to the faders. "
         "Use normalized velocities and only the assigned instruments and playable pitches.")
     rows = {part.row_name: part for part in draft.parts}
     if len(rows) != len(draft.parts) or rows.keys() != {part["row_name"] for part in request["parts"]}:

@@ -1062,3 +1062,103 @@ async def test_repeated_sections_copy_each_layer_of_the_same_role_once(world):
         starts = sorted(clip.start_beat for clip in daw.project.clips.values() if clip.row_id == row)
         assert len(starts) == 6
         assert starts[:2] == [start - 64 for start in starts[2:4]] == [start - 128 for start in starts[4:6]]
+
+
+async def test_vlog_contrast_from_copied_piano_can_resume_before_mastering(world, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from ai_agent.composer import direct_midi
+    from ai_agent.composer.models import MidiNote
+    from ai_agent.config import get_settings
+    from ai_agent.graphs.goal import graph
+
+    daw, frames, open_bridge = world
+    saver = MemorySaver()
+    names = ("Opening", "Main Phrase", "Phrase Variation A", "First Return",
+             "Open Contrast", "Second Return", "Final Phrase Variation", "Gentle Outro")
+    raw = _plan()
+    raw["project"].update(key="C", tempo_bpm=120)
+    raw["sections"] = []
+    for index, name in enumerate(names):
+        parts = [{"row_name": "Warm Piano", "role": "chords"}, {"row_name": "Soft Bass", "role": "bass"}]
+        if index in (1, 2, 3, 5, 6):
+            for part in parts:
+                part["reuse_from_section"] = "Opening"
+            if index in (2, 6):
+                parts[0]["reuse_variation"] = "phrase"
+        raw["sections"].append({"name": name, "function": "outro" if index == 7 else "other",
+                                "length_bars": 4 if index == 7 else 8, "start_bar": index * 8 + 1,
+                                "harmony": {"harmonic_rhythm_beats": 8, "progression": [
+                                    {"chord": c} for c in (("Bb", "Cm") if index == 7 else ("Cm", "Ab", "Eb", "Bb"))]},
+                                "parts": parts})
+    settings = get_settings()
+    monkeypatch.setattr(settings, "env", "local")
+    monkeypatch.setattr(settings, "composer_provider", "direct_midi")
+    monkeypatch.setattr(settings, "composer_joint_core_enabled", True)
+    monkeypatch.setattr(graph, "critique", AsyncMock(return_value=None))
+    mix = AsyncMock(wraps=graph._mix_batch)
+    master = AsyncMock(wraps=graph._master_batch)
+    monkeypatch.setattr(graph, "_mix_batch", mix)
+    monkeypatch.setattr(graph, "_master_batch", master)
+    references = []
+
+    def draft(role, instrument, length, offset=0.):
+        return direct_midi.DirectMidiDraft(instrument_id=instrument, length_beats=length, musical_plan="Call and answer.",
+            notes=[MidiNote(pitch=60 if role == "chords" else 48, start_beat=offset, length_beats=1., velocity=.60)])
+
+    async def joint(request, _usage):
+        return {p["row_name"]: (draft(p["role"], p["instrument_id"], p["length_beats"]), "test:joint", {})
+                for p in request["parts"]}
+
+    async def write(request, _feedback, _usage):
+        offset = .5 if request.get("variation_dimension") else 0.
+        if request["section"]["name"] == "Open Contrast":
+            references.append((request["role"], request["musical_context"]["parts"]))
+        return draft(request["role"], request["instruments"][0]["instrument_id"], request["length_beats"], offset), "test:midi", {}
+
+    monkeypatch.setattr(graph, "write_ensemble", AsyncMock(side_effect=joint))
+    monkeypatch.setattr(direct_midi, "_write", write)
+    real_write = graph._one_part
+
+    async def missing_chords(job, *args):
+        if (job["section"], job["role"]) == ("Open Contrast", "chords"):
+            return job, [], "Could not write the piano.", []
+        return await real_write(job, *args)
+
+    monkeypatch.setattr(graph, "_one_part", missing_chords)
+
+    def context(bridge, run):
+        job = ctx(bridge, daw, lambda _: raw, run, saver, text="Create 120 seconds of relaxed lo-fi for my vlog.",
+                  produce={"kind": "new_song", "genre": "lofi", "length_seconds": 120, "intended_use": "background"})
+        del job.meta["spec_writer"]
+        return job
+
+    goal = context(await open_bridge("vlog"), "vlog")
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    partial = await resume_goal(goal)
+    arrangement = partial.details["arrangement_verification"]
+    assert partial.details["status"] == "partial" and arrangement["verified_parts"] == 14, partial.text
+    assert arrangement["safe_missing_retry"] and "Open Contrast (Warm Piano, Soft Bass)" in partial.text
+    mix.assert_not_awaited()
+    master.assert_not_awaited()
+    graph.write_ensemble.assert_awaited_once()
+    old_clips = set(daw.project.clips)
+
+    monkeypatch.setattr(graph, "_one_part", real_write)
+    followup = context(await open_bridge("vlog-continue"), "vlog-continue")
+    followup.payload.update(goal_thread_id="vlog", resume_production={
+        k: partial.details[k] for k in ("verified_revision", "plan_id")})
+    result = await run_goal(followup)
+    verified = result.details["arrangement_verification"]
+    assert verified["verified_parts"] == 16 and verified["complete"] and verified["duration_seconds"] == 120, result.text
+    added = set(daw.project.clips) - old_clips
+    assert old_clips <= daw.project.clips.keys() and len(added) == 2
+    assert all(daw.project.clips[c].start_beat == 128 for c in added)
+    origin = next(p for role, refs in references if role == "chords" for p in refs if p.get("relationship") == "develop_source_phrase")
+    assert origin["start_beat"] == 96 and origin["event_window_beats"] == [96, 128]
+    assert origin["note_events"][0]["start_beat"] == 0
+    bed = next(p for role, refs in references if role == "bass" for p in refs if p.get("required_reference") == "same-section Warm Piano")
+    assert bed["start_beat"] == 128 and bed["note_events"][0]["start_beat"] == .5
+    mix.assert_awaited_once()
+    master.assert_awaited_once()

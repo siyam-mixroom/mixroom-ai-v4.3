@@ -96,3 +96,23 @@ The following full-song levels were measured in LUFS before listening normalizat
 These captures use fixed benchmark faders. In a separate live, approved native run, the editor placed 13 clips with GM electric piano, fingered bass and standard drums, saved the song and reopened the same instrument and note data. Its 120-second WAV measured −40.6 LUFS and −23.5 dBTP. The agent reported the missed −14 LUFS target. Changing banks alone leaves the gain difference audible in the original-level WAVs.
 
 The full native acceptance also reproduced a timer defect. A long composition could consume the master trial's 155-second allowance before the first render. The local workflow now starts that allowance at mastering, limits it by the enclosing production deadline and reserves a final verification render. On repeat, the editor approved a +6 dB trial for a 15-clip, 120-second song. The baseline measured −41.8 LUFS and −25.5 dBTP. Both the isolated candidate and committed result measured −35.8 LUFS and −19.5 dBTP with identical PCM hashes. The persisted production outcome was partial with the −14 LUFS target unmet. The three native runs and the controlled listening generations together recorded an estimated $0.258137 in model usage.
+
+### Eight-section piano and bass regression
+
+The saved 120 BPM, 60-bar C-minor vlog plan required 16 placements. The previous run placed 14. At bars 33–40, the piano variation needed the notes of First Return, which was an exact copy of Opening. The bass depended on that missing piano. The old master check could measure all 120 seconds even though the arrangement had a 16-second hole.
+
+Produce now follows exact copies to their authored notes and presents those notes at the requested section position. A variation keeps its own identity. The joint writer can choose an original piano and bass passage as the core, and receives the names of the sections that reuse each part. In a new plan the main groove can be written independently of a sparse introduction. The GM writing brief distinguishes performance dynamics from playback level.
+
+An incomplete Direct MIDI arrangement stops before mixing. The response names the missing rows and sections. Continuation requires the same verified project revision and evidence that the missing writes were never attempted. The regression in `tests/test_goal_graph.py::test_vlog_contrast_from_copied_piano_can_resume_before_mastering` forces the piano failure, checks that mastering never starts, then restores the two missing clips while preserving the other fourteen.
+
+For a verified background arrangement, the local mixer can apply one common row trim from a current whole-song native measurement. All clips must belong to the arrangement and all sounding rows must have been created by this build. The trim preserves relative levels, fits a single command batch, respects fader limits and leaves at least 6 dB for mastering in the measurement. The existing isolated master trial and its approval still follow. Imported projects and references do not qualify for the common boost.
+
+Two live Direct MIDI replays of the archived plan each placed 16 of 16 parts, with a joint piano and bass core. Estimated model usage for the two replays was $0.046686. The native macOS renderer reopened the final take and verified all 16 GM schedules. The following controlled exports use identical notes, the same verified SF3 bank and a dry signal path. Each export includes the full 120-second master and both stems.
+
+| Native render of the final take | Integrated LUFS | True peak (dBTP) | LUFS from 64–80 seconds |
+| --- | ---: | ---: | ---: |
+| Unity row and master faders | −38.5 | −20.1 | −38.2 |
+| Both rows raised 6 dB | −32.5 | −14.1 | −32.2 |
+| Raised rows and a 6 dB master trial | −26.5 | −8.1 | −26.2 |
+
+FFmpeg measured the exported PCM with `ebur128=peak=true`. The final WAV has SHA-256 `d567c2438673c7ce83eae624a81c3f7cc975162f4338c77575fd4d24a64fd150`. The −14 LUFS target remains unmet on this take. The native renders verify the audio at the stated fader settings. The backend integration tests exercise automatic command selection, approval and continuation separately. Listening preference remains a human judgment.

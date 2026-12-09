@@ -90,10 +90,16 @@ def qualify_development(plan: dict[str, Any]) -> list[str]:
     for index, section in enumerate(plan["sections"]):
         parts = section["parts"]
         repeating = all(p.get("reuse_from_section") and not p.get("reuse_variation") for p in parts)
+        implicit = "development" not in section
         section.setdefault("development", "opening" if not index else "ending" if section["function"] == "outro"
                            else "repeat" if repeating else "variation" if any(p.get("reuse_variation") for p in parts)
                            else "contrast")
-        if previous and section["development"] in {"variation", "contrast"}:
+        # The first original body section can establish its own groove after
+        # a sparse introduction. Explicit variations still need source MIDI.
+        original_body = (implicit and previous and previous["development"] == "opening"
+                         and section["development"] == "contrast" and section["function"] not in {"intro", "outro"}
+                         and all(not p.get("reuse_from_section") for p in parts))
+        if previous and not original_body and section["development"] in {"variation", "contrast"}:
             prior = {p["row_name"] for p in previous["parts"]}
             if prior == {p["row_name"] for p in parts} and section["length_bars"] == previous["length_bars"]:
                 if repeating and all(p["reuse_from_section"] == previous["name"] for p in parts):
@@ -860,8 +866,38 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
     return jobs
 
 
+def authored_section(plan: dict[str, Any], section_name: str, part: dict[str, Any]) -> dict[str, Any] | None:
+    """Find the MIDI behind a logical part. Only exact copies share their source notes."""
+    sections = plan["sections"]
+    index = next((i for i, section in enumerate(sections) if section["name"] == section_name), None)
+    while index is not None:
+        section = sections[index]
+        match = next((p for p in section["parts"] if p["role"] == part["role"]
+                      and p["row_name"].casefold() == part["row_name"].casefold()), None)
+        if match is None:
+            break
+        if not match.get("reuse_from_section") or match.get("reuse_variation"):
+            return section
+        index = next((i for i in range(index) if sections[i]["name"] == match["reuse_from_section"]
+                      and sections[i]["length_bars"] == section["length_bars"]), None)
+    return None
+
+
 def main_section(plan: dict[str, Any]) -> dict[str, Any]:
     sections = plan["sections"]
+    if plan.get("composer_workflow") == "direct_song_v2":
+        # Choose a section the ensemble writer can actually author. An opening
+        # used throughout a score is a better anchor than a derived contrast.
+        candidates = []
+        for section in sections:
+            pitched = [p for p in section["parts"] if p["role"] in {"chords", "bass", "melody", "lead"}
+                       and creative_part(plan, p)]
+            if 2 <= len(pitched) <= 4 and not any(p.get("development_source") or p.get("reuse_from_section") for p in pitched):
+                candidates.append(section)
+        if candidates:
+            return max(candidates, key=lambda s: (s.get("development") not in {"opening", "ending"} and
+                                                  s["function"] not in {"intro", "outro", "breakdown"},
+                                                  s["function"] != "outro", s["energy"]))
     return max(sections, key=lambda section: (
         section["function"] not in {"intro", "outro", "breakdown"},
         sum(not part.get("reuse_from_section") for part in section["parts"]),

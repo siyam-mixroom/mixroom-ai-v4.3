@@ -523,7 +523,7 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
         proof["decision"] = "applied_readback_unavailable"
     if verified:
         levels = proof["final"]["loudness"]
-        lead = "I built the arrangement and verified the master gain" if pending.get("production_peak") else "I applied and verified the master gain"
+        lead = "I applied and verified the master gain"
         text = (f"{lead} at {levels['true_peak_dbtp']:.1f} dBTP "
                 f"and {levels['integrated_lufs']:.1f} LUFS. The edit is available in Undo.")
         if (objective := pending["whole_song_trial"].get("target_lufs")) is not None:
@@ -1085,7 +1085,7 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
     text = (outcome.text or "").strip() or "Done."
     details = dict(outcome.details or {})
     audio = dict(details.get("audio_verification") or {})
-    if candidate := audio.pop("pending_native_peak", None):
+    if (candidate := audio.pop("pending_native_peak", None)) and (details.get("arrangement_verification") or {}).get("complete"):
         details["audio_verification"] = audio
         if not await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
             return {"pending": _whole_song_approval(ctx, call, int(state.get("tool_rounds") or 0), candidate, production=True),

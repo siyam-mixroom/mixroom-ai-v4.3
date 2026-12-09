@@ -184,3 +184,93 @@ async def test_master_budget_begins_at_mastering_and_reserves_final_readback(mon
         assert choose.await_count == 1 and now + 109 < choose.await_args.kwargs["deadline"] < now + 111
     else:
         assert choose.await_count == 0 and "budget" in result["error"]
+
+
+def test_authored_section_follows_only_earlier_exact_copies_on_the_same_row():
+    from ai_agent.graphs.goal.plan import authored_section
+
+    part = {"role": "chords", "row_name": "Piano"}
+    first = {"name": "A", "length_bars": 8, "parts": [part]}
+    variation = {**first, "name": "B", "parts": [{**part, "reuse_from_section": "A", "reuse_variation": "phrase"}]}
+    copy = {**first, "name": "C", "parts": [{**part, "reuse_from_section": "B"}]}
+    last = {**first, "name": "D", "parts": [{**part, "reuse_from_section": "C"}]}
+    plan = {"sections": [first, variation, copy, last]}
+    assert authored_section(plan, "D", part) is variation
+    assert authored_section(plan, "D", {**part, "row_name": "Other keys"}) is None
+    copy["length_bars"] = 4
+    assert authored_section(plan, "D", part) is None
+    copy["length_bars"] = 8
+    copy["parts"][0]["reuse_from_section"] = "D"
+    assert authored_section(plan, "D", part) is None
+
+
+def test_joint_core_can_establish_an_original_main_groove_after_a_sparse_intro():
+    from ai_agent.graphs.goal.plan import main_section
+
+    parts = [{"role": "chords", "row_name": "Piano"}, {"role": "bass", "row_name": "Bass"}]
+    opening = {"name": "Opening", "length_bars": 8, "function": "intro", "energy": .3, "parts": deepcopy(parts)}
+    main = {**opening, "name": "Main", "function": "verse", "energy": .5, "parts": deepcopy(parts)}
+    plan = {"composer_workflow": "direct_song_v2", "sections": [opening, main]}
+    assert qualify_development(plan) == []
+    assert main_section(plan) is main
+    assert not any(p.get("development_source") for p in main["parts"])
+
+
+async def test_vlog_mix_stages_only_owned_rows_from_a_current_whole_song_render(monkeypatch):
+    from types import SimpleNamespace
+
+    from ai_agent.composer import peak_refinement
+    from ai_agent.graphs.goal import graph
+
+    settings = graph.get_settings()
+    monkeypatch.setattr(settings, "composer_whole_song_peak_enabled", True)
+    snapshot = {"state_digest": "r", "rows": [{"row_id": 1, "name": "Piano", "gain_db": 0.},
+                                               {"row_id": 2, "name": "Bass", "gain_db": -2.}],
+                "clips": [{"clip_id": "a", "row_id": 1}, {"clip_id": "b", "row_id": 2}]}
+    verification = {"complete": True, "end_beat": 240., "parts": [{"clip_ids": ["a"]}, {"clip_ids": ["b"]}]}
+    plan = {"composer_workflow": "direct_song_v2", "blueprint": {"intended_use": "background"},
+            "project": {"tempo_bpm": 120, "meter": {"numerator": 4, "denominator": 4}},
+            "rows": [{"row_name": "Piano", "role": "chords"}, {"row_name": "Bass", "role": "bass"}],
+            "sections": [{"name": "Main", "function": "verse", "length_bars": 8, "start_bar": 1, "energy": .5,
+                          "parts": [{"row_name": "Piano", "role": "chords"}, {"row_name": "Bass", "role": "bass"}]}],
+            "mix": {"targets": {"integrated_lufs": -14., "true_peak_dbtp": -1.}}}
+    state = {"plan": plan, "created_rows": [1, 2], "mix_next_pass": 1, "arrangement_verification": verification}
+    manifest = {"commands": ["mix.apply_goal", "row.adjust_gain_db", "project.set_master_gain_db"],
+                "queries": ["analysis.rows", "analysis.whole_song_peak", "project.snapshot"], "access": {"can_mutate": True}}
+    ctx = SimpleNamespace(run_id="song", payload={"ask_via_agent": True}, manifest=manifest,
+                          meta={"production_deadline": monotonic() + 600., "goal_verified_revision": "r"},
+                          bridge=SimpleNamespace(snapshot=AsyncMock(return_value=snapshot), query=AsyncMock(return_value={})))
+    wave = {"scope": "project", "project_revision": "r", "render_config": "juce_whole_song_master_pcm16_v1",
+            "range_beats": [0, 240], "pcm_sha256": "a" * 64, "trial_gain_db": None,
+            "loudness": {"integrated_lufs": -38., "true_peak_dbtp": -26.1}}
+    render = AsyncMock(return_value=wave)
+    monkeypatch.setattr(peak_refinement, "render_whole_song_peak", render)
+    monkeypatch.setattr(graph, "_cancelled", AsyncMock(return_value=False))
+
+    async def apply(_, commands, _label, revision, phase):
+        assert revision == "r" and phase == "mix:2"
+        return [{"ok": True, "command_id": c["command_id"]} for c in commands], None
+
+    batch = AsyncMock(side_effect=apply)
+    monkeypatch.setattr(graph, "_apply", batch)
+    result = await graph._mix_batch(state, ctx)
+    assert result["background_trims_db"] == {"1": 6., "2": 6.}
+    batch.assert_awaited_once()
+    await graph._mix_batch({**state, **result}, ctx)
+    batch.assert_awaited_once()
+
+    for override in ({"project_revision": "old"}, {"range_beats": [0, 32]}, {"scope": None}, {"trial_gain_db": 6.},
+                     {"loudness": {"integrated_lufs": -38., "true_peak_dbtp": -1.4}},
+                     {"loudness": {"integrated_lufs": None, "true_peak_dbtp": -80.}}):
+        render.return_value = {**wave, **override}
+        assert not (await graph._mix_batch(state, ctx))["receipts"]
+    render.return_value = wave
+    for change in ({"created_rows": [1]}, {"arrangement_verification": {**verification, "complete": False}},
+                   {"plan": {**plan, "reference_clip_ids": ["source"]}}):
+        assert not (await graph._mix_batch({**state, **change}, ctx))["receipts"]
+    snapshot["rows"][0]["gain_db"] = 5.7
+    assert not (await graph._mix_batch(state, ctx))["receipts"]
+    snapshot["rows"][0]["gain_db"] = 0.
+    snapshot["clips"].append({"clip_id": "original vocal", "row_id": 1})
+    assert not (await graph._mix_batch(state, ctx))["receipts"]
+    batch.assert_awaited_once()
