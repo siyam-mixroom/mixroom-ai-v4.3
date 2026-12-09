@@ -186,18 +186,23 @@ def _level_match(
     metrics = [_meter(ffmpeg, path) for path in paths]
     if any(level["lufs"] <= -70 or level["true_peak_dbtp"] >= 0 for level in metrics):
         raise ValueError("Silent or clipped original audio requires separate review.")
-    target = min(-23., *(level["lufs"] - level["true_peak_dbtp"] - 1.5 for level in metrics))
+    target = min(-23., *(level["lufs"] - level["true_peak_dbtp"] - 2.5 for level in metrics))
     media = []
     comparisons = []
     for index, (path, level) in enumerate(zip(paths, metrics, strict=True)):
         gain = target - level["lufs"]
         blind = f"{label}-{index + 1}"
         output = directory / f"{blind}.flac"
-        subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(path),
-                        "-af", f"volume={gain:.4f}dB:precision=double", "-c:a", "flac", str(output)],
-                       check=True, timeout=45)
-        actual = _meter(ffmpeg, output)
-        if not math.isclose(actual["lufs"], target, abs_tol=.3) or actual["true_peak_dbtp"] > -1.:
+        for _ in range(3):
+            subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+                            "-af", f"volume={gain:.4f}dB:precision=double", "-c:a", "flac", str(output)],
+                           check=True, timeout=45)
+            actual = _meter(ffmpeg, output)
+            if math.isclose(actual["lufs"], target, abs_tol=.3) and actual["true_peak_dbtp"] <= -1.:
+                break
+            # Changing level can move quiet passages across the absolute LUFS gate.
+            gain += min(target - actual["lufs"], -1.1 - actual["true_peak_dbtp"])
+        else:
             raise ValueError(f"Audition audio for {blind} did not meet its loudness or peak target.")
         raw = _raw_copy(path, directory, blind)
         media.append({"matched": output.name, "raw": raw.name})
