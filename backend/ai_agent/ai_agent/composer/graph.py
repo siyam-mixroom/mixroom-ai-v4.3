@@ -66,7 +66,7 @@ async def realize_commands(
     share_new_row: bool = False,
     provider_diagnostics: list[dict[str, Any]] | None = None,
     repair_with_rules: bool = False,
-    allow_direct_midi: bool = True,
+    creative_provider: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
@@ -74,7 +74,7 @@ async def realize_commands(
     expanded: list[dict[str, Any]] = []
     settings = get_settings()
     deadline = time.monotonic() + settings.composer_request_timeout
-    default_provider = "llm" if not allow_direct_midi and settings.composer_provider == "direct_midi" else settings.composer_provider
+    default_provider = creative_provider or ("llm" if writer is not None else settings.composer_provider)
     for command in commands:
         if command["name"] not in COMPOSE_NAMES:
             expanded.append(command)
@@ -82,12 +82,12 @@ async def realize_commands(
         args = command["args"]
         if problem := compose_problem(args):
             return [], f"I couldn't write that part safely, so I didn't change the project. {problem}"
-        provider = args.get("provider") or ("llm" if writer is not None else default_provider)
+        provider = args.get("provider") or default_provider
         if args.get("operation"):
             provider = "rules"
         direct_midi = provider == "direct_midi"
-        if direct_midi and (not settings.is_local or not allow_direct_midi):
-            return [], "Direct MIDI is available only for Compose in local development."
+        if direct_midi and not settings.is_local:
+            return [], "Direct MIDI is available only in local development."
         source_notes = None
         if args.get("clip_id"):
             clip = find_clip(snapshot, args["clip_id"])

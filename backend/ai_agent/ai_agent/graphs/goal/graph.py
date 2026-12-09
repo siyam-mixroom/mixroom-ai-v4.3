@@ -43,6 +43,7 @@ from ...composer.rules_provider import vary
 from ...composer.section_evaluation import section_review
 from ...composer.source import IncompleteSource, note_limit, source_notes
 from ...composer.theory import beats_per_bar, project_key
+from ...config import get_settings
 from ...observability.logging import get_logger
 from .. import dispatch
 from ..common import interrupt_value, merge_usage, stable_id, stream_text
@@ -231,8 +232,13 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
     await bridge.status("running", mode="goal", phase="build_plan", progress=0.3, message="Planning")
     snapshot = await bridge.snapshot("essential")
     revision = snapshot.get("state_digest")
+    settings = get_settings()
+    provider = "llm" if cfg.get("spec_writer") is not None else settings.composer_provider
+    if provider == "direct_midi" and not settings.is_local:
+        return {"stop": True, "result_text": "Direct MIDI is available only in local development.", "phase": "build_plan"}
     if _improving(state):
         plan = await _diff(state, ctx, snapshot, cfg.get("improver"))
+        plan["composer_provider"] = provider
         plan["feasibility"] = assess(plan, ctx.manifest, snapshot)
         if not plan["feasibility"]["ok"]:
             text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
@@ -283,6 +289,7 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
     if not plan["feasibility"]["ok"]:
         text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
         return {"stop": True, "plan": plan, "genre": genre, "result_text": text, "summary": text[:200], "phase": "build_plan"}
+    plan["composer_provider"] = provider
     return {"plan": plan, "plan_digest": revision, "genre": genre, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
 
 
@@ -485,13 +492,15 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     total = len(jobs)
     await ctx.bridge.status("running", mode="goal", phase="composition", progress=0.6, message=f"Writing {total} parts")
     writer = _cfg().get("spec_writer") or ctx.meta.get("spec_writer")
+    provider = plan.get("composer_provider") or ("llm" if writer is not None else get_settings().composer_provider)
+    log.info("goal.composer_provider", provider=provider, plan_id=plan.get("plan_id"), creative_parts=total)
     gate = asyncio.Semaphore(MAX_PARALLEL_PARTS)
     finished = generated = 0
 
     async def write(job: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], str | None, list[dict[str, Any]]]:
         nonlocal finished, generated
         async with gate:
-            result = await _one_part(job, snapshot, ctx, writer)
+            result = await _one_part(job, snapshot, ctx, writer, provider)
         finished += 1
         generated += bool(result[1] and not result[2])
         await ctx.bridge.status("running", mode="goal", phase="composition", progress=0.6 + 0.15 * finished / total,
@@ -709,7 +718,8 @@ async def _apply_parts(ctx: dispatch.JobContext, ordered: list[tuple[dict[str, A
     return receipts, None, placed, False
 
 
-async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch.JobContext, writer: Any) -> tuple[dict[str, Any], list[dict[str, Any]], str | None, list[dict[str, Any]]]:
+async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch.JobContext, writer: Any,
+                    provider: str) -> tuple[dict[str, Any], list[dict[str, Any]], str | None, list[dict[str, Any]]]:
     async def read_notes(clip_id: str) -> Any:
         return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
 
@@ -726,8 +736,8 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
         read_notes=read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None,
         share_new_row=True,
         evidence=evidence,
-        repair_with_rules=not job["args"].get("clip_id"),
-        allow_direct_midi=False,
+        repair_with_rules=provider != "direct_midi" and not job["args"].get("clip_id"),
+        creative_provider=provider,
     )
     return job, commands, error, evidence
 
@@ -1293,9 +1303,19 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
         "recursion_limit": 30,
     }
     graph_input: Any = {"user_text": ctx.payload.get("text") or ""} if resume_value is None else GraphCommand(resume=resume_value)
-    if continuation := ctx.payload.get("resume_production"):
+    continuation = ctx.payload.get("resume_production")
+    previous: dict[str, Any] = {}
+    if resume_value is not None or continuation:
         checkpoint = await app.aget_state(config)
         previous = checkpoint.values or {}
+        pending_plan = previous.get("plan")
+        if pending_plan and get_settings().is_local and not pending_plan.get("composer_provider"):
+            return dispatch.JobOutcome(text="Create and approve a fresh plan to choose the Composer for this build.",
+                                       details={"status": "blocked", "error": "unpinned_composer_provider"})
+        if (pending_plan or {}).get("composer_provider") == "direct_midi" and not get_settings().is_local:
+            return dispatch.JobOutcome(text="This approved build uses Direct MIDI and can continue in local development.",
+                                       details={"status": "blocked", "error": "composer_provider_unavailable"})
+    if continuation:
         last_arrangement = previous.get("arrangement_verification") or {}
         current = await ctx.bridge.snapshot("essential")
         if (not previous.get("approved") or (previous.get("plan") or {}).get("plan_id") != continuation.get("plan_id")
@@ -1365,6 +1385,7 @@ def _details(result: dict[str, Any]) -> dict[str, Any]:
         "kind": result.get("kind") or ("improve" if plan.get("kind") == "diff" else "new_song"),
         "genre": result.get("genre") or None,
         "plan_title": plan.get("title"),
+        "composer_provider": plan.get("composer_provider"),
         "plan_summary": plan.get("summary"),
         "approved": bool(result.get("approved")),
         "cancelled": result.get("completion_status") == "cancelled",

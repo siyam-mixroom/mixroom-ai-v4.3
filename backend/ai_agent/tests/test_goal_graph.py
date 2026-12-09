@@ -229,6 +229,64 @@ async def test_a_produce_call_with_a_genre_skips_the_genre_question(world):
     assert done.details["cancelled"] is True
 
 
+async def test_local_produce_keeps_the_approved_direct_provider_across_a_settings_change(world, monkeypatch):
+    from ai_agent.composer import direct_midi
+    from ai_agent.composer.direct_midi import DirectMidiDraft
+    from ai_agent.composer.models import MidiNote
+    from ai_agent.config import get_settings
+
+    daw, frames, open_bridge = world
+    goal = ctx(await open_bridge("direct-pinned"), daw, lambda _: _plan(), "direct-pinned", MemorySaver(),
+               text="make a beat")
+    del goal.meta["spec_writer"]
+    settings = get_settings()
+    monkeypatch.setattr(settings, "env", "local")
+    monkeypatch.setattr(settings, "composer_provider", "direct_midi")
+    pitches = {"drums": 36, "bass": 45}
+
+    async def write(request, _feedback, _usage):
+        return DirectMidiDraft(
+            instrument_id=request["instruments"][0]["instrument_id"], length_beats=request["length_beats"],
+            musical_plan="Leave room around the downbeat.",
+            notes=[MidiNote(pitch=pitches[request["role"]], start_beat=.125, length_beats=.5, velocity=.61)],
+        ), "test:direct", {}
+
+    monkeypatch.setattr(direct_midi, "_write", write)
+    paused = await run_goal(goal)
+    assert paused.waiting_user
+    assert (await wait_for(frames, "ask.user"))["plan"]["composer_provider"] == "direct_midi"
+    assert not daw.applied_batches
+    monkeypatch.setattr(settings, "composer_provider", "llm")
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    done = await resume_goal(goal)
+    assert done.details["composer_provider"] == "direct_midi"
+    assert done.details["arrangement_verification"]["complete"]
+    assert {part["provider"] for part in done.details["music_evaluation"]["parts"]} == {"direct_midi"}
+
+
+async def test_local_produce_does_not_resume_an_approval_without_a_provider(world, monkeypatch):
+    from ai_agent.config import get_settings
+    from ai_agent.graphs.goal import graph
+
+    daw, _, open_bridge = world
+    goal = ctx(await open_bridge("composer-unpinned"), daw, lambda _: _plan(), "composer-unpinned", MemorySaver(),
+               text="make a beat")
+    monkeypatch.setattr(get_settings(), "env", "local")
+    build_plan = graph.build_plan
+
+    async def legacy(state):
+        result = await build_plan(state)
+        result["plan"].pop("composer_provider")
+        return result
+
+    monkeypatch.setattr(graph, "build_plan", legacy)
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    result = await resume_goal(goal)
+    assert result.details == {"status": "blocked", "error": "unpinned_composer_provider"}
+    assert not daw.applied_batches
+
+
 async def test_approval_sets_tempo_writes_parts_and_copies_the_loop(world):
     daw, frames, open_bridge = world
     bridge = await open_bridge("run-build")

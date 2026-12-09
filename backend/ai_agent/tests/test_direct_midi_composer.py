@@ -8,7 +8,7 @@ import pytest
 from ai_agent.composer import direct_midi, graph
 from ai_agent.composer.direct_midi import DirectMidiDraft
 from ai_agent.composer.models import MidiNote
-from ai_agent.config import get_settings
+from ai_agent.config import Settings, get_settings
 from ai_agent.graphs.agent.tools import _compose_schema
 
 _PIANO = "piano"
@@ -29,7 +29,7 @@ def _clip(note: MidiNote, length: float = 4.) -> dict:
             "midi_notes": [note.model_dump()], "note_count": 1}
 
 
-async def _compose(*, args=None, clips=None, repairs=False, extra=None, limits=None, allow_direct_midi=True, evidence=None):
+async def _compose(*, args=None, clips=None, repairs=False, extra=None, limits=None, creative_provider=None, evidence=None):
     snapshot = {
         "project": {"tempo_bpm": 100, "key": "C major", "key_source": "project",
                     "meter": {"numerator": 4, "denominator": 4}},
@@ -41,7 +41,7 @@ async def _compose(*, args=None, clips=None, repairs=False, extra=None, limits=N
                                                      "instrument_id": _PIANO, "brief": "A pickup phrase", **(args or {})}}],
         snapshot=snapshot, manifest={"instruments": _INSTRUMENTS, "limits": limits or {}},
         user_text="Make it a little loose and jazzy.", digest="original-digest", run_id="direct",
-        repair_with_rules=repairs, allow_direct_midi=allow_direct_midi, evidence=evidence,
+        repair_with_rules=repairs, creative_provider=creative_provider, evidence=evidence,
     )
 
 
@@ -49,6 +49,14 @@ async def _compose(*, args=None, clips=None, repairs=False, extra=None, limits=N
 def direct_local(monkeypatch):
     monkeypatch.setattr(get_settings(), "env", "local")
     monkeypatch.setattr(get_settings(), "composer_provider", "direct_midi")
+
+
+def test_local_defaults_and_explicit_baseline(monkeypatch):
+    monkeypatch.delenv("COMPOSER_PROVIDER", raising=False)
+    assert Settings(_env_file=None, env="local").composer_provider == "direct_midi"
+    assert Settings(_env_file=None, env="local", composer_provider="llm").composer_provider == "llm"
+    assert Settings(_env_file=None, env="staging").composer_provider == "llm"
+    assert Settings(_env_file=None, env="prod").composer_provider == "llm"
 
 
 async def test_keeps_exact_off_grid_notes_and_treats_density_as_guidance(monkeypatch):
@@ -183,12 +191,12 @@ async def test_exact_constraints_require_supported_input(monkeypatch, constraint
     writer.assert_not_awaited()
 
 
-@pytest.mark.parametrize("allow_direct", [False, True])
-async def test_notation_remains_selectable_with_direct_midi_enabled(monkeypatch, allow_direct):
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_notation_remains_selectable_with_direct_midi_enabled(monkeypatch, explicit):
     writer = AsyncMock(return_value=graph.SpecDraft(instrument_id=_PIANO, reason="musical part", summary="Piano",
                        notation_json='{"kind":"line","line":{"tokens":"C4/4 D4/4 E4/4 C4/4","octave_center":4}}'))
     monkeypatch.setattr(graph, "_model_writer", writer)
-    commands, error = await _compose(args={"provider": "llm"} if allow_direct else None, allow_direct_midi=allow_direct)
+    commands, error = await _compose(args={"provider": "llm"} if explicit else None, creative_provider=None if explicit else "llm")
     assert error is None and commands[0]["name"] == "midi.create_clip"
     writer.assert_awaited_once()
 
@@ -201,4 +209,4 @@ async def test_direct_midi_is_unavailable_outside_local_compose(monkeypatch):
     assert "exact_harmony" not in _compose_schema({})["properties"]["constraints"]["properties"]
     commands, error = await _compose()
     assert commands == []
-    assert error == "Direct MIDI is available only for Compose in local development."
+    assert error == "Direct MIDI is available only in local development."

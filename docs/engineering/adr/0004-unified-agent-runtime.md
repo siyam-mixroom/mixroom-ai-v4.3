@@ -30,7 +30,7 @@ Composer V2 uses the existing Compose and Produce tools. It selects in-memory MI
 
 Direct Compose uses an internal row reference for segmented MIDI when the editor advertises support. It places every segment in one prepared transaction. Produce retains the physical clip IDs and offsets from verified placements and checks the revision again before any additional batch. The primary agent can also measure existing MIDI through the read-only `evaluate_midi` tool. [Composer acceptance record](../composer_v2/ACCEPTANCE.md)
 
-Local V4 Compose can select Direct MIDI. Explicit pitch-sequence and chord-tone constraints are checked before the existing editor transaction. The worker logs the provider and receipt count after the editor verifies a local Compose edit. [Direct MIDI acceptance](../composer_v2/DIRECT_MIDI_COMPOSER.md)
+Local V4 Compose and Produce default to Direct MIDI. Produce pins the provider at plan approval. Explicit pitch-sequence and chord-tone constraints are checked before the existing editor transaction. The worker logs the provider and receipt count after the editor verifies a local Compose edit. [Direct MIDI Produce](../composer_v2/DIRECT_MIDI_PRODUCE.md)
 
 Revisit when command schema ownership, the transaction boundary, provider cost controls or the resume protocol changes.
 
