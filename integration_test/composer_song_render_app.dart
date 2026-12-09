@@ -103,6 +103,12 @@ void _verifySong(Map<String, dynamic> snapshot, Map trial) {
       instruments.length != (trial['instruments'] as List).length) {
     throw StateError('Native clip or instrument roster differs.');
   }
+  final installed = snapshot['realtime_midi_clips'] as Map;
+  for (final clip in clips) {
+    if (clip['instrument_id'].toString().startsWith('mixroom.gm.') && !installed.containsKey(clip['clip_id'])) {
+      throw StateError('Native GM schedule was not installed for ${clip["clip_id"]}.');
+    }
+  }
   for (final source in (trial['clip_evidence'] as List).cast<Map>()) {
     final clip = clips.singleWhere(
       (clip) =>

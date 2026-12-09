@@ -86,14 +86,14 @@ class MidiNote {
     this.midiFilePpq,
   });
 
-  MidiNote copy({String? newId}) => MidiNote(
+  MidiNote copy({String? newId, int? programOverride}) => MidiNote(
         id: newId ?? id,
         pitch: pitch,
         startBeat: startBeat,
         lengthBeats: lengthBeats,
         velocity: velocity,
         midiChannel: midiChannel,
-        midiProgram: midiProgram,
+        midiProgram: programOverride ?? midiProgram,
         midiFilePpq: midiFilePpq,
       );
 

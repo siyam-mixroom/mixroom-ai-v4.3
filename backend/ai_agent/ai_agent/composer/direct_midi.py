@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from math import isclose
 from typing import Any
 
@@ -30,10 +31,24 @@ class DirectMidiDraft(BaseModel):
     notes: list[MidiNote] = Field(min_length=1, max_length=512)
 
 
+class EnsemblePart(DirectMidiDraft):
+    row_name: str
+
+
+class EnsembleDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    parts: list[EnsemblePart] = Field(min_length=2, max_length=4)
+
+
+DraftResult = tuple[DirectMidiDraft, str, dict[str, int | float]]
+
+
 _SYSTEM = """Compose one playable MIDI part for Mixroom. Return the actual note events in the structured response.
 First decide how the part will develop and state your short musical plan. Then write every note, including
 any repetitions you intend. Decide exact pitches, rhythm, lengths, articulation and dynamics yourself.
 Think about phrase contour, accents, breathing room, and how the requested role fits the other parts.
+For an answer phrase, identify the opening idea, its response and the final cadence in musical_plan.
+Write a related response with breathing space and an audible landing when requested.
 Use musical repetition and variation when the style calls for them. Let the request guide the density and feel.
 Use project tempo and meter; times are quarter-note beats measured from this clip's start. MIDI 60 is middle C.
 Use the exact target length. All notes must end within it. Velocity is a number from 0 to 1.
@@ -46,7 +61,7 @@ Return events only through the schema. No code, files, pattern notation, or impl
 
 async def generate_direct_midi(
     brief: dict[str, Any], manifest: dict[str, Any], user_request: str, *,
-    usage: UsageCallback | None, attempts: list[str], limit: int,
+    usage: UsageCallback | None, attempts: list[str], limit: int, initial: DraftResult | None = None,
 ) -> Candidate:
     constraints = brief["constraints"]
     wanted = constraints.get("instrument_id")
@@ -74,6 +89,8 @@ async def generate_direct_midi(
                      for item in instruments.values()],
     )
 
+    if dimension := brief.get("variation_dimension"):
+        request["variation_dimension"] = dimension
     started = time.monotonic()
     error = "The model did not return playable MIDI notes."
     for attempt in range(limit):
@@ -81,7 +98,7 @@ async def generate_direct_midi(
             raise ProviderError("model_budget", "The run reached its model usage limit.")
         attempts.append("direct_midi")
         try:
-            draft, model, tokens = await _write(request, error if attempt else "", usage)
+            draft, model, tokens = initial if initial is not None and attempt == 0 else await _write(request, error if attempt else "", usage)
             instrument = instruments.get(draft.instrument_id)
             if instrument is None:
                 raise ProviderError("instrument_unavailable", "Use an available instrument from the brief.")
@@ -98,6 +115,11 @@ async def generate_direct_midi(
                 generated = sorted(draft.notes, key=lambda note: (note.start_beat, note.pitch))
                 if [note[0] for note in original] != [note.pitch for note in generated]:
                     raise ProviderError("candidate_rejected", "Keep the original pitches and note count in chronological order.")
+            dimension = brief.get("variation_dimension")
+            if dimension:
+                source = next((part for part in context["parts"] if part.get("relationship") == "develop_source_phrase"), None)
+                if not source or not phrase_changed(source["note_events"], draft.notes, dimension):
+                    raise ProviderError("candidate_rejected", f"Develop the source phrase with an audible {dimension} change.")
             if constraints.get("exact_harmony"):
                 _check_exact_harmony(draft.notes, brief, length)
         except UsageLimit as exc:
@@ -118,7 +140,8 @@ async def generate_direct_midi(
             tempo_events=[(0, project["tempo_bpm"])],
             meter_events=[(0, project["meter"]["numerator"], project["meter"]["denominator"])],
             generation_seconds=time.monotonic() - started, model_usage=tokens,
-            provenance={"writer": "structured_midi", "musical_plan": draft.musical_plan},
+            provenance={"writer": "joint_score" if initial is not None and attempt == 0 else "structured_midi",
+                        "musical_plan": draft.musical_plan},
         )
     raise ProviderError("direct_midi_failed", f"Direct MIDI could not write a valid part. {error}")
 
@@ -135,24 +158,59 @@ def _check_exact_harmony(notes: list[MidiNote], brief: dict[str, Any], length: f
             raise ProviderError("candidate_rejected", f"Voice all tones of {chord} from beat {start:g} to {end:g}.")
 
 
-async def _write(request: dict[str, Any], feedback: str, usage: UsageCallback | None) -> tuple[DirectMidiDraft, str, dict[str, int | float]]:
+def phrase_changed(source: list[dict[str, Any]], notes: list[MidiNote], dimension: str) -> bool:
+    """Compare phrase structure, ignoring velocity and tiny performance offsets."""
+    def signature(events: list[MidiNote]) -> tuple:
+        ordered = sorted(events, key=lambda n: (n.start_beat, n.pitch))
+        pitches = tuple(n.pitch for n in ordered)
+        attacks = tuple(round(n.start_beat * 8) for n in ordered)
+        if dimension == "pitch":
+            return pitches
+        if dimension == "rhythm":
+            return attacks
+        if dimension == "cadence":
+            return tuple(zip(attacks, pitches, strict=True))[-3:]
+        if dimension == "texture":
+            return tuple(sorted(Counter(attacks).items()))
+        return attacks, pitches
+    return signature([MidiNote.model_validate(n) for n in source]) != signature(notes)
+
+
+async def write_ensemble(request: dict[str, Any], usage: UsageCallback | None) -> dict[str, DraftResult]:
+    draft, model, tokens = await _structured(request, "", usage, EnsembleDraft,
+        "Compose the requested parts together as a single editable MIDI score. Write one part for each exact row_name. "
+        "Hear the lead against the bass and harmony. Use contrary motion, rests and different registers where appropriate. "
+        "Fit the supplied groove and chord timeline. All starts are clip-local quarter-note beats. "
+        "Use normalized velocities and only the assigned instruments and playable pitches.")
+    rows = {part.row_name: part for part in draft.parts}
+    if len(rows) != len(draft.parts) or rows.keys() != {part["row_name"] for part in request["parts"]}:
+        raise ProviderError("invalid_joint_score", "The score did not return exactly the approved parts.")
+    return {name: (part, model, tokens if i == 0 else {}) for i, (name, part) in enumerate(rows.items())}
+
+
+async def _write(request: dict[str, Any], feedback: str, usage: UsageCallback | None) -> DraftResult:
+    return await _structured(request, feedback, usage, DirectMidiDraft, _SYSTEM)
+
+
+async def _structured[DraftT: (DirectMidiDraft, EnsembleDraft)](request: dict[str, Any], feedback: str, usage: UsageCallback | None,
+                      schema: type[DraftT], instructions: str) -> tuple[DraftT, str, dict[str, int | float]]:
     registry = get_registry()
     prompt = "Musical request and project data:\n" + json.dumps(request, ensure_ascii=False, allow_nan=False)
     if feedback:
         prompt += f"\nThe previous draft was rejected. Correct this issue: {feedback}"
-    messages = [SystemMessage(content=_SYSTEM), HumanMessage(content=prompt)]
+    messages = [SystemMessage(content=instructions), HumanMessage(content=prompt)]
     try:
         resolved = registry.model("composer")
-        chain = resolved.runnable(structured_output=DirectMidiDraft, include_raw=True,
+        chain = resolved.runnable(structured_output=schema, include_raw=True,
                                   callbacks=[usage] if usage is not None else None,
-                                  attempt="repair_invalid_midi" if feedback else "direct_midi")
+                                  attempt="repair_invalid_midi" if feedback else "direct_midi_joint" if schema is EnsembleDraft else "direct_midi")
         response = await chain.ainvoke(registry.prepare_messages(resolved.provider, messages))
     except (UsageLimit, TimeoutError):
         raise
     except Exception as exc:
         raise ProviderError("model_failed", f"The direct MIDI model request failed ({type(exc).__name__}).") from exc
     draft = response["parsed"]
-    if not isinstance(draft, DirectMidiDraft):
+    if not isinstance(draft, schema):
         parse_error = response["parsing_error"]
         if isinstance(parse_error, ValidationError):
             issue = parse_error.errors(include_input=False, include_url=False)[0]

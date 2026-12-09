@@ -9,6 +9,7 @@ import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
+import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
 
@@ -183,7 +184,7 @@ void main() {
   }, skip: !enabled || liveDirectMidi);
 
   const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
-  for (final scenario in ['create', 'edit', 'reference', 'reference-new-row']) {
+  for (final scenario in ['create', 'edit', 'reference', 'reference-new-row', 'gm-glockenspiel']) {
     final reference = scenario == 'reference';
     final newReferenceRow = scenario == 'reference-new-row';
     final editImported = scenario == 'edit' || reference;
@@ -194,6 +195,8 @@ void main() {
           ? 'V4 creates a complementary part on a generated row for a MIDI reference'
           : editImported
           ? 'V4 edits imported MIDI notes while preserving the performance archive'
+          : scenario == 'gm-glockenspiel'
+          ? 'V4 writes a bank-bound glockenspiel beside an imported GM performance'
           : 'V4 MIDI keeps its instrument beside an imported GM performance',
       (tester) async {
         final root = await Directory.systemTemp.createTemp(
@@ -206,7 +209,9 @@ void main() {
         });
         final fixture = await createDevelopmentEvalFixture('empty_one_row');
         final editor = AudioEditorEvaluationController();
-        const instrument = 'mixroom.basic_synth';
+        final instrument = scenario == 'gm-glockenspiel'
+            ? ComposerGmPatch.palette.singleWhere((p) => p.program == 9).id
+            : 'mixroom.basic_synth';
         final commands = <Map<String, dynamic>>[
           {
             'command_id': 'write-motif',
@@ -289,6 +294,14 @@ void main() {
             });
           }
           if (newReferenceRow) {
+            final note = (clips.first['midi_notes'] as List).first as Map;
+            final start = note['start_beat'] as num;
+            final length = note['length_beats'] as num;
+            gateway.referenceWindow = {
+              'clip_id': clips.first['clip_id'],
+              'start_beat': start + length / 4,
+              'end_beat': start + length / 2,
+            };
             commands.single['args']['destination'] = {
               'row_ref': {'command_id': 'new-part', 'output': 'row'},
             };
@@ -353,7 +366,13 @@ void main() {
             gateway.receipts.first['state_digest'],
           );
           final after = editor.snapshot();
-          expect(after['realtime_midi_clips'], prepared);
+          if (scenario == 'gm-glockenspiel') {
+            final installed = after['realtime_midi_clips'] as Map;
+            expect(installed.length, prepared.length + 1);
+            for (final id in prepared.keys) { expect(installed[id], prepared[id]); }
+          } else {
+            expect(after['realtime_midi_clips'], prepared);
+          }
           expect(after['undo_depth'], (before['undo_depth'] as int) + 1);
           final all = (after['clips'] as List).cast<Map>();
           final added = all
@@ -376,6 +395,11 @@ void main() {
             72,
             76,
           ]);
+          if (scenario == 'gm-glockenspiel') {
+            expect((after['realtime_midi_clips'] as Map).containsKey(added['clip_id']), isTrue);
+            final proof = await tester.runAsync(() => editor.midiFixture('verify_generated_gm', path: added['clip_id'] as String));
+            expect(proof, {'program': 9, 'notes': 2, 'audition': true});
+          }
           final engine = (jsonDecode(editor.audioExportClipSnapshot()) as List)
               .cast<Map>()
               .singleWhere((clip) => clip['rowId'] == added['row_id']);
@@ -402,6 +426,23 @@ void main() {
           });
           await editor.undo();
           expect(editor.snapshot()['clips'], before['clips']);
+          if (scenario == 'gm-glockenspiel') {
+            await editor.redo();
+            expect(editor.snapshot()['clips'], after['clips']);
+            await tester.runAsync(() => editor.midiFixture('save'));
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(() => editor.waitForEditorShutdown());
+            await tester.pumpWidget(buildIntegrationTestApp(home: AudioEditorScreen(
+              mode: 'edit', projectDir: fixture.directory, isProEntitled: true, evaluationController: editor)));
+            final timer = Stopwatch()..start();
+            while (!editor.isAttached || editor.snapshot()['project_ready'] != true) {
+              if (timer.elapsed > const Duration(minutes: 1)) fail('Could not reopen the saved GM project.');
+              await tester.pump(const Duration(milliseconds: 50));
+            }
+            expect((editor.snapshot()['realtime_midi_clips'] as Map).containsKey(added['clip_id']), isTrue);
+            final restored = await tester.runAsync(() => editor.midiFixture('verify_generated_gm', path: added['clip_id'] as String));
+            expect(restored, {'program': 9, 'notes': 2, 'audition': true});
+          }
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(
@@ -451,6 +492,8 @@ class _LoopbackGateway {
   final errors = <Object>[];
   static const run = 'native-test-run';
   Map<String, dynamic>? _batch;
+  Map<String, dynamic>? referenceWindow;
+  String? _snapshotRevision;
   String? _project;
 
   Future<void> _handle(HttpRequest request) async {
@@ -499,7 +542,26 @@ class _LoopbackGateway {
             });
           case 'query.result':
             expect(frame['ok'], isTrue);
-            final digest = frame['result']['state_digest'];
+            final result = frame['result'] as Map;
+            if (frame['query_id'] == 'snapshot') {
+              _snapshotRevision = result['state_digest'] as String;
+              if (referenceWindow != null) {
+                send({'type': 'query.exec', 'run_id': run, 'project_id': _project,
+                  'query_id': 'held-reference', 'name': 'clip.reference_notes',
+                  'args': {...referenceWindow!, 'revision': _snapshotRevision}, 'cursor': '1-1'});
+                return;
+              }
+            } else {
+              expect(frame['query_id'], 'held-reference');
+              expect(result['revision'], _snapshotRevision);
+              expect(result['clip_id'], referenceWindow!['clip_id']);
+              expect(result['truncated'], false);
+              final notes = (result['notes'] as List).cast<List>();
+              expect(result['note_count'], notes.length);
+              final left = referenceWindow!['start_beat'] as num;
+              expect(notes.any((n) => (n[1] as num) < left && n[1] + n[2] > left), true);
+            }
+            final digest = _snapshotRevision;
             expect(
               digest,
               isA<String>().having(

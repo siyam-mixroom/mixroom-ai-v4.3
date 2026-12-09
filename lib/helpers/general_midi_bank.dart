@@ -93,8 +93,43 @@ class GeneralMidiBankDescriptor {
   static const approvedForRelease = <GeneralMidiBankDescriptor>[];
 }
 
-/// Content-addressed local storage. A source is reopened only when the exact
-/// artifact is absent or invalid. Native processors retain decoded bank leases.
+/// Program identities and playable key ranges for the pinned local reference bank.
+class ComposerGmPatch {
+  const ComposerGmPatch(this.program, this.name, this.category, {
+    this.lowKey = 0,
+    this.highKey = 127,
+    this.drums = false,
+  });
+
+  final int program;
+  final String name;
+  final String category;
+  final bool drums;
+  final int lowKey;
+  final int highKey;
+  String get id => 'mixroom.gm.${GeneralMidiBankDescriptor.referenceDigest}.${drums ? "kit" : program}';
+  Map<String, dynamic> get spec => {'id': id, 'name': 'GM $name', 'category': category};
+
+  static const palette = [
+    ComposerGmPatch(0, 'Acoustic Grand Piano', 'keys', lowKey: 12, highKey: 108),
+    ComposerGmPatch(4, 'Electric Piano', 'keys', highKey: 108),
+    ComposerGmPatch(8, 'Celesta', 'keys', highKey: 108),
+    ComposerGmPatch(9, 'Glockenspiel', 'keys'),
+    ComposerGmPatch(11, 'Vibraphone', 'keys', highKey: 108),
+    ComposerGmPatch(24, 'Nylon Guitar', 'guitar'),
+    ComposerGmPatch(32, 'Acoustic Bass', 'bass'),
+    ComposerGmPatch(33, 'Fingered Bass', 'bass', highKey: 84),
+    ComposerGmPatch(45, 'Pizzicato Strings', 'strings', highKey: 108),
+    ComposerGmPatch(48, 'String Ensemble', 'strings'),
+    ComposerGmPatch(89, 'Warm Pad', 'pad'),
+    ComposerGmPatch(0, 'Standard Drum Kit', 'drum', lowKey: 35, highKey: 81, drums: true),
+  ];
+
+  static ComposerGmPatch? resolve(String id) =>
+      palette.where((patch) => patch.id == id).firstOrNull;
+}
+
+/// Content-addressed local storage. Native processors retain decoded bank leases.
 class GeneralMidiBankStore {
   GeneralMidiBankStore(this.directory);
 
