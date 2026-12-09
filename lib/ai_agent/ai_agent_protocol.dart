@@ -525,7 +525,9 @@ String aiAgentQuestionText(Map<String, dynamic> frame) {
   final sections = plan['sections'];
   if (sections is! List || sections.isEmpty) return prompt;
   final lines = <String>[prompt, ''];
-  final visibleSections = plan['composer_workflow'] == 'direct_song_v1' ? 24 : 8;
+  final visibleSections = plan['composer_workflow'] == 'direct_song_v1'
+      ? 24
+      : 8;
   for (final section in sections.whereType<Map>().take(visibleSections)) {
     final name = section['name']?.toString().trim() ?? 'Section';
     final parts = section['parts'];

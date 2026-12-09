@@ -19,3 +19,17 @@ The main section establishes the groove and harmony. The dependency order starts
 Each production job can inspect up to 2,048 note events, with up to 512 per reference. Required dependencies and explicit reference clips take priority. Unavailable or truncated required material blocks that part. The symbolic report records coverage and omissions.
 
 The arrangement evaluator checks the combined MIDI before placement. One optional model critique can revise a supporting part outside the core or a reuse source. The candidate must resolve the observed finding without adding a new one. Accompaniment keeps source rows, project tempo and key, and the global mix intact. Background balancing can trim competing roles by up to 6 dB per pass, using fresh, revision-bound stem measurements. [Goal implementation](../../../backend/ai_agent/ai_agent/graphs/goal/graph.py)
+
+## Listening fixture
+
+The matched matrix runs two independent generations for each of eight prompts. It compares the reviewed notation workflow, the provider-only change, and the Direct MIDI song workflow. The approved form, instrument palette and harmony are fixed across versions. GPT-6 Luna generates the parts through the configured model registry and the harness retains all attempt and usage receipts. The in-memory DAW verifies the approval, arrangements and source-note preservation. Native whole-song and stem renders are measured separately.
+
+Run the generation module from `backend/ai_agent` in each corresponding revision with a local OpenAI configuration and a fresh artifact directory. The arm selects a label. Select the matching provider in the local environment. Use a supported instrument manifest from the macOS client and an authorized spend cap.
+
+```sh
+python -m ai_agent.evals.composer.produce_benchmark /path/to/macos-manifest.json /path/to/evidence/arm-a --arm a --revision <revision> --budget-usd <authorized-cap> --takes 2
+```
+
+Stage the resulting folders with `python -m ai_agent.evals.composer.produce_listening stage EVIDENCE MANIFEST RENDER_DIR`. Run Flutter from the repository root with `-d macos --dart-define=COMPOSER_SONG_ARTIFACTS=RENDER_DIR --dart-define=COMPOSER_SONG_STEMS=true integration_test/composer_song_listening_test.dart`. The fixture verifies every staged note and instrument before export. Use a fresh render directory for any retry.
+
+With FFmpeg on the path, run `python -m ai_agent.evals.composer.produce_listening publish EVIDENCE LISTENING_DIR --native RENDER_DIR`. Repeat `--native` for multiple successful render directories. The local page provides randomized full songs and stems at matched loudness. Original-level WAVs preserve the dry balance between tracks. The separate files for measurements, version names and missing audio make the comparison reproducible. [Live generation](../../../backend/ai_agent/ai_agent/evals/composer/produce_benchmark.py) · [Native fixture](../../../integration_test/composer_song_listening_test.dart)

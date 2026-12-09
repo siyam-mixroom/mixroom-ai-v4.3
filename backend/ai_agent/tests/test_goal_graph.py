@@ -282,6 +282,24 @@ async def test_local_produce_keeps_the_approved_direct_provider_across_a_setting
     assert source["note_events"] == [{"pitch": 45, "start_beat": .125, "length_beats": .5, "velocity": .61}]
 
 
+async def test_production_context_keeps_required_notes_and_flags_oversized_material():
+    from ai_agent.composer.context import build_context, describe_part
+    from ai_agent.composer.models import MidiNote
+
+    brief = {"target": {"start_beat": 0., "length_bars": 4},
+             "project": {"meter": {"numerator": 4, "denominator": 4}}}
+    notes = [MidiNote(pitch=60 + (index % 12), start_beat=index / 64, length_beats=.25, velocity=.61)
+             for index in range(513)]
+    packet = describe_part(notes, role="chords", start_beat=0., length_beats=16., project_window=(0., 16.),
+                           exact_events=True, instrument_id="keys")
+    required = {**packet, "required_reference": "same-section piano"}
+    result = await build_context(brief, {}, None, [required], include_note_events=True, production_context=True)
+    assert result["incomplete_required_context"] == ["same-section piano"]
+    assert result["omitted_note_events"] == 1
+    assert result["coverage"] == "bounded"
+    assert result["parts"][0]["note_events"][1] == notes[1].model_dump()
+
+
 async def test_local_produce_does_not_resume_an_approval_without_a_provider(world, monkeypatch):
     from ai_agent.config import get_settings
     from ai_agent.graphs.goal import graph

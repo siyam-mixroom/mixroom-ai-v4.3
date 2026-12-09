@@ -565,7 +565,7 @@ async def _committed_part_context(
     if not notes:
         return None
     instrument = rows.get(segments[0]["row_id"])
-    pitch = drum_lane_pitches(catalog.get(instrument)).get("kick") if part["role"] == "drums" else None
+    pitch = drum_lane_pitches(catalog.get(instrument or "")).get("kick") if part["role"] == "drums" else None
     return {"row_name": part["row_name"], **describe_part(
         notes, role=part["role"], start_beat=start, length_beats=length, project_window=(start, start + length),
         kick_pitches=frozenset({pitch}) if pitch is not None else frozenset(),
