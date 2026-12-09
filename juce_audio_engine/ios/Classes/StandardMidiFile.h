@@ -186,7 +186,8 @@ private:
     juce::Array<juce::var> markers;
 };
 
-inline juce::var decode(const void* bytes, size_t size, bool includePerformance = false)
+inline juce::var decode(const void* bytes, size_t size, bool includePerformance = false,
+                        bool allowEmptyPerformance = false)
 {
     require(size <= maxBytes, "MIDI files are limited to 8 MiB.");
     Reader file(bytes, size);
@@ -375,7 +376,8 @@ inline juce::var decode(const void* bytes, size_t size, bool includePerformance 
         lastTick = std::max(lastTick, tick);
     }
     require(file.size() == 0);
-    require(!lanes.isEmpty(), "This MIDI file has no complete, playable notes.");
+    require(!lanes.isEmpty() || (includePerformance && allowEmptyPerformance),
+            "This MIDI file has no complete, playable notes.");
 
     if (!unsupportedMixRouting)
     {

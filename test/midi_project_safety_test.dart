@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
+import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/midi_project_safety.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
@@ -72,6 +73,29 @@ void main() {
     ProjectManager.setRootDirectoryForTesting(null);
     PathProviderPlatform.instance = originalPaths;
     await library.delete(recursive: true);
+  });
+
+  test('local GM lanes and clips protect publication before and after recording', () async {
+    final patch = ComposerGmPatch.palette.firstWhere((patch) => patch.name == 'Electric Piano');
+    final row = {'instrumentId': patch.id, 'name': 'My keys'};
+    final notes = [{'pitch': 60, 'velocity': 0.8}];
+    final track = {'instrumentId': patch.id, 'midiNotes': notes};
+    for (final entry in [{'rows': [row]}, {'tracks': [track]}]) {
+      expect(MidiProjectSafety.protects(entry), isTrue);
+    }
+    final source = {'rows': [row], 'tracks': [track]};
+    await primary.writeAsString(jsonEncode(source));
+    await expectLater(ProjectBundle.exportMixroomBundle(
+      projectDir: project, audioMode: BundleAudioMode.preserveAsIs,
+    ), throwsStateError);
+    final copy = Map<String, dynamic>.from(source);
+    MidiProjectSafety.makeCompatibleCopy(copy);
+    expect(MidiProjectSafety.protects(copy), isFalse);
+    expect(copy['rows'].single['name'], 'My keys');
+    expect(copy['tracks'].single['instrumentId'], 'sfz.vsco.upright_piano');
+    expect(copy['tracks'].single['midiNotes'], notes);
+    expect(row['instrumentId'], patch.id);
+    expect(track['instrumentId'], patch.id);
   });
 
   test('keeps the winning revision across concurrent editor saves', () async {

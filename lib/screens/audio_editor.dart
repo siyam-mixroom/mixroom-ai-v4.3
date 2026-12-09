@@ -7081,7 +7081,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   };
 
   bool _canUseInstrumentForCurrentPlan(String instrumentId) {
-    if (ComposerGmPatch.resolve(instrumentId) != null) return _canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance;
+    if (ComposerGmPatch.resolve(instrumentId) != null) {
+      return _canCreateReferenceMidiPerformance && _usesRealtimeMidiPerformance;
+    }
     if (!_isSubscriptionEnforcementEnabled) return true;
     final normalizedId = instrumentId.trim().toLowerCase();
     if (normalizedId.isNotEmpty &&
@@ -11221,8 +11223,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final merged = hosted.isEmpty
         ? base
         : _mergeInstrumentCatalogs([base, hosted]);
-    return [...merged, if (_composerGmBank != null && _canCreateLocalTestMidiPerformance)
-      ...ComposerGmPatch.palette.map((patch) => patch.spec)]
+    return [
+      ...merged,
+      if (_composerGmBank != null && _canCreateReferenceMidiPerformance)
+        ...ComposerGmPatch.palette.map((patch) => patch.spec),
+    ]
         .where((spec) => !_isPitchLabToolSpec(spec))
         .map((spec) => Map<String, dynamic>.from(spec))
         .toList(growable: false);
@@ -19147,6 +19152,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .isNotEmpty;
       _usingCompatibilityAudio = compatibilityOpen.usingCompatibleAudio;
       _restoreMidiPerformanceImports(json);
+      await _prepareLocalGmInstruments();
       _compatibilityAudioRequired =
           !_usingCompatibilityAudio && sourceInspect.needsPluginAudio;
       _compatibilityAudioCurrent =
@@ -32578,7 +32584,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final lower = trimmed.toLowerCase();
 
     final gm = ComposerGmPatch.resolve(trimmed);
-    if (gm != null && _canCreateLocalTestMidiPerformance) return gm.spec;
+    if (gm != null && _canCreateReferenceMidiPerformance) return gm.spec;
     final aliasId = kLegacySfzInstrumentAliases[lower];
     if (aliasId != null && aliasId.isNotEmpty) {
       for (final spec in _instrumentCatalog) {
@@ -35364,7 +35370,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     final patch = ComposerGmPatch.resolve(instrumentId);
     if (patch != null) {
-      if (!_canCreateLocalTestMidiPerformance || !_usesRealtimeMidiPerformance) {
+      if (!_canCreateReferenceMidiPerformance || !_usesRealtimeMidiPerformance) {
         throw const MidiFileException('This project needs its saved General MIDI bank.');
       }
       final bank = await _GeneralMidiAudition.prepareBank();
@@ -86978,13 +86984,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<AiAgentSession> _ensureAiAgentSession() async {
     final existing = _aiAgentSession;
     if (existing != null) return existing;
-    if (_canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance) {
-      try {
-        _composerGmBank = await _GeneralMidiAudition.prepareBank();
-      } on Exception {
-        _composerGmBank = null;
-      }
-    }
     final facts = await _loadAiAgentFacts(force: true);
     final catalog = facts.context.data['instrument_catalog'];
     // A V4 session can start before V3 has indexed the sample library. Resolve

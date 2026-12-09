@@ -1,5 +1,22 @@
 # General MIDI production implementation
 
+## Using GM in the regular local macOS editor
+
+Build the debug target `lib/main.dart` with `--dart-define=MIXROOM_LOCAL_GM=true` and
+`"--dart-define=MIXROOM_DEV_GM_BANK=$bank"`, where `bank` is an absolute path to
+the pinned local SF3. Keep any V4 and dictation options used by your local build.
+Opening an editable on-device project verifies the bank before the instrument picker
+or chat uses it. Under **Add → Add Instrument Lane**, search for **GM**. For file
+import, choose new tracks and **Use General MIDI instruments** with all parts selected.
+Existing cloud-linked projects and the public bank manifest retain their release gates.
+
+The [macOS picker test](../../../integration_test/local_gm_instrument_picker_test.dart)
+opened a project outside the fixture library, selected GM Electric Piano before chat,
+verified the saved patch ID, and imported a glockenspiel clip through the real-time GM graph.
+The native runtime regression also verified silent empty timelines and keyboard audition
+for empty melodic and percussion clips. The bank, export, performance and project safety
+Flutter suites passed 26 tests.
+
 ## macOS General MIDI and V4 acceptance
 
 Work began from the development repository's [draft #28](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/28) at `23272402b15a4b5aee3ae7423b845b9cf10798bb`. The previous verified application source was `00d18d81967eced136dd037ee520bcb37adb79b8`. The development repository's main was `392549252c70ff682a75ca72bfeaaf36de916048` when the stack was verified. This increment measures macOS. The earlier platform and upstream records below are historical evidence.

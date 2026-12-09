@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_v3_eval_fixture.dart';
+import 'support/midi_test_picker.dart';
 import 'test_harness.dart';
 
 Uint8List _withStartingMix(
@@ -98,56 +99,6 @@ bool _wavHasSignal(Uint8List bytes) {
     offset = end + (size.isOdd ? 1 : 0);
   }
   return false;
-}
-
-class _MidiTestPicker extends FilePicker {
-  String? input;
-  String? output;
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = false,
-    int compressionQuality = 0,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    if (!listEquals(allowedExtensions, midiFileExtensions)) {
-      throw StateError('The import picker must use the MIDI extensions.');
-    }
-    final path = input;
-    if (path == null) return null;
-    return FilePickerResult([
-      PlatformFile(
-        name: p.basename(path),
-        path: path,
-        size: await File(path).length(),
-      ),
-    ]);
-  }
-
-  @override
-  Future<String?> saveFile({
-    String? dialogTitle,
-    String? fileName,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
-  }) async {
-    if (!listEquals(allowedExtensions, midiFileExtensions)) {
-      throw StateError('The export picker must use the MIDI extensions.');
-    }
-    return output;
-  }
 }
 
 Future<void> _waitFor(
@@ -245,7 +196,7 @@ void main() {
         };
         await ProjectManager.writeProjectJson(fixture.directory, sourceProject);
         final previousPicker = FilePicker.platform;
-        final picker = _MidiTestPicker();
+        final picker = MidiTestPicker();
         FilePicker.platform = picker;
         addTearDown(() => FilePicker.platform = previousPicker);
 

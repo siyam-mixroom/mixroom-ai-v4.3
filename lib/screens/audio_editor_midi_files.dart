@@ -374,7 +374,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   bool get _usesRealtimeMidiPerformance =>
       Platform.isMacOS &&
       _localMidiPerformanceProject &&
-      ((_inMidiPerformanceTestLibrary &&
+      (_localGmReady ||
+          (_inMidiPerformanceTestLibrary &&
               const bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME') &&
               _GeneralMidiAudition.enabled) ||
           _midiPerformanceImports.values.any(
@@ -459,7 +460,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         return archive;
       }
     }
-    if (!_midiTimelinePreparationEnabled || !_inMidiPerformanceTestLibrary) {
+    if (!_midiTimelinePreparationEnabled ||
+        !(_inMidiPerformanceTestLibrary || _localGmReady)) {
       return null;
     }
     if (!_usesRealtimeMidiPerformance) {
@@ -745,14 +747,37 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _aiAgentSession?.hasActiveTurn != true &&
       _chatTextController.text.trim().isEmpty;
 
-  bool get _canCreateLocalTestMidiPerformance =>
+  bool get _localGmRequested =>
+      const bool.fromEnvironment('MIXROOM_LOCAL_GM') &&
+      _localMidiPerformanceProject &&
+      _GeneralMidiAudition.enabled;
+
+  bool get _localGmReady => _localGmRequested && _composerGmBank != null;
+
+  bool get _testMidiCreationEnabled =>
       _inMidiPerformanceTestLibrary &&
       const bool.fromEnvironment('MIXROOM_TEST_MIDI_PERFORMANCE_SAVE') &&
       _GeneralMidiAudition.enabled;
 
+  bool get _canCreateReferenceMidiPerformance =>
+      _localGmReady || _testMidiCreationEnabled;
+
+  Future<void> _prepareLocalGmInstruments() async {
+    _composerGmBank = null;
+    if (!_localGmRequested &&
+        !(_testMidiCreationEnabled && _usesRealtimeMidiPerformance)) {
+      return;
+    }
+    try {
+      _composerGmBank = await _GeneralMidiAudition.prepareBank();
+    } on Exception catch (error) {
+      debugPrint('Local GM instruments unavailable: $error');
+    }
+  }
+
   Future<GeneralMidiBankDescriptor?> _refreshMidiCreationBank() async {
     if (!Platform.isMacOS || !_localMidiPerformanceProject) return null;
-    if (_canCreateLocalTestMidiPerformance) {
+    if (_canCreateReferenceMidiPerformance) {
       return GeneralMidiBankDescriptor.reference;
     }
     final approved = GeneralMidiBankDescriptor.approvedForRelease
@@ -784,7 +809,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       if (path == null || !mounted || !_canImportMidiFile) return;
       final availableBank = await _refreshMidiCreationBank();
       if (!mounted || !_canImportMidiFile) return;
-      final previewBank = _GeneralMidiAudition.enabled
+      final previewBank = _GeneralMidiAudition.enabled && !_localGmRequested
           ? GeneralMidiBankDescriptor.reference
           : availableBank;
       if (previewBank != null) {
@@ -963,7 +988,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     void validate() {
       if (mounted &&
           options.useGeneralMidiPlayback &&
-          !_canCreateLocalTestMidiPerformance &&
+          !_canCreateReferenceMidiPerformance &&
           context.read<EntitlementService?>()?.canCreateGeneralMidi != true) {
         throw const MidiFileException('General MIDI creation is unavailable.');
       }
