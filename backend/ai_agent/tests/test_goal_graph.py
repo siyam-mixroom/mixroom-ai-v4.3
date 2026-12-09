@@ -236,15 +236,22 @@ async def test_local_produce_keeps_the_approved_direct_provider_across_a_setting
     from ai_agent.config import get_settings
 
     daw, frames, open_bridge = world
-    goal = ctx(await open_bridge("direct-pinned"), daw, lambda _: _plan(), "direct-pinned", MemorySaver(),
-               text="make a beat")
+    raw = _plan()
+    harmony = {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Am"}, {"chord": "F"}]}
+    for section in raw["sections"]:
+        section["harmony"] = harmony
+    raw["sections"][1]["parts"][1].update(reuse_from_section="Loop A", reuse_variation="phrase")
+    goal = ctx(await open_bridge("direct-pinned"), daw, lambda _: raw, "direct-pinned", MemorySaver(),
+               text="make background music under narration")
     del goal.meta["spec_writer"]
     settings = get_settings()
     monkeypatch.setattr(settings, "env", "local")
     monkeypatch.setattr(settings, "composer_provider", "direct_midi")
     pitches = {"drums": 36, "bass": 45}
+    captured = []
 
     async def write(request, _feedback, _usage):
+        captured.append(request)
         return DirectMidiDraft(
             instrument_id=request["instruments"][0]["instrument_id"], length_beats=request["length_beats"],
             musical_plan="Leave room around the downbeat.",
@@ -254,7 +261,9 @@ async def test_local_produce_keeps_the_approved_direct_provider_across_a_setting
     monkeypatch.setattr(direct_midi, "_write", write)
     paused = await run_goal(goal)
     assert paused.waiting_user
-    assert (await wait_for(frames, "ask.user"))["plan"]["composer_provider"] == "direct_midi"
+    approved = (await wait_for(frames, "ask.user"))["plan"]
+    assert approved["composer_provider"] == "direct_midi"
+    assert approved["blueprint"]["intended_use"] == "background"
     assert not daw.applied_batches
     monkeypatch.setattr(settings, "composer_provider", "llm")
     goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
@@ -262,6 +271,15 @@ async def test_local_produce_keeps_the_approved_direct_provider_across_a_setting
     assert done.details["composer_provider"] == "direct_midi"
     assert done.details["arrangement_verification"]["complete"]
     assert {part["provider"] for part in done.details["music_evaluation"]["parts"]} == {"direct_midi"}
+    bass = next(request for request in captured if request["role"] == "bass")
+    drums = next(part for part in bass["musical_context"]["parts"] if part["role"] == "drums")
+    assert drums["instrument_id"] == captured[0]["instruments"][0]["instrument_id"]
+    assert drums["note_events"] == [{"pitch": 36, "start_beat": .125, "length_beats": .5, "velocity": .61}]
+    assert bass["musical_context"]["harmony_source"] == "approved_plan"
+    variation = next(request for request in captured if request["role"] == "bass" and request["section"]["name"] == "Loop B")
+    source = next(part for part in variation["musical_context"]["parts"] if part.get("relationship") == "develop_source_phrase")
+    assert source["start_beat"] == 0
+    assert source["note_events"] == [{"pitch": 45, "start_beat": .125, "length_beats": .5, "velocity": .61}]
 
 
 async def test_local_produce_does_not_resume_an_approval_without_a_provider(world, monkeypatch):

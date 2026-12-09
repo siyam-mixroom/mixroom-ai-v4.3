@@ -11,6 +11,8 @@ from .source import IncompleteSource, NoteReader, source_notes
 from .theory import beats_per_bar, chord_classes, degree_class
 
 MAX_CONTEXT_CLIPS = 3
+SONG_CONTEXT_EVENTS = 2048
+SONG_PART_EVENTS = 512
 _NAMES = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 _TRIADS = {"": (0, 4, 7), "m": (0, 3, 7), "dim": (0, 3, 6), "aug": (0, 4, 8)}
 _VOICINGS = {
@@ -138,7 +140,8 @@ def harmony_spans(harmony: dict[str, Any], length: float, *, repeat: bool = True
 
 def describe_part(notes: list[MidiNote], *, role: str | None, start_beat: float, length_beats: float,
                   project_window: tuple[float, float], clip_id: str | None = None,
-                  kick_pitches: frozenset[int] = frozenset({35, 36}), detailed: bool = False) -> dict[str, Any]:
+                  kick_pitches: frozenset[int] = frozenset({35, 36}), detailed: bool = False,
+                  exact_events: bool = False, instrument_id: str | None = None) -> dict[str, Any]:
     left, right = project_window
     overlapping = sorted((note for note in notes if start_beat + note.end_beat > left
                           and start_beat + note.start_beat < right), key=lambda note: (note.start_beat, note.pitch))
@@ -159,6 +162,10 @@ def describe_part(notes: list[MidiNote], *, role: str | None, start_beat: float,
                             "attacks": sum(index <= cell < index + width for cell in grid["attacks"]),
                             "register": [min(pitches), max(pitches)] if pitches else []})
         detail = {"activity_windows": windows, "occupancy": grid}
+    if exact_events:
+        detail.update(instrument_id=instrument_id, note_events=[note.model_dump() for note in overlapping[:SONG_PART_EVENTS]],
+                      note_events_truncated=len(overlapping) > SONG_PART_EVENTS,
+                      event_window_beats=[left, right])
     return {
         **detail,
         "clip_id": clip_id, "role": role, "start_beat": start_beat, "length_beats": length_beats,
@@ -202,7 +209,8 @@ def _existing_harmony(notes: list[MidiNote], offset: float, length: float) -> li
 
 
 async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_notes: NoteReader | None,
-                        staged: list[dict[str, Any]] | None = None, *, include_note_events: bool = False) -> dict[str, Any]:
+                        staged: list[dict[str, Any]] | None = None, *, include_note_events: bool = False,
+                        production_context: bool = False) -> dict[str, Any]:
     left = brief["target"]["start_beat"]
     length = brief_length(brief)
     right = left + length
@@ -241,7 +249,7 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         not any(related(clip, item) for item in relationships), clip["clip_id"] not in selected_ids,
         not overlaps(clip), clip_role(clip) not in {"chords", "pad", "drums", "bass"},
         abs(clip["start_beat"] - left), str(clip["clip_id"])))
-    parts = list(staged or [])[:8]
+    parts = list(staged or []) if production_context else list(staged or [])[:8]
     unavailable = 0
     observed = []
     observed_confidence = 0
@@ -258,12 +266,17 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         role = clip_role(clip)
         reference_only = not overlaps(clip)
         origin = clip["start_beat"]
-        part = describe_part(notes, role=role, start_beat=clip["start_beat"], length_beats=clip["length_beats"],
-                             project_window=(origin, origin + min(length, clip["length_beats"])) if reference_only else (left, right),
-                             clip_id=clip["clip_id"], detailed=bool(brief.get("song_direction")))
+        relations = [item["relation"] for item in requested if related(clip, item)]
+        reference_end = origin + (clip["length_beats"] if production_context and relations else min(length, clip["length_beats"]))
+        part = describe_part(notes, role=role, start_beat=origin, length_beats=clip["length_beats"],
+                             project_window=(origin, reference_end) if reference_only else (left, right),
+                             clip_id=clip["clip_id"], detailed=bool(brief.get("song_direction")),
+                             exact_events=production_context, instrument_id=rows.get(clip.get("row_id"), {}).get("instrument_id"))
         part["reference_only"] = reference_only
-        part["requested_relations"] = [item["relation"] for item in requested if related(clip, item)]
-        if include_note_events:
+        part["requested_relations"] = relations
+        if production_context and relations:
+            part["required_reference"] = f"clip {clip['clip_id']}"
+        if include_note_events and not production_context:
             # Keep the original clip-relative timing, including held notes. For an
             # extension, the most recent notes are the relevant end of the phrase.
             ordered = sorted(notes, key=lambda note: (note.start_beat, note.pitch))
@@ -274,7 +287,7 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
                                    (ordered[-limit:] if precedes_on_target(clip) else ordered[:limit])]
             part["note_events_truncated"] = len(ordered) > limit
         measured.append(clip)
-        if len(parts) < 8:
+        if production_context or len(parts) < 8:
             parts.append(part)
         harmonic_reference = any(item["relation"] == "follow_harmony" and related(clip, item) for item in requested)
         confidence = 3 if harmonic_reference else 2 if role in {"chords", "pad"} else 1
@@ -287,9 +300,13 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
             relationships.append({"target": {"clip_id": clip["clip_id"]}, "relation": "lock_to_groove" if role == "drums" else "complement"})
     harmony = brief.get("harmony")
     spans = harmony_spans(harmony, length) if harmony else observed
+    omitted = 0
+    incomplete_required: list[str] = []
+    if production_context:
+        parts, omitted, incomplete_required = _bound_song_parts(parts)
     bounded = unavailable or len(candidates) > read_limit or any(part.get("note_events_truncated") for part in parts)
     return {
-        "coverage": "bounded" if bounded else "complete",
+        "coverage": "bounded" if bounded or omitted or incomplete_required else "complete",
         "overlapping_clips": sum(overlaps(clip) for clip in clips), "unavailable_clips": unavailable,
         "measured_clips": len(measured),
         "missing_references": [str(next(iter(item["target"].values()))) for item in requested
@@ -299,4 +316,24 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
         "harmony_coverage": round(sum(end - start for start, end, _ in spans) / length, 4),
         "harmony_spans": [{"start_beat": start, "end_beat": end, "chord": chord} for start, end, chord in spans],
         "parts": parts, "relationships": relationships,
+        **({"omitted_note_events": omitted, "incomplete_required_context": incomplete_required,
+            "note_event_limit": SONG_CONTEXT_EVENTS} if production_context else {}),
     }
+
+
+def _bound_song_parts(parts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, list[str]]:
+    result = []
+    incomplete = []
+    remaining = SONG_CONTEXT_EVENTS
+    omitted = 0
+    for part in sorted(parts, key=lambda item: not item.get("required_reference")):
+        events = part["note_events"]
+        keep = min(remaining, len(events)) if len(result) < 16 else 0
+        lost = part["note_count"] - keep
+        remaining -= keep
+        omitted += lost
+        if lost and part.get("required_reference"):
+            incomplete.append(part["required_reference"])
+        if keep or (not lost and len(result) < 16):
+            result.append({**part, "note_events": events[:keep], "note_events_truncated": bool(lost)})
+    return result, omitted, incomplete

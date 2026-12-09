@@ -131,9 +131,12 @@ async def realize_commands(
                 brief["harmony_origin"] = "explicit"
         brief["musical_context"] = await build_context(
             brief, snapshot, read_notes, args.get("staged_parts"), include_note_events=direct_midi,
+            production_context=direct_midi and args.get("production_context") is True,
         )
         if missing := brief["musical_context"].get("missing_references"):
             return [], f"I couldn't read the requested MIDI references within the project limits: {', '.join(missing)}."
+        if incomplete := brief["musical_context"].get("incomplete_required_context"):
+            return [], f"The required production MIDI exceeds the context limit: {', '.join(incomplete)}."
         if not brief.get("harmony") and any(item["relation"] == "follow_harmony" for item in brief["relationships"]):
             if not brief["musical_context"]["harmony_spans"]:
                 return [], "I couldn't verify the requested reference harmony within the target section."

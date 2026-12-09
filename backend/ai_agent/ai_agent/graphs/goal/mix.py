@@ -62,7 +62,8 @@ def mix_commands(analysis: dict[str, Any], plan: dict[str, Any], pass_index: int
     return [_goal({"scope": "row", "row_id": hot}, [("balance", "down", None)], tags, intensity=0.3)]
 
 
-def measured_role_balance(analysis: dict[str, Any], plan: dict[str, Any], revision: str) -> list[dict[str, Any]]:
+def measured_role_balance(analysis: dict[str, Any], plan: dict[str, Any], revision: str, *,
+                          direct_song: bool = False) -> list[dict[str, Any]]:
     """Attenuate only independently measured background roles that compete with the harmonic bed."""
     if analysis.get("state_digest") != revision:
         return []
@@ -83,10 +84,14 @@ def measured_role_balance(analysis: dict[str, Any], plan: dict[str, Any], revisi
         return []
     bed = max(anchors)
     allowances = {"pad": -2., "arp": -3., "melody": 0., "lead": 0., "bass": 0., "drums": 1.}
+    trim_limit = 3.
+    if direct_song:
+        allowances.update(melody=-2., lead=-2., bass=-1.)
+        trim_limit = 6.
     commands = []
     for role, level, row_id in measurements:
         if role in allowances and (excess := level - bed - allowances[role]) >= 1.:
-            commands.append({"name": "row.adjust_gain_db", "args": {"row_id": row_id, "delta_db": -round(min(3., excess), 1)}})
+            commands.append({"name": "row.adjust_gain_db", "args": {"row_id": row_id, "delta_db": -round(min(trim_limit, excess), 1)}})
     return commands
 
 

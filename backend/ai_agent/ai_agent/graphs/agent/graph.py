@@ -1021,7 +1021,8 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
     payload = {
         **ctx.payload,
         "text": str(args.get("request") or ctx.payload.get("text") or ""),
-        "produce": {"kind": args.get("kind"), "scope": args.get("scope"), "genre": args.get("genre"), "length_seconds": args.get("length_seconds")},
+        "produce": {key: args.get(key) for key in ("kind", "scope", "genre", "length_seconds", "intended_use", "reference_clip_ids")},
+        "produce_original_request": ctx.payload.get("text"),
         "goal_thread_id": goal_thread or ctx.run_id,
         "ask_via_agent": True,
     }
