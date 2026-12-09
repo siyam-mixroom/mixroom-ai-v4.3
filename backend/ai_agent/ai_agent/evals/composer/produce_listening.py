@@ -58,7 +58,7 @@ def _project_for_take(take: dict[str, Any], instruments: dict[str, str]) -> tupl
         notes = sorted(clip["midi_notes"], key=lambda note: (note["start_beat"], note["pitch"], note["length_beats"], note["velocity"]))
         tracks.append({
             "fileName": f"{logical_id}.wav", "label": row["name"], "clipType": "midi",
-            "trimStartMs": 0, "trimEndMs": duration, "offset": offset, "gain": 1.,
+            "trimStartMs": 0, "trimEndMs": duration, "offset": offset, "gain": 2.,
             "sourceTempoBpm": tempo, "stretchToProjectTempo": False,
             "rowIndex": row_id - 1, "rowId": row_id, "clipId": logical_id,
             "instrumentId": instrument, "instrumentName": row["instrumentName"],
@@ -66,6 +66,7 @@ def _project_for_take(take: dict[str, Any], instruments: dict[str, str]) -> tupl
                            "lengthBeats": note["length_beats"], "velocity": note["velocity"]} for n, note in enumerate(notes)],
         })
         expected.append({"row_id": row_id, "start_ms": offset * 1000, "notes": notes})
+    # Mixroom serializes clip and master unity as 2.0 on the 0–3 fader scale.
     # All three versions use the same -12 dB row trim and a dry signal path.
     project = {
         "version": 4, "name": "Produce listening fixture", "nameConfirmed": True, "projectId": identity,
@@ -198,14 +199,20 @@ def _level_match(
         actual = _meter(ffmpeg, output)
         if not math.isclose(actual["lufs"], target, abs_tol=.3) or actual["true_peak_dbtp"] > -1.:
             raise ValueError(f"Audition audio for {blind} did not meet its loudness or peak target.")
-        raw = directory / f"{blind}-raw.wav"
-        try:
-            os.link(path, raw)
-        except OSError:
-            shutil.copyfile(path, raw)
+        raw = _raw_copy(path, directory, blind)
         media.append({"matched": output.name, "raw": raw.name})
         comparisons.append({"raw": level, "matched": actual, "gain_db": round(gain, 4)})
     return media, {"target_lufs": target, "versions": comparisons}
+
+
+def _raw_copy(path: Path, directory: Path, label: str) -> Path:
+    output = directory / f"{label}-raw.wav"
+    if not output.exists():
+        try:
+            os.link(path, output)
+        except OSError:
+            shutil.copyfile(path, output)
+    return output
 
 
 def _players(title: str, versions: list[dict[str, str]]) -> str:
@@ -262,11 +269,17 @@ def publish(evidence: Path, render_dirs: list[Path], output: Path, pilot: tuple[
         if player_count >= 2:
             names = set.intersection(*(set(media[take["id"]]) for take in available))
             for index, name in enumerate(sorted(names, key=lambda value: (value != "Full song", value))):
+                paths = [media[take["id"]][name] for take in available]
+                track = f"{label}-{index}"
                 try:
-                    files, report = _level_match(ffmpeg, [media[take["id"]][name] for take in available], audio, f"{label}-{index}")
+                    files, report = _level_match(ffmpeg, paths, audio, track)
                 except (ValueError, subprocess.SubprocessError) as exc:
                     meters[name] = {"status": "unavailable", "reason": str(exc)}
-                    section.append(f"<p>{html.escape(name)} could not be level matched.</p>")
+                    links = " · ".join(
+                        f'<a download href="audio/{_raw_copy(path, audio, f"{track}-{n + 1}").name}">{chr(65 + n)}</a>'
+                        for n, path in enumerate(paths)
+                    )
+                    section.append(f"<p>{html.escape(name)} could not be level matched. Original WAVs {links}</p>")
                     continue
                 players = _players(name, files)
                 section.append(players if name == "Full song" else f"<details><summary>{html.escape(name)}</summary>{players}</details>")
