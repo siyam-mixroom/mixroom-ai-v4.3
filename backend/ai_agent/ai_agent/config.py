@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     env: Literal["local", "staging", "prod"] = "local"
     log_level: str = "INFO"
     role: Literal["gateway", "worker"] = "gateway"
+    dictation_enabled: bool = False
 
     database_url: str = "postgresql+asyncpg://ai:ai@localhost:5432/ai_agent"
     database_url_sync: str = "postgresql://ai:ai@localhost:5432/ai_agent"

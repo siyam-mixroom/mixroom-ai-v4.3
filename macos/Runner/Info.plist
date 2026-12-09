@@ -81,7 +81,7 @@
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Mixroom needs microphone access for recording and input device monitoring.</string>
+	<string>Mixroom uses the microphone to record tracks, monitor input, and dictate chat drafts when you choose.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUEnableAutomaticChecks</key>

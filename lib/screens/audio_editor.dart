@@ -1,4 +1,6 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/ai/chat_dictation.dart';
+import 'package:mixroom/ai/chat_dictation_api.dart';
 import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/helpers/midi_performance_export.dart';
@@ -299,6 +301,7 @@ import 'package:mixroom/widgets/export_success_preview_player.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
 part 'audio_editor_midi_files.dart';
+part 'audio_editor_dictation.dart';
 part 'audio_editor_composer_evidence.dart';
 
 @visibleForTesting
@@ -4574,6 +4577,7 @@ const String _kDesktopShortcutToggleSoloSelectedRow =
 const String _kDesktopShortcutToggleMuteSelectedRow =
     'toggle_mute_selected_row';
 const String _kDesktopShortcutOpenChat = 'open_chat';
+const String _kDesktopShortcutDictate = 'chat_dictation';
 const String _kDesktopShortcutCloseChat = 'close_chat';
 const String _kDesktopShortcutCopyClips = 'copy_clips';
 const String _kDesktopShortcutPasteClips = 'paste_clips';
@@ -8858,6 +8862,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final Map<String, DateTime> _dawPanelOpenedAt = <String, DateTime>{};
   bool _feedbackSubmissionInFlight = false;
   final TextEditingController _chatTextController = TextEditingController();
+  ChatDictation? _dictation;
+  LogicalKeyboardKey? _dictationHeldKey;
+  String? _dictationProject, _dictationConversation;
+  int? _dictationAccount;
+  AuthService? _dictationOwner;
+  bool _dictationPlayThrough = false;
   late final InstrumentClassifier _classifier;
   late final SpleeterStemSeparator _spleeterStemSeparator;
   final FocusNode _chatFocusNode = FocusNode();
@@ -9290,6 +9300,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _handleChatFocusChanged() {
     if (!mounted) return;
     final hasFocus = _chatFocusNode.hasFocus;
+    if (!hasFocus && _dictation?.phase == DictationPhase.recording) {
+      unawaited(_cancelDictation());
+    }
     if (_chatInputActive == hasFocus) return;
     setState(() {
       _chatInputActive = hasFocus;
@@ -9473,6 +9486,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _rotateAssistantConversationSessionId() {
+    if (_dictation?.busy == true) unawaited(_cancelDictation());
     _assistantConversationSessionId = _newAssistantConversationSessionId();
   }
 
@@ -12168,6 +12182,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   KeyEventResult _handleChatSurfaceKeyEvent(FocusNode node, KeyEvent event) {
+    if (_dictationKey(event)) return KeyEventResult.handled;
     return _handleDesktopChatEscape(event)
         ? KeyEventResult.handled
         : KeyEventResult.ignored;
@@ -12191,6 +12206,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!isKeyDown && !isKeyRepeat && !isKeyUp) return false;
 
     final key = event.logicalKey;
+    if (_dictationHeldKey == key && isKeyUp && _dictationKey(event)) return true;
     if (isKeyDown && key == LogicalKeyboardKey.escape && _aiUiGuide != null) {
       _endAiUiGuide();
       return true;
@@ -12225,6 +12241,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (focusedRoute != null && focusedRoute != ModalRoute.of(context)) {
       return false;
     }
+
+    if (_dictationKey(event)) return true;
 
     // The tutorial owns editor interaction, including Escape and transport keys.
     // Keep keyboard activation of its own Next/Skip controls available.
@@ -13961,6 +13979,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyS.keyId);
       case _kDesktopShortcutToggleMuteSelectedRow:
         return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyM.keyId);
+      case _kDesktopShortcutDictate:
+        return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyM.keyId,
+          meta: Platform.isMacOS, control: !Platform.isMacOS, shift: true);
       case _kDesktopShortcutOpenChat:
         return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyC.keyId);
       case _kDesktopShortcutCloseChat:
@@ -13998,7 +14019,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   List<MapEntry<String, String>>
-  get _desktopShortcutEntries => const <MapEntry<String, String>>[
+  get _desktopShortcutEntries => <MapEntry<String, String>>[
     MapEntry(_kDesktopShortcutPlayPause, 'Play / Pause'),
     MapEntry(_kDesktopShortcutToggleRecord, 'Record'),
     MapEntry(_kDesktopShortcutRestart, 'Restart Song'),
@@ -14017,6 +14038,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     MapEntry(_kDesktopShortcutCutTool, 'Cut Tool'),
     MapEntry(_kDesktopShortcutDeleteTool, 'Delete Tool'),
     MapEntry(_kDesktopShortcutOpenChat, 'Open / Focus Chat'),
+    if (chatDictationEnabled) const MapEntry(_kDesktopShortcutDictate, 'Hold to dictate in chat'),
     MapEntry(_kDesktopShortcutUndo, 'Undo'),
     MapEntry(_kDesktopShortcutRedo, 'Redo'),
     MapEntry(_kDesktopShortcutCopyClips, 'Copy Selected Clips'),
@@ -16568,6 +16590,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _collapseChatWindow({bool dismissKeyboard = true}) {
+    if (_dictation?.busy == true) unawaited(_cancelDictation());
     if (!mounted) return;
     if (dismissKeyboard) {
       _chatFocusNode.unfocus();
@@ -17646,6 +17669,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _aiUiGuideAnchorTimer?.cancel();
     _pendingTempoUndoBefore = null;
     _tempoPickerController.dispose();
+    _dictation?.removeListener(_dictationChanged);
+    _dictation?.dispose();
+    _dictation = null;
     _chatTextController.removeListener(_handleChatTextChanged);
     _chatFocusNode.removeListener(_handleChatFocusChanged);
     _chatWaitWorkingTimer?.cancel();
@@ -17853,6 +17879,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _dictation?.busy == true) {
+      unawaited(_cancelDictation());
+    }
     // Retention is only for checkpoint/teardown, never foreground recovery.
     if (_backgroundExitRequested) {
       return;
@@ -18228,6 +18257,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleAudioRouteIntentInvalidatedV2(AudioRouteChangeEventV2 event) {
+    if (_dictation?.phase == DictationPhase.recording) unawaited(_cancelDictation());
     unawaited(_invalidateRecordingReadiness());
     if (Platform.isAndroid && mounted) {
       ++_androidInputRefreshRevision;
@@ -26339,6 +26369,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _togglePlayPauseAudio(StateSetter setLocalState) async {
+    final dictationPhase = _dictation?.phase;
+    if (!_isPlaying && !_dictationPlayThrough &&
+        (dictationPhase == DictationPhase.preparing || dictationPhase == DictationPhase.recording)) {
+      await _cancelDictation();
+      if (!mounted) return;
+    }
     // if (_audioTracks.isEmpty) {
     //   return;
     // }
@@ -29789,7 +29825,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? existingClipId,
     int? instrumentLaneRowId,
   }) async {
-    if (!_allowProjectMutation()) return;
+    if (_dictation != null) await _cancelDictation();
+    if (!mounted || !_allowProjectMutation()) return;
     if (_rejectTransportStartWhileProjectLoading()) return;
     if (_recordTransitionInFlight) return;
     if ((existingClipId == null) == (instrumentLaneRowId == null)) return;
@@ -30112,6 +30149,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _startRecordingJuce() async {
+    if (_dictation != null) await _cancelDictation();
+    if (!mounted) return;
     if (_playbackDeferredForCall || _audioHoldActive) {
       if (mounted) _showAudioHoldNotice();
       return;
@@ -31077,6 +31116,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _startAudioRecordingJuce() async {
+    if (_dictation != null) await _cancelDictation();
+    if (!mounted) return;
     if (!_allowProjectMutation()) return;
     if (_recordTransitionInFlight) return;
     if (await _tryStartPreparedAudioRecording()) return;
@@ -84366,6 +84407,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final history = ProjectChatHistory.fromJson(
       json['assistantChat'] ?? json['chatHistory'],
     );
+    if (_dictation?.busy == true) await _cancelDictation();
     _assistantConversationSessionId = history.stateSessionId.trim();
     await _setChatMessages(
       history.toChatMessages().cast<Message>(),
@@ -90252,6 +90294,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _submitBottomChatPrompt() async {
+    if (_dictation?.busy == true) return;
     if (!_allowProjectMutation()) return;
     final text = _chatTextController.text.trim();
     final midiReference = _midiReferenceDraft;
@@ -91419,13 +91462,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             : const SizedBox.shrink(),
       );
     }
-    final chatBarExpanded = _chatExpanded && (_chatInputActive || _isThinking);
+    final dictating = _dictation?.busy == true;
+    final chatBarExpanded = _chatExpanded && (_chatInputActive || _isThinking || dictating);
     Widget chatBar = _ChatBar(
       // Wrappers below (banner, halo, read-only, floating overlay) come and
       // go while typing; the key keeps the same text field and its keyboard.
       key: _chatBarKey,
       onHeightChanged: _handleChatBarHeightChanged,
       expanded: chatBarExpanded,
+      dictationControl: _buildDictationControl(),
+      dictating: dictating,
       hasText: _chatHasText,
       isThinking: _isThinking,
       waitWorking: _chatWaitWorking,
@@ -108180,6 +108226,8 @@ AudioTrack? _resolveClip(
 
 class _ChatBar extends StatelessWidget {
   final bool expanded;
+  final Widget? dictationControl;
+  final bool dictating;
   final bool hasText;
   final bool isThinking;
   final bool waitWorking;
@@ -108204,6 +108252,8 @@ class _ChatBar extends StatelessWidget {
 
   const _ChatBar({
     super.key,
+    this.dictationControl,
+    this.dictating = false,
     this.onHeightChanged,
     required this.expanded,
     required this.hasText,
@@ -108363,8 +108413,8 @@ class _ChatBar extends StatelessWidget {
   );
 
   Widget _sendButton(BuildContext context) {
-    final stops = isThinking && !(sendsFollowUps && hasText);
-    final enabled = stops || hasText;
+    final stops = isThinking && (dictating || !(sendsFollowUps && hasText));
+    final enabled = stops || (hasText && !dictating);
     Widget button = EditorBottomGlassControl(
       label: L10n.translate(context, stops ? 'Stop' : 'Send'),
       onTap: enabled ? (stops ? onStop : onSubmit) : null,
@@ -108431,6 +108481,7 @@ class _ChatBar extends StatelessWidget {
                       canSubmit:
                           (!isThinking || sendsFollowUps) &&
                           !readOnly &&
+                          !dictating &&
                           hasText,
                       onSubmit: onSubmit,
                       style: textStyle,
@@ -108447,11 +108498,12 @@ class _ChatBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (showPromptRateLimitBadge) ...[
+                  if (dictationControl != null) dictationControl!,
+                  if (showPromptRateLimitBadge && !dictating) ...[
                     const SizedBox(width: 6),
                     _buildPromptLimitBadge(context),
                   ],
-                  if (agentModeLabel != null) ...[
+                  if (agentModeLabel != null && !dictating && (dictationControl == null || constraints.maxWidth >= 360)) ...[
                     const SizedBox(width: 4),
                     _agentModeChip(context),
                   ],
@@ -108520,7 +108572,8 @@ class _ChatBar extends StatelessWidget {
                                     ),
                               ),
                             ),
-                            if (showPromptRateLimitBadge) ...[
+                            if (dictationControl != null) dictationControl!,
+                            if (showPromptRateLimitBadge && (!compact || dictationControl == null)) ...[
                               const SizedBox(width: 6),
                               _buildPromptLimitBadge(context),
                             ],
