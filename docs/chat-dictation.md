@@ -1,8 +1,10 @@
 # Chat dictation
 
-Tap the microphone in the editor chat, dictate, then tap the check mark. Review the draft and press Send when ready. On macOS the default shortcut is **hold ⌘⇧M** with the chat field focused. On Windows use **hold Ctrl+Shift+M**. Release the key to transcribe. Change the binding in the existing desktop shortcut settings. Escape or the cancel control discards the take. On first use, accept the transcription disclosure and the OS microphone prompt. After a system permission dialog, start a fresh take if the operating system moved the app out of the foreground.
+Tap the microphone in the editor chat, dictate, then tap the square on the right to stop. The dots follow your microphone level. The × on the left discards the take. Review the draft and press Send when ready. On macOS the default shortcut is **hold ⌘⇧M** with the chat field focused. On Windows use **hold Ctrl+Shift+M**. Release the key to transcribe. Change the binding in the existing desktop shortcut settings. Escape or the cancel control discards the take. On first use, accept the transcription disclosure and the OS microphone prompt. After a system permission dialog, start a fresh take if the operating system moved the app out of the foreground.
 
 The transcript replaces the selection captured in the draft when it is still current. If the user types, moves the caret or is composing with an IME, the editor offers **Insert at cursor**. One undo removes the insertion. Sending the draft uses the normal V3 or V4 chat path, including existing V4 follow-up handling. Approval cards keep their own controls. Dictation never triggers a chat send, an approval or a project edit.
+
+Hover over the usage ring to see daily and weekly prompt counts. Click it to open usage details. The arc shows the smaller remaining percentage of the two limits. An infinity symbol indicates unlimited prompts.
 
 ## Enable in a development build
 

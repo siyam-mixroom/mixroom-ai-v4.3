@@ -1,5 +1,7 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
 import 'package:mixroom/ai/chat_dictation.dart';
+import 'package:mixroom/widgets/chat_dictation_strip.dart';
+import 'package:mixroom/widgets/chat_usage_ring.dart';
 import 'package:mixroom/ai/chat_dictation_api.dart';
 import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
@@ -8931,7 +8933,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _chatHistoryPruneInFlight = false;
   Timer? _copiedChatMessageTimer;
   String? _copiedChatMessageId;
-  AiPromptRateLimitStatus? _promptRateLimitStatus;
+  final _promptUsage = ValueNotifier<AiPromptRateLimitStatus?>(null);
+  AiPromptRateLimitStatus? get _promptRateLimitStatus => _promptUsage.value;
+  int _promptUsageRequest = 0;
   Timer? _promptRateLimitRefreshTimer;
   bool _promptRateLimitLoading = false;
   void Function(int row) _refreshRowFx = _noopRefreshRowFx;
@@ -17669,6 +17673,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _aiUiGuideAnchorTimer?.cancel();
     _pendingTempoUndoBefore = null;
     _tempoPickerController.dispose();
+    _promptUsage.dispose();
     _dictation?.removeListener(_dictationChanged);
     _dictation?.dispose();
     _dictation = null;
@@ -84447,16 +84452,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     _promptRateLimitRefreshTimer?.cancel();
     _promptRateLimitRefreshTimer = null;
-    if (!mounted) {
-      _promptRateLimitStatus = status;
-      if (markLoadingComplete) {
-        _promptRateLimitLoading = false;
-      }
-      return;
-    }
+    if (!mounted) return;
 
     setState(() {
-      _promptRateLimitStatus = status;
+      _promptUsage.value = status;
       if (markLoadingComplete) {
         _promptRateLimitLoading = false;
       }
@@ -84497,18 +84496,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _refreshPromptRateLimitStatus({bool silent = false}) async {
-    if (!silent && mounted) {
-      setState(() => _promptRateLimitLoading = true);
-    } else if (!silent) {
-      _promptRateLimitLoading = true;
-    }
-
+    if (!mounted) return;
+    final request = ++_promptUsageRequest;
+    final auth = context.read<AuthService>();
+    final generation = auth.sessionGeneration;
+    if (!silent) setState(() => _promptRateLimitLoading = true);
+    AiPromptRateLimitStatus? status;
     try {
-      final status = await _chatPipeline.llm.fetchPromptRateLimitStatus();
-      _applyPromptRateLimitStatus(status);
+      if (LlmConfig.aiAgentEnabled) {
+        final quota = await fetchAiAgentQuota(
+          url: LlmConfig.aiAgentBaseUrl,
+          tokenProvider: auth.getIdTokenOrNull,
+          refreshTokenProvider: auth.refreshIdTokenOrNull,
+        );
+        if (quota != null)
+          status = AiPromptRateLimitStatus.fromAgentQuota(quota);
+      } else {
+        status = await _chatPipeline.llm.fetchPromptRateLimitStatus();
+      }
     } catch (_) {
-      _applyPromptRateLimitStatus(null);
+      // The ring remains available to open details and retry.
     }
+    if (!mounted || request != _promptUsageRequest) return;
+    _applyPromptRateLimitStatus(
+      auth.sessionGeneration == generation ? status : null,
+    );
   }
 
   String _formatPromptWaitDuration(DateTime? resetsAt) {
@@ -84572,18 +84584,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _showPromptRateLimitDialog() async {
-    final status = _promptRateLimitStatus;
-    if (status == null) {
+    if (_promptRateLimitStatus == null && !_promptRateLimitLoading) {
       unawaited(_refreshPromptRateLimitStatus());
     }
-
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       isDismissible: true,
       enableDrag: true,
-      builder: (dialogContext) {
+      builder: (context) => ValueListenableBuilder<AiPromptRateLimitStatus?>(
+        valueListenable: _promptUsage,
+        builder: (dialogContext, status, _) {
         if (status == null) {
           return SafeArea(
             top: false,
@@ -84623,7 +84635,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             Text(
                               L10n.translate(
                                 dialogContext,
-                                'Usage limits are not available in this local debug session. Production usage data is served through the LLM proxy.',
+                                'Usage unavailable',
                               ),
                               style: TextStyle(
                                 fontFamily: 'Pretendard',
@@ -84637,9 +84649,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               children: [
                                 const Spacer(),
                                 TextButton(
-                                  onPressed: () {
-                                    unawaited(_refreshPromptRateLimitStatus());
-                                  },
+                                  onPressed: () => unawaited(_refreshPromptRateLimitStatus()),
                                   child: Text(
                                     L10n.translate(dialogContext, 'Refresh'),
                                   ),
@@ -84671,6 +84681,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final extraPromptBank = status.extraPromptBank;
         final leftLabel = L10n.translate(dialogContext, 'left');
         String formatPercentLeft(AiPromptRateLimitWindow window) {
+          if (window.unlimited) return ChatUsageRing.windowText(dialogContext, window);
           return '${window.remainingPercent}% $leftLabel';
         }
 
@@ -84716,7 +84727,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 SizedBox(
                   width: 88,
                   child: Text(
-                    _formatPromptResetShort(
+                    resetsAt == null ? '—' : _formatPromptResetShort(
                       resetsAt,
                       preferDateWhenFar: preferDateWhenFar,
                     ),
@@ -84824,7 +84835,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           Text(
                             L10n.translate(
                               dialogContext,
-                              extraPromptBank.available
+                              extraPromptBank.available && extraPromptBank.consumedFirst
                                   ? 'Extra prompt credits are used first, before daily and weekly limits.'
                                   : 'Daily and weekly prompt usage limits.',
                             ),
@@ -84898,7 +84909,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             resetsAt: weekly.resetsAt,
                             preferDateWhenFar: true,
                           ),
-                          if (!status.canSubmit) ...[
+                          if (!status.canSubmit && status.blockedResetAt != null) ...[
                             const SizedBox(height: 10),
                             Text(
                               '${L10n.translate(dialogContext, 'Try again in')} $blockedWait.',
@@ -84983,7 +84994,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ],
           ),
         );
-      },
+      }),
     );
   }
 
@@ -86864,6 +86875,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _aiAgentFactsDigest = null;
       _aiAgentTurnRunning = false;
       _endChatFlow(chatFlowId);
+      if (mounted) unawaited(_refreshPromptRateLimitStatus(silent: true));
     }
   }
 
@@ -91492,7 +91504,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onTapBar: _canMutateProject ? _handleBottomChatBarTap : () {},
       onSubmit: _submitBottomChatPrompt,
       onStop: _stopActiveChatFlow,
-      agentModeLabel: LlmConfig.aiAgentEnabled ? 'Agent' : null,
+      recording: _dictation?.phase == DictationPhase.recording,
       sendsFollowUps: LlmConfig.aiAgentEnabled && _aiAgentTurnRunning,
     );
     if (_aiChatConnection.offline || _aiChatConnection.restored) {
@@ -108244,7 +108256,7 @@ class _ChatBar extends StatelessWidget {
   final VoidCallback onTapBar;
   final VoidCallback onSubmit;
   final VoidCallback onStop;
-  final String? agentModeLabel;
+  final bool recording;
 
   /// While an agent turn runs, text in the composer is sent as a follow-up.
   final bool sendsFollowUps;
@@ -108272,73 +108284,16 @@ class _ChatBar extends StatelessWidget {
     required this.onTapBar,
     required this.onSubmit,
     required this.onStop,
-    this.agentModeLabel,
+    required this.recording,
     this.sendsFollowUps = false,
   });
 
-  String _badgeTooltip(BuildContext context) {
-    final status = promptRateLimitStatus;
-    if (status == null) return L10n.translate(context, 'Show prompt limits');
-    final extraBankCopy = status.extraPromptBank.available
-        ? ' ${L10n.translate(context, 'Extra bank')}: ${L10n.translate(context, 'used first')}.'
-        : '';
-    if (status.canSubmit) {
-      return '${L10n.translate(context, 'Daily')} ${status.daily.remainingPercent}% ${L10n.translate(context, 'left')}, '
-          '${L10n.translate(context, 'Weekly')} ${status.weekly.remainingPercent}% ${L10n.translate(context, 'left')}.$extraBankCopy';
-    }
-    return '${L10n.translate(context, 'Prompt limit reached. Tap to see reset time.')}$extraBankCopy';
-  }
-
   Widget _buildPromptLimitBadge(BuildContext context) {
-    Widget badge;
-    if (promptRateLimitLoading && promptRateLimitStatus == null) {
-      badge = const SizedBox(
-        width: 26,
-        height: 26,
-        child: Center(
-          child: SizedBox(
-            width: 13,
-            height: 13,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.8,
-              valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
-            ),
-          ),
-        ),
-      );
-    } else {
-      final restricted = promptRateLimitStatus?.canSubmit == false;
-      badge = EditorBottomGlassControl(
-        label: _badgeTooltip(context),
-        showHoverHint: true,
-        onTap: onShowPromptRateLimits,
-        surface: false,
-        width: null,
-        height: 44,
-        child: Container(
-          height: 34,
-          constraints: const BoxConstraints(minWidth: 66),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: restricted
-                ? const Color.fromRGBO(196, 74, 74, .30)
-                : EditorBottomStyle.insetColor,
-            borderRadius: BorderRadius.circular(17),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            L10n.translate(context, 'Usage'),
-            style: const TextStyle(
-              fontFamily: 'Pretendard',
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: Colors.white,
-              height: 1,
-            ),
-          ),
-        ),
-      );
-    }
+    Widget badge = ChatUsageRing(
+      status: promptRateLimitStatus,
+      loading: promptRateLimitLoading,
+      onTap: onShowPromptRateLimits,
+    );
     if (tutorialHighlighter != null) {
       badge = Halo(
         highlighter: tutorialHighlighter!,
@@ -108349,32 +108304,6 @@ class _ChatBar extends StatelessWidget {
     }
     return badge;
   }
-
-  Widget _agentModeChip(BuildContext context) => SizedBox(
-    height: 44,
-    child: Center(
-      child: Container(
-        height: 34,
-        constraints: const BoxConstraints(minWidth: 58),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: EditorBottomStyle.insetColor,
-          borderRadius: BorderRadius.circular(17),
-        ),
-        child: Text(
-          agentModeLabel ?? '',
-          style: const TextStyle(
-            fontFamily: 'Pretendard',
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFFF4F4F4),
-            height: 1,
-          ),
-        ),
-      ),
-    ),
-  );
 
   Widget _helpButton(BuildContext context) => EditorBottomGlassControl(
     label: L10n.translate(context, 'chat_help_tooltip'),
@@ -108431,7 +108360,7 @@ class _ChatBar extends StatelessWidget {
           shape: BoxShape.circle,
         ),
         child: Icon(
-          stops ? Icons.stop_rounded : Icons.near_me_rounded,
+          stops ? Icons.stop_rounded : Icons.arrow_upward_rounded,
           color: Colors.white,
           size: 18,
         ),
@@ -108475,7 +108404,7 @@ class _ChatBar extends StatelessWidget {
                     child: EditorChatPromptField(
                       controller: controller,
                       focusNode: focusNode,
-                      readOnly: readOnly,
+                      readOnly: readOnly || recording,
                       onTap: onTapBar,
                       isDesktop: PlatformCapabilities.current.isDesktop,
                       canSubmit:
@@ -108498,14 +108427,10 @@ class _ChatBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (dictationControl != null) dictationControl!,
+                  if (!recording && dictationControl != null) dictationControl!,
                   if (showPromptRateLimitBadge && !dictating) ...[
                     const SizedBox(width: 6),
                     _buildPromptLimitBadge(context),
-                  ],
-                  if (agentModeLabel != null && !dictating && (dictationControl == null || constraints.maxWidth >= 360)) ...[
-                    const SizedBox(width: 4),
-                    _agentModeChip(context),
                   ],
                   const SizedBox(width: 4),
                   _sendButton(context),
@@ -108521,14 +108446,37 @@ class _ChatBar extends StatelessWidget {
             child: EditorBottomGlassSurface(
               color: EditorBottomStyle.utilityColor,
               child: expanded
-                  ? ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight:
-                            _AudioEditorScreenState2._kChatBarFixedHeight,
+                  ? DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: recording ? const Color(0xFF212223) : null,
+                        borderRadius: BorderRadius.circular(24),
+                        border: recording
+                            ? Border.all(color: const Color(0xFF363738))
+                            : null,
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: expandedBar,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight:
+                              _AudioEditorScreenState2._kChatBarFixedHeight,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Offstage(offstage: recording, child: expandedBar),
+                              if (recording && dictationControl != null)
+                                TextFieldTapRegion(
+                                  child: Row(
+                                    children: [
+                                      Expanded(child: dictationControl!),
+                                      _sendButton(context),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                     )
                   : SizedBox(
@@ -108540,10 +108488,6 @@ class _ChatBar extends StatelessWidget {
                         child: Row(
                           children: [
                             if (!compact) _helpButton(context),
-                            if (!compact && agentModeLabel != null) ...[
-                              const SizedBox(width: 2),
-                              _agentModeChip(context),
-                            ],
                             Expanded(
                               child: LayoutBuilder(
                                 builder: (context, constraints) =>
@@ -108573,7 +108517,7 @@ class _ChatBar extends StatelessWidget {
                               ),
                             ),
                             if (dictationControl != null) dictationControl!,
-                            if (showPromptRateLimitBadge && (!compact || dictationControl == null)) ...[
+                            if (showPromptRateLimitBadge) ...[
                               const SizedBox(width: 6),
                               _buildPromptLimitBadge(context),
                             ],

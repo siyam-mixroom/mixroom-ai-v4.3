@@ -173,6 +173,13 @@ extension _EditorDictation on _AudioEditorScreenState2 {
       return null;
     }
     final phase = current?.phase ?? DictationPhase.idle;
+    if (current != null && phase == DictationPhase.recording) {
+      return ChatDictationStrip(
+        waveform: current.waveform,
+        onCancel: () => unawaited(_cancelDictation()),
+        onStop: () => unawaited(current.finish(_dictationInScope)),
+      );
+    }
     Widget button(String label, IconData icon, VoidCallback tap) => IconButton(
       tooltip: L10n.translate(context, label),
       onPressed: tap,
@@ -191,20 +198,6 @@ extension _EditorDictation on _AudioEditorScreenState2 {
               'Dictate message',
               Icons.mic_none_rounded,
               () => unawaited(_beginDictation()),
-            ),
-            DictationPhase.recording => Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${current!.seconds}s',
-                  style: const TextStyle(color: Colors.white),
-                ),
-                button(
-                  'Finish dictation',
-                  Icons.check,
-                  () => unawaited(current.finish(_dictationInScope)),
-                ),
-              ],
             ),
             DictationPhase.awaitingInsert => TextButton(
               onPressed: () => current!.insert(_dictationInScope),

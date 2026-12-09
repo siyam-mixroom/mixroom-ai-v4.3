@@ -1078,7 +1078,7 @@ void main() {
             matching: find.text('Close'),
           ),
         );
-        await tap(find.text('Usage').hitTestable());
+        await tap(find.byKey(const ValueKey('chat-usage')).hitTestable());
         await capture('chat-usage');
         await tester.binding.handlePopRoute();
         await settle();

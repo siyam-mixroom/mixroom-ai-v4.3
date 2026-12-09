@@ -549,55 +549,11 @@ class AiAgentSession {
     }
   }
 
-  Future<String> _accessToken() async {
-    if (kDebugMode) {
-      final override = LlmConfig.aiAgentAccessToken.trim();
-      if (override.isNotEmpty) return override;
-      final host = Uri.parse(url).host;
-      if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
-        final minted = await _mintDevToken();
-        if (minted != null && minted.isNotEmpty) return minted;
-      }
-    }
-    final endpoint = Uri.parse(url);
-    final local =
-        endpoint.host == 'localhost' ||
-        endpoint.host == '127.0.0.1' ||
-        endpoint.host == '::1';
-    if (endpoint.scheme != 'wss' && !local) {
-      throw const AiAgentException(
-        'App authentication requires a secure assistant connection.',
-        code: 'unauthorized',
-      );
-    }
-    final provider = _refresh
-        ? refreshTokenProvider ?? tokenProvider
-        : tokenProvider;
-    final appToken = (await provider())?.trim() ?? '';
-    if (appToken.isEmpty) {
-      throw const AiAgentException(
-        'Sign in before using the assistant.',
-        code: 'unauthorized',
-      );
-    }
-    return appToken;
-  }
-
-  Future<String?> _mintDevToken() async {
-    final base = aiAgentHttpBase(url);
-    try {
-      final response = await _http
-          .post(base.replace(path: '/v1/ai/dev/token'))
-          .timeout(const Duration(seconds: 4));
-      if (response.statusCode != 200) return null;
-      final body = jsonDecode(response.body);
-      if (body is! Map) return null;
-      final token = body['access_token']?.toString().trim() ?? '';
-      return token.isEmpty ? null : token;
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<String> _accessToken() => _agentToken(
+    url: url,
+    client: _http,
+    provider: _refresh ? refreshTokenProvider ?? tokenProvider : tokenProvider,
+  );
 
   void _enqueue(WebSocket socket, dynamic raw) {
     if (_socket != socket ||
@@ -968,6 +924,103 @@ class AiAgentSession {
         code: 'connection',
       ),
     );
+  }
+}
+
+Future<String> _agentToken({
+  required String url,
+  required http.Client client,
+  required Future<String?> Function() provider,
+}) async {
+  if (kDebugMode) {
+    final override = LlmConfig.aiAgentAccessToken.trim();
+    if (override.isNotEmpty) return override;
+    final host = Uri.parse(url).host;
+    if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
+      final minted = await _mintDevToken(url, client);
+      if (minted != null && minted.isNotEmpty) return minted;
+    }
+  }
+  final endpoint = Uri.parse(url);
+  final local =
+      endpoint.host == 'localhost' ||
+      endpoint.host == '127.0.0.1' ||
+      endpoint.host == '::1';
+  if (endpoint.scheme != 'wss' && !local) {
+    throw const AiAgentException(
+      'App authentication requires a secure assistant connection.',
+      code: 'unauthorized',
+    );
+  }
+  final appToken = (await provider())?.trim() ?? '';
+  if (appToken.isEmpty) {
+    throw const AiAgentException(
+      'Sign in before using the assistant.',
+      code: 'unauthorized',
+    );
+  }
+  return appToken;
+}
+
+Future<String?> _mintDevToken(String url, http.Client client) async {
+  final base = aiAgentHttpBase(url);
+  try {
+    final response = await client
+        .post(base.replace(path: '/v1/ai/dev/token'))
+        .timeout(const Duration(seconds: 4));
+    if (response.statusCode != 200) return null;
+    final body = jsonDecode(response.body);
+    if (body is! Map) return null;
+    final token = body['access_token']?.toString().trim() ?? '';
+    return token.isEmpty ? null : token;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Reads the same prompt counters that admit V4 chat turns.
+Future<Map<String, dynamic>?> fetchAiAgentQuota({
+  required String url,
+  required Future<String?> Function() tokenProvider,
+  required Future<String?> Function() refreshTokenProvider,
+}) async {
+  final socket = Uri.parse(url);
+  final local = const {'127.0.0.1', 'localhost', '::1'}.contains(socket.host);
+  if (socket.scheme != 'wss' &&
+      !(kDebugMode && local && socket.scheme == 'ws')) {
+    return null;
+  }
+  final client = http.Client();
+  try {
+    final endpoint = Uri.parse(aiAgentHttpBase(url).origin)
+        .resolve('/v1/ai/me/quota');
+    for (final refresh in [false, true]) {
+      final token = await _agentToken(
+        url: url,
+        client: client,
+        provider: refresh ? refreshTokenProvider : tokenProvider,
+      );
+      final request = http.Request('GET', endpoint)
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $token';
+      final response = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode == 401 && !refresh) continue;
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic> ||
+          data['daily'] is! Map ||
+          data['weekly'] is! Map ||
+          data['can_submit'] is! bool) {
+        return null;
+      }
+      return data;
+    }
+    return null;
+  } finally {
+    client.close();
   }
 }
 

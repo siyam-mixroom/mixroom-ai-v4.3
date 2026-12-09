@@ -2518,7 +2518,10 @@ class L10n {
     },
     'ko': {
       'Dictate message': '메시지 받아쓰기',
-      'Finish dictation': '받아쓰기 완료',
+      'Stop dictation': '받아쓰기 중지',
+      'Loading usage…': '사용량 로딩 중…',
+      'Usage unavailable': '사용량을 확인할 수 없습니다',
+      '{count} used': '{count}회 사용',
       'Insert at cursor': '커서 위치에 삽입',
       'Cancel dictation': '받아쓰기 취소',
       'Preparing microphone': '마이크 준비 중',
@@ -5963,7 +5966,10 @@ class L10n {
     },
     'ja': {
       'Dictate message': 'メッセージを音声入力',
-      'Finish dictation': '音声入力を完了',
+      'Stop dictation': '音声入力を停止',
+      'Loading usage…': '使用量を読み込み中…',
+      'Usage unavailable': '使用量を取得できません',
+      '{count} used': '{count}回使用',
       'Insert at cursor': 'カーソル位置に挿入',
       'Cancel dictation': '音声入力をキャンセル',
       'Preparing microphone': 'マイクを準備中',

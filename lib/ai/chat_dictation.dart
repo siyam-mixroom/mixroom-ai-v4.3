@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:record/record.dart';
 
 import 'chat_dictation_api.dart';
+import 'dictation_waveform.dart';
 
 enum DictationPhase { idle, preparing, recording, transcribing, awaitingInsert }
 
@@ -192,6 +193,7 @@ class ChatDictation extends ChangeNotifier {
   final DictationMic Function() micFactory;
   final ValueChanged<String> report;
   DictationPhase phase = DictationPhase.idle;
+  final waveform = DictationWaveform();
   static const maxSeconds = 90;
   static const maxPcmBytes = maxSeconds * 32000;
   _Take? _take;
@@ -236,13 +238,9 @@ class ChatDictation extends ChangeNotifier {
             }
             final remaining = maxPcmBytes - t.pcm.length;
             if (remaining > 0) {
-              t.pcm.add(
-                Uint8List.sublistView(
-                  chunk,
-                  0,
-                  math.min(chunk.length, remaining),
-                ),
-              );
+              final accepted = Uint8List.sublistView(chunk, 0, math.min(chunk.length, remaining));
+              t.pcm.add(accepted);
+              if (phase == DictationPhase.recording) waveform.addPcm(accepted);
             }
             if (t.pcm.length == maxPcmBytes &&
                 phase == DictationPhase.recording) {
@@ -275,8 +273,6 @@ class ChatDictation extends ChangeNotifier {
         }
         if (seconds >= maxSeconds) {
           unawaited(finish(inScope));
-        } else {
-          notifyListeners();
         }
       });
       _phase(DictationPhase.recording);
@@ -372,6 +368,7 @@ class ChatDictation extends ChangeNotifier {
     t.tick?.cancel();
     t.api?.close();
     t.pcm.clear();
+    waveform.clear();
     _closing = t.release().catchError((Object _) {
       /* recorder is no longer owned */
     });
@@ -382,6 +379,7 @@ class ChatDictation extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(cancel());
+    waveform.dispose();
     super.dispose();
   }
 }
