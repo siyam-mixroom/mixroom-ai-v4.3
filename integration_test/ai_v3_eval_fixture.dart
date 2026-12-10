@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/standard_midi_file.dart';
+import 'package:mixroom/models/models.dart' show MidiNote;
 import 'package:path/path.dart' as p;
 
 class DevelopmentEvalFixture {
@@ -1358,4 +1360,19 @@ Uint8List _boundedToneWavBytes({
     data.setInt16(44 + (index * 2), sample, Endian.little);
   }
   return buffer;
+}
+
+Future<String> writeDenseEvaluationDrums(Directory root) async {
+  final notes = List.generate(905, (i) => MidiNote(
+    id: 'hit-$i', pitch: [36, 42, 38, 46][i % 4], startBeat: i * .25,
+    lengthBeats: 1 / 32, velocity: .47 + (i % 4) * .1, midiChannel: 10,
+  ));
+  final file = File('${root.path}/dense-drums.mid');
+  final bytes = await buildStandardMidiFile([
+    MidiExportTrack(name: 'Drums', defaultChannel: 10, clips: [
+      MidiExportClip(offsetBeat: 0, trimStartBeat: 0, trimEndBeat: 228, notes: notes),
+    ]),
+  ], bpm: 120, numerator: 4, denominator: 4);
+  await file.writeAsBytes(bytes);
+  return file.path;
 }

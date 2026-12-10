@@ -12773,6 +12773,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } else if (action == 'change_midi_fixture_tempo' &&
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
+        } else if (action == 'select_clip_for_evaluation' &&
+            _inMidiPerformanceTestLibrary && path != null) {
+          final clip = _audioTracks.singleWhere((clip) => clip.clipId == path);
+          _restoreAiV3ClipSelection(
+            selectedClipIds: [clip.clipId],
+            primaryClipId: clip.clipId,
+            selectedRowId: clip.rowId,
+          );
         } else if (action == 'stage_reference_for_verification' &&
             _inMidiPerformanceTestLibrary && _canPrepareMidiReference) {
           final clip = _audioTracks.firstWhere((clip) => clip.clipId == path);
@@ -78343,6 +78351,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     },
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
+    'master_gain': _masterGain,
+    'master_pan': _masterPan,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
     'has_verified_master_trial': _verifiedMasterGainCandidate != null &&
         _verifiedMasterGainCandidate!.revision == _freshAiV3StateFingerprint(),

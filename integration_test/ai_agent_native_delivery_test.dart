@@ -11,8 +11,6 @@ import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/project_manager.dart';
-import 'package:mixroom/helpers/standard_midi_file.dart';
-import 'package:mixroom/models/models.dart' show MidiNote;
 import 'package:mixroom/screens/audio_editor.dart';
 
 import 'ai_v3_eval_fixture.dart';
@@ -268,7 +266,7 @@ void main() {
             await tester.pump(const Duration(milliseconds: 100));
           }
           await tester.runAsync(() async {
-            final midiPath = denseDrums ? await _denseDrumFile(root) : source;
+            final midiPath = denseDrums ? await writeDenseEvaluationDrums(root) : source;
             await editor.midiFixture(
               'import_midi_for_verification',
               path: midiPath,
@@ -467,21 +465,6 @@ void main() {
       skip: !enabled || liveDirectMidi || !Platform.isMacOS || (!denseDrums && source.isEmpty),
     );
   }
-}
-
-Future<String> _denseDrumFile(Directory root) async {
-  final notes = List.generate(905, (i) => MidiNote(
-    id: 'hit-$i', pitch: [36, 42, 38, 46][i % 4], startBeat: i * .25,
-    lengthBeats: 1 / 32, velocity: .47 + (i % 4) * .1, midiChannel: 10,
-  ));
-  final file = File('${root.path}/dense-drums.mid');
-  final bytes = await buildStandardMidiFile([
-    MidiExportTrack(name: 'Drums', defaultChannel: 10, clips: [
-      MidiExportClip(offsetBeat: 0, trimStartBeat: 0, trimEndBeat: 228, notes: notes),
-    ]),
-  ], bpm: 120, numerator: 4, denominator: 4);
-  await file.writeAsBytes(bytes);
-  return file.path;
 }
 
 bool _wavHasPcmSignal(Uint8List bytes) {
