@@ -22,10 +22,10 @@ open -n -a "/path/to/isolated-Mixroom.app" --env "MIXROOM_MANUAL_MIDI_LIBRARY=$l
    In the native picker, **⌘⇧G** accepts its full path.
    In another empty test project drag the same file from Finder to beat zero.
    Both paths should show four parts. **Audition original MIDI** plays the source
-   before project mutation. Select **Use General MIDI instruments** and
-   **Keep file note timing**, then import. Check the reported number of General
-   MIDI and fallback parts. In a separate import, leave **Use General MIDI
-   instruments** clear or use **Change sound** to verify the ordinary
+   before project mutation. Confirm **Use General MIDI instruments** is already
+   selected. Select **Keep file note timing**, then import. Check the reported number of General
+   MIDI and fallback parts. In a separate import, turn off **Use General MIDI
+   instruments** or use **Change sound** to verify the ordinary
    instrument path.
 2. Play, seek to the middle of a held note and loop a range with sustained
    notes. Pause and listen for a hanging note. Double-click a MIDI clip to

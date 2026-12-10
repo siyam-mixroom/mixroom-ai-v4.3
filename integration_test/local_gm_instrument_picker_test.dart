@@ -1,9 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:mixroom/helpers/general_midi_bank.dart';
@@ -66,21 +68,42 @@ void main() {
           'Local project should open',
         );
         debugPrint('Opened ordinary local project.');
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+        final add = find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is EditorBottomIcon &&
+                  widget.kind == EditorBottomIconKind.add,
+            )
+            .hitTestable();
+        if (Platform.isMacOS) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+        } else {
+          await tester.tap(add.first);
+          final instrument = find.byKey(
+            const ValueKey('editor_add_action_instrument'),
+          );
+          await waitFor(
+            () => instrument.hitTestable().evaluate().isNotEmpty,
+            'Add Instrument Lane',
+          );
+          await tester.tap(instrument);
+        }
         final dialog = find.byType(Dialog);
         await waitFor(
           () => find.text('Choose Instrument').evaluate().isNotEmpty,
           'The instrument picker should open',
         );
         debugPrint('Opened the instrument picker.');
+        await tester.tap(find.text('General MIDI').first);
+        await tester.pump();
         await tester.enterText(
           find.descendant(of: dialog, matching: find.byType(EditableText)),
-          'GM Electric Piano',
+          'GM Violin',
         );
         final option = find.byWidgetPredicate(
           (widget) =>
               widget is EditorInstrumentPickerRow &&
-              widget.name == 'GM Electric Piano' &&
+              widget.name == 'GM Violin' &&
               !widget.isLocked,
         );
         await waitFor(
@@ -90,7 +113,7 @@ void main() {
         debugPrint('Verified GM preset is visible and unlocked.');
         await tester.tap(option);
         final id = ComposerGmPatch.palette
-            .singleWhere((p) => p.program == 4)
+            .singleWhere((p) => p.program == 40)
             .id;
         await waitFor(
           () => (editor.snapshot()['rows'] as List).length == 2,
@@ -104,6 +127,67 @@ void main() {
         expect((saved['rows'] as List).last['instrumentId'], id);
 
         debugPrint('Saved the selected GM lane in an ordinary local project.');
+        await tester.runAsync(() async {
+          // A newly created lane must play its GM instrument before it has a clip.
+          final rowId = (saved['rows'] as List).last['rowId'] as int;
+          if (Platform.isAndroid) {
+            expect(await JuceAudioEngine.validatePlaybackV2(), isTrue);
+            expect(
+              await JuceAudioEngine.preparePlaybackGraph(reason: 'midiPreview'),
+              isTrue,
+            );
+          }
+          final before = await JuceAudioEngine.getEngineDiagnostics();
+          expect(
+            await JuceAudioEngine.armLiveMidiInstrumentRow(
+              rowId: rowId,
+              instrumentId: id,
+              instrumentName: 'GM Violin',
+              generalMidiBankPath: const String.fromEnvironment(
+                'MIXROOM_DEV_GM_BANK',
+              ),
+            ),
+            isTrue,
+          );
+          await JuceAudioEngine.setMasterMeterEnabled(true);
+          expect(
+            await JuceAudioEngine.sendLiveMidiInputEvent(
+              noteOn: true,
+              channel: 1,
+              pitch: 74,
+              velocity: .9,
+            ),
+            isTrue,
+          );
+          try {
+            final watch = Stopwatch()..start();
+            var peak = 0.0;
+            while (watch.elapsedMilliseconds < 2000 && peak <= .001) {
+              for (final sample
+                  in (await JuceAudioEngine.getMasterMeterValues()).take(2)) {
+                if (sample > peak) peak = sample;
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            }
+            final after = await JuceAudioEngine.getEngineDiagnostics();
+            debugPrint(
+              'GM row audition peak=$peak, callbacks=${after.realtimeCallbackCount - before.realtimeCallbackCount}, device=${after.outputDeviceName}, rate=${after.sampleRate}.',
+            );
+            expect(
+              peak,
+              greaterThan(.001),
+              reason: 'Empty GM lane must produce audio',
+            );
+          } finally {
+            await JuceAudioEngine.sendLiveMidiInputEvent(
+              noteOn: false,
+              channel: 1,
+              pitch: 74,
+              velocity: 0,
+            );
+            await JuceAudioEngine.setMasterMeterEnabled(false);
+          }
+        });
         final midi = File('${scratch.path}/bell.mid');
         await midi.writeAsBytes(
           buildComposerGmSchedule(
@@ -124,13 +208,6 @@ void main() {
         final originalPicker = FilePicker.platform;
         FilePicker.platform = MidiTestPicker()..input = midi.path;
         addTearDown(() => FilePicker.platform = originalPicker);
-        final add = find
-            .byWidgetPredicate(
-              (widget) =>
-                  widget is EditorBottomIcon &&
-                  widget.kind == EditorBottomIconKind.add,
-            )
-            .hitTestable();
         await waitFor(
           () => add.evaluate().isNotEmpty,
           'The Add menu should be visible',
@@ -154,14 +231,44 @@ void main() {
           'GM file import should be available',
         );
         await tester.ensureVisible(gm);
-        await tester.tap(gm);
-        await tester.pump();
         expect(tester.widget<CheckboxListTile>(gm).value, isTrue);
         await tester.tap(find.text('Import').last);
         await waitFor(
           () => (editor.snapshot()['realtime_midi_clips'] as Map).length == 1,
           'The imported clip should be using the native GM graph',
         );
+        await tester.runAsync(() => editor.midiFixture('save'));
+        final imported = await ProjectManager.readProjectJson(project);
+        expect(
+          (imported['rows'] as List).last['instrumentId'],
+          ComposerGmPatch.forChannel(1, 9).id,
+        );
+        if (Platform.isMacOS) {
+          await DesktopFileIngressService.init();
+          final messenger = tester.binding.defaultBinaryMessenger;
+          const codec = StandardMethodCodec();
+          await messenger.handlePlatformMessage(
+            'mixroom/finder_drop',
+            codec.encodeMethodCall(
+              MethodCall('deliverFinderDrop', {
+                'items': [
+                  {'kind': 'midi', 'path': midi.path},
+                ],
+              }),
+            ),
+            (_) {},
+          );
+          await waitFor(
+            () => gm.evaluate().isNotEmpty,
+            'A Finder drop should open import',
+          );
+          expect(tester.widget<CheckboxListTile>(gm).value, isTrue);
+          await tester.tap(find.text('Import').last);
+          await waitFor(
+            () => (editor.snapshot()['realtime_midi_clips'] as Map).length == 2,
+            'Dropped MIDI should automatically keep its file sound',
+          );
+        }
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(
@@ -172,6 +279,6 @@ void main() {
       }
     },
     semanticsEnabled: false,
-    skip: !Platform.isMacOS || !const bool.fromEnvironment('MIXROOM_LOCAL_GM'),
+    skip: !const bool.fromEnvironment('MIXROOM_LOCAL_GM'),
   );
 }

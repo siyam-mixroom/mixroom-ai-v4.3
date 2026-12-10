@@ -14,6 +14,7 @@ void main() {
     bool hasMapChanges = false,
     bool canPrepareAiReference = false,
     bool allowGeneralMidiPlayback = false,
+    int? preferredRowId,
     Map<String, dynamic>? data,
     Future<({String id, String name})?> Function()? chooseInstrument,
   }) async {
@@ -33,7 +34,7 @@ void main() {
                     startBeat: 4,
                     instruments: const ['Grand Piano', 'Drum Kit'],
                     destinations: const {7: 'Existing keys'},
-                    preferredRowId: null,
+                    preferredRowId: preferredRowId,
                     canAdoptTempo: !hasMapChanges,
                     canPrepareAiReference: canPrepareAiReference,
                     allowGeneralMidiPlayback: allowGeneralMidiPlayback,
@@ -51,44 +52,84 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('General MIDI requires an explicit choice and all parts', (
-    tester,
-  ) async {
-    MidiImportOptions? result;
-    await open(tester, (value) => result = value);
-    final option = find.widgetWithText(
-      CheckboxListTile,
-      'Use General MIDI instruments',
-    );
-    expect(option, findsNothing);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'eligible full imports default to file sounds and can explicitly opt out',
+    (tester) async {
+      MidiImportOptions? result;
+      await open(tester, (value) => result = value);
+      final option = find.widgetWithText(
+        CheckboxListTile,
+        'Use General MIDI instruments',
+      );
+      expect(option, findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
 
-    await open(
-      tester,
-      (value) => result = value,
-      allowGeneralMidiPlayback: true,
-    );
-    await tester.ensureVisible(option);
-    expect(tester.widget<CheckboxListTile>(option).value, isFalse);
-    await tester.tap(option);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Import'));
-    await tester.pumpAndSettle();
-    expect(result?.useGeneralMidiPlayback, isTrue);
+      await open(
+        tester,
+        (value) => result = value,
+        allowGeneralMidiPlayback: true,
+      );
+      await tester.ensureVisible(option);
+      expect(tester.widget<CheckboxListTile>(option).value, isTrue);
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+      expect(result?.useGeneralMidiPlayback, isTrue);
 
-    await open(
-      tester,
-      (value) => result = value,
-      allowGeneralMidiPlayback: true,
-    );
-    await tester.tap(find.widgetWithText(CheckboxListTile, 'Drums'));
-    await tester.pumpAndSettle();
-    expect(option, findsNothing);
-    await tester.tap(find.text('Import'));
-    await tester.pumpAndSettle();
-    expect(result?.useGeneralMidiPlayback, isFalse);
-  });
+      await open(
+        tester,
+        (value) => result = value,
+        allowGeneralMidiPlayback: true,
+      );
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+      expect(result?.useGeneralMidiPlayback, isFalse);
+
+      await open(
+        tester,
+        (value) => result = value,
+        allowGeneralMidiPlayback: true,
+      );
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Drums'));
+      await tester.pumpAndSettle();
+      expect(option, findsNothing);
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+      expect(result?.useGeneralMidiPlayback, isFalse);
+    },
+  );
+
+  testWidgets(
+    'single-track drop prefers its file sound and allows an explicit destination',
+    (tester) async {
+      final preview = midiPreviewFixture();
+      (preview['parts'] as List).removeLast();
+      (preview['parts'] as List).first['program'] = 40;
+      MidiImportOptions? plan;
+      await open(
+        tester,
+        (result) => plan = result,
+        data: preview,
+        preferredRowId: 7,
+        allowGeneralMidiPlayback: true,
+      );
+      expect(find.text('Channel 1 · Violin'), findsOneWidget);
+      final destination = find.byType(DropdownButton<int>);
+      expect(tester.widget<DropdownButton<int>>(destination).value, -1);
+      await tester.ensureVisible(destination);
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Existing keys').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+      expect(plan?.useGeneralMidiPlayback, isFalse);
+      expect(plan?.destinationRowId, 7);
+    },
+  );
 
   testWidgets(
     'selects a MIDI part, destination, and exact arrangement position',
@@ -126,6 +167,7 @@ void main() {
         tester,
         (value) => result = value,
         canPrepareAiReference: true,
+        allowGeneralMidiPlayback: true,
       );
       final reference = find.widgetWithText(
         TextButton,
@@ -139,6 +181,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(result?.partIndices, [0]);
       expect(result?.prepareAiReference, true);
+      expect(result?.useGeneralMidiPlayback, false);
     },
   );
 
@@ -170,6 +213,7 @@ void main() {
       tester,
       (value) => choice = value,
       data: data,
+      allowGeneralMidiPlayback: true,
       chooseInstrument: () async =>
           (id: 'sfz.vsco.glockenspiel', name: 'Glockenspiel'),
     );
@@ -190,6 +234,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(choice?.keepFileTiming, isTrue);
     expect(choice?.adoptTempo, isFalse);
+    expect(choice?.useGeneralMidiPlayback, isFalse);
     expect(choice?.instrumentOverrides, {0: 'sfz.vsco.glockenspiel'});
   });
 

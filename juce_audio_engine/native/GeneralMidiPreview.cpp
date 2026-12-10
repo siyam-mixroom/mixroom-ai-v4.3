@@ -495,6 +495,33 @@ public:
     int auditionPreset = 0;
 };
 
+ClipSchedulePtr prepareRowAudition(const juce::File& verifiedBank, const juce::String& instrumentId)
+{
+    const auto fields = juce::StringArray::fromTokens(instrumentId, ".", "");
+    if (fields.size() != 4 || fields[0] != "mixroom" || fields[1] != "gm" ||
+        fields[2].length() != 64 || !fields[2].containsOnly("0123456789abcdef"))
+        return {};
+    const bool drums = fields[3] == "kit";
+    const int program = drums ? 0 : fields[3].getIntValue();
+    if (!drums && (program < 0 || program > 127 || fields[3] != juce::String(program)))
+        return {};
+    try
+    {
+        auto schedule = std::make_shared<ClipSchedule>();
+        schedule->bank = verifiedRuntimeBank(verifiedBank, fields[2]);
+        schedule->channel = drums ? 9 : 0;
+        schedule->auditionPreset = tsf_get_presetindex(schedule->bank->samples.get(), drums ? 128 : 0, program);
+        if (schedule->auditionPreset < 0) return {};
+        schedule->checkpoints.emplace_back();
+        schedule->checkpoints.back().controls.presetIndex = schedule->auditionPreset;
+        return schedule;
+    }
+    catch (const std::exception&)
+    {
+        return {};
+    }
+}
+
 ClipSchedulePtr prepareClipSchedule(const void* bytes, size_t size,
                                    const juce::File& bank, const juce::String& contentKey)
 {

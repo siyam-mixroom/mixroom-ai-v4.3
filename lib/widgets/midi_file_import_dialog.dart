@@ -32,13 +32,15 @@ Future<MidiImportOptions?> showMidiImportOptions(
   final parts = preview.parts;
   final selected = {for (var index = 0; index < parts.length; index++) index};
   int? destination =
-      parts.length == 1 && destinations.containsKey(preferredRowId)
+      !allowGeneralMidiPlayback &&
+          parts.length == 1 &&
+          destinations.containsKey(preferredRowId)
       ? preferredRowId
       : null;
   var position = startBeat;
   var useSourceTempo = false;
   var keepFileTiming = false;
-  var useGeneralMidiPlayback = false;
+  var useGeneralMidiPlayback = allowGeneralMidiPlayback;
   final supportsFileTiming = preview.performance?.conflictingMetadata == false;
   final overrides = <int, ({String id, String name})>{};
   var auditionRunning = false;
@@ -65,6 +67,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
             destination == null &&
             selected.length == parts.length &&
             overrides.isEmpty;
+        final playsFileSounds = canUseGeneralMidi && useGeneralMidiPlayback;
         void accept({required bool prepareAiReference}) =>
             Navigator.pop(dialogContext, (
               partIndices: selected.toList()..sort(),
@@ -73,10 +76,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
               adoptTempo: useSourceTempo,
               keepFileTiming: keepFileTiming,
               prepareAiReference: prepareAiReference,
-              useGeneralMidiPlayback:
-                  !prepareAiReference &&
-                  canUseGeneralMidi &&
-                  useGeneralMidiPlayback,
+              useGeneralMidiPlayback: !prepareAiReference && playsFileSounds,
               instrumentOverrides: {
                 for (final index in selected)
                   if (overrides[index] case final choice?) index: choice.id,
@@ -149,13 +149,13 @@ Future<MidiImportOptions?> showMidiImportOptions(
                 ),
                 if (auditionMessage.isNotEmpty) Text(auditionMessage),
               ],
-              if (usedMixEvents > 0)
+              if (!playsFileSounds && usedMixEvents > 0)
                 Text(
                   local(
                     'Starting volume and pan will be applied where supported.',
                   ),
                 ),
-              if (preview.ignoredEvents > usedMixEvents)
+              if (!playsFileSounds && preview.ignoredEvents > usedMixEvents)
                 Text(
                   local(
                     'Unsupported controller and performance events will be skipped.',
@@ -175,7 +175,9 @@ Future<MidiImportOptions?> showMidiImportOptions(
                           'Channel {channel} · {instrument}',
                           {
                             'channel': part.channel.toString(),
-                            'instrument': destination == null
+                            'instrument': playsFileSounds
+                                ? local(part.requestedSound)
+                                : destination == null
                                 ? (overrides[index]?.name ?? instruments[index])
                                 : destinations[destination]!,
                           },
@@ -195,13 +197,14 @@ Future<MidiImportOptions?> showMidiImportOptions(
                       Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            L10n.translateWithParams(
-                              context,
-                              'MIDI sound: {sound}',
-                              {'sound': local(part.requestedSound)},
+                          if (!playsFileSounds)
+                            Text(
+                              L10n.translateWithParams(
+                                context,
+                                'MIDI sound: {sound}',
+                                {'sound': local(part.requestedSound)},
+                              ),
                             ),
-                          ),
                           if (chooseInstrument != null)
                             TextButton(
                               onPressed: () async {

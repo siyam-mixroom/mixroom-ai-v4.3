@@ -235,7 +235,8 @@
                          instrumentId:(NSString *)instrumentId
                        instrumentName:(NSString *)instrumentName
                                params:(NSDictionary<NSString *, NSNumber *> *)params
-                    pluginStateBase64:(NSString *)pluginStateBase64;
+                    pluginStateBase64:(NSString *)pluginStateBase64
+                  generalMidiBankPath:(NSString *)generalMidiBankPath;
 + (BOOL)disarmLiveMidiInstrumentRowObjC;
 + (BOOL)openLiveMidiInstrumentRowEditorObjC:(NSInteger)rowId;
 + (BOOL)sendLiveMidiInputEventObjC:(BOOL)noteOn

@@ -1854,6 +1854,7 @@ class JuceAudioEngine {
     required String instrumentName,
     Map<String, double> instrumentParams = const <String, double>{},
     String hostedInstrumentStateBase64 = '',
+    String? generalMidiBankPath,
   }) async {
     try {
       final ok = await _ch.invokeMethod<bool>('armLiveMidiInstrumentRow', {
@@ -1862,6 +1863,7 @@ class JuceAudioEngine {
         'instrumentName': instrumentName,
         'params': instrumentParams,
         'pluginStateBase64': hostedInstrumentStateBase64,
+        if (generalMidiBankPath != null) 'generalMidiBank': generalMidiBankPath,
       });
       return ok ?? false;
     } on MissingPluginException {

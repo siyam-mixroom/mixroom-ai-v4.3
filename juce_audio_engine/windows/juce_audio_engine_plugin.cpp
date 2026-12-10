@@ -1566,10 +1566,11 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       const auto instrument_name = ToJuceString(FindString(args, "instrumentName"));
       const auto params = ParseMidiParams(FindValue(args, "params"));
       const auto plugin_state = ToJuceString(FindString(args, "pluginStateBase64"));
+      const auto bank = ToJuceString(FindString(args, "generalMidiBank"));
       const bool ok = CallOnMessageThreadSync(
-          [row_id, instrument_id, instrument_name, params, plugin_state] {
+          [row_id, instrument_id, instrument_name, params, plugin_state, bank] {
             return JuceEngine::get().armLiveMidiInstrumentRow(
-                row_id, instrument_id, instrument_name, params, plugin_state);
+                row_id, instrument_id, instrument_name, params, plugin_state, bank);
           });
       result->Success(flutter::EncodableValue(ok));
       return;

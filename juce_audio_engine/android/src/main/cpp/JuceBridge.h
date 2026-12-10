@@ -61,7 +61,7 @@ extern "C"
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_cancelMidiClipLoadJNI(JNIEnv *, jclass, jint, jlong);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_updateMidiClipEventsJNI(JNIEnv *, jclass, jint, jstring, jstring, jobject, jobject, jdouble);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_setLiveMidiInputTargetClipJNI(JNIEnv *, jclass, jint);
-    JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_armLiveMidiInstrumentRowJNI(JNIEnv *, jclass, jint, jstring, jstring, jobject, jstring);
+    JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_armLiveMidiInstrumentRowJNI(JNIEnv *, jclass, jint, jstring, jstring, jobject, jstring, jstring);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_disarmLiveMidiInstrumentRowJNI(JNIEnv *, jclass);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_openLiveMidiInstrumentRowEditorJNI(JNIEnv *, jclass, jint);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_sendLiveMidiInputEventJNI(JNIEnv *, jclass, jboolean, jint, jint, jfloat);

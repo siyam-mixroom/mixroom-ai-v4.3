@@ -268,25 +268,13 @@ void main() {
           bool ready() =>
               controller.isAttached &&
               controller.snapshot()['project_ready'] == true;
-          if (directEditor) {
-            await tester.runAsync(() async {
-              final deadline = DateTime.now().add(preparationTimeout);
-              while (!ready() && DateTime.now().isBefore(deadline)) {
-                await Future<void>.delayed(const Duration(milliseconds: 80));
-              }
-              expect(ready(), isTrue);
-            });
-          } else {
-            await _waitFor(
-              tester,
-              () =>
-                  controller.isAttached &&
-                  controller.snapshot()['project_ready'] == true,
-              timeout: testTimeline
-                  ? preparationTimeout
-                  : const Duration(seconds: 40),
-            );
-          }
+          await _waitFor(
+            tester,
+            ready,
+            timeout: testTimeline
+                ? preparationTimeout
+                : const Duration(seconds: 40),
+          );
           return controller;
         }
 
@@ -726,11 +714,11 @@ void main() {
             'Use General MIDI instruments',
           );
           await tester.ensureVisible(generalMidi);
-          expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
-          if (selectGeneralMidi) {
+          expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+          if (!selectGeneralMidi) {
             await tester.tap(generalMidi);
             await tester.pump();
-            expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+            expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
           }
         }
         if (privateSource) {
@@ -742,18 +730,11 @@ void main() {
           );
           expect(sourceNoteCount, 2407);
           await tester.tap(find.text('Import').last);
-          await tester.runAsync(() async {
-            final deadline = DateTime.now().add(preparationTimeout);
-            while (DateTime.now().isBefore(deadline)) {
-              final state = controller.snapshot();
-              if (state['midi_file_import_running'] == false &&
-                  (state['clips'] as List).length == 7) {
-                return;
-              }
-              await Future<void>.delayed(const Duration(milliseconds: 150));
-            }
-            fail('The private file import did not finish.');
-          });
+          await _waitFor(tester, () {
+            final state = controller.snapshot();
+            return state['midi_file_import_running'] == false &&
+                (state['clips'] as List).length == source.parts.length;
+          }, timeout: preparationTimeout);
           final ready = controller.snapshot();
           expect(ready['undo_depth'], (baseline['undo_depth'] as int) + 1);
           final prepared = ready['prepared_midi_clips'] as Map;
@@ -781,6 +762,7 @@ void main() {
           );
           expect(rendered, wav.path);
           expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          expect(_wavHasSignal(await wav.readAsBytes()), isTrue);
           await keepPrivateWav(wav);
           debugPrint('Exported the full private timeline to a WAV.');
           await tester.pumpWidget(const SizedBox.shrink());

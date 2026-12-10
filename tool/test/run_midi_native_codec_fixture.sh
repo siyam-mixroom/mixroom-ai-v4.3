@@ -25,7 +25,7 @@ flutter_bin="${FLUTTER:-flutter}"
   --project-name midi_bridge_fixture --no-pub "$app"
 
 mkdir -p "$app"/lib/{ai,helpers,models} "$app/integration_test"
-for path in ai/ai_gain_units.dart helpers/standard_midi_file.dart \
+for path in ai/ai_gain_units.dart helpers/standard_midi_file.dart helpers/general_midi_bank.dart \
   helpers/midi_performance.dart models/models.dart models/project_comment_clip_source.dart; do
   sed 's/package:mixroom\//package:midi_bridge_fixture\//g' "$repo/lib/$path" > "$app/lib/$path"
 done
