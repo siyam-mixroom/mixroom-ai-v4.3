@@ -139,7 +139,7 @@ def main():
                 {
                     "attempts": total,
                     "estimated_or_reserved_usd": spent,
-                    "outstanding_usd": held,
+                    "outstanding_usd": max(0.0, round(held, 12)),
                     "cap_usd": cap,
                 },
             )

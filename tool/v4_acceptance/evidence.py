@@ -166,6 +166,8 @@ def drum_changes(before, after):
 
 def measure(path):
     ff = shutil.which("ffmpeg")
+    if ff is None:
+        raise RuntimeError("FFmpeg is required for independent audio measurements.")
     probe = subprocess.check_output(
         [
             "ffprobe",
@@ -245,7 +247,7 @@ def grade(folder, case):
                 "run_id=" + rid in line for rid in result["run_ids"]
             ):
                 continue
-            data = {
+            data: dict[str, int | str] = {
                 key: int(value)
                 for key, value in re.findall(
                     r"\b(tool_count|tool_schema_bytes|tokens_input|tokens_output|tokens_cached|latency_ms)=(\d+)",
@@ -467,7 +469,7 @@ def grade(folder, case):
                 checks["native master respects planned peak ceiling"] = (
                     audio["true_peak_dbtp"] <= ceiling + 0.1
                 )
-            snapshots = [read(f) for f in sorted(folder.glob("answer-*-0.json"))]
+            snapshots = [read(f, {}) for f in sorted(folder.glob("answer-*-0.json"))]
             start_state = next(
                 (
                     s.get("state")
@@ -635,8 +637,12 @@ def make_listening(root, cases, results):
             directory = root / c["id"]
             orig = directory / (typ + ".wav")
             dest = directory / (typ + "-matched.flac")
-            gain = target - m["lufs"]
+            measured = m
+            gain = 0.0
             for _ in range(3):
+                gain += min(
+                    target - measured["lufs"], -1.1 - measured["true_peak_dbtp"]
+                )
                 subprocess.run(
                     [
                         "ffmpeg",
@@ -661,9 +667,6 @@ def make_listening(root, cases, results):
                     and measured["true_peak_dbtp"] <= -1
                 ):
                     break
-                gain += min(
-                    target - measured["lufs"], -1.1 - measured["true_peak_dbtp"]
-                )
             m["matched_lufs"] = measured["lufs"]
             m["match_within_tolerance"] = (
                 abs(measured["lufs"] - target) <= 0.4

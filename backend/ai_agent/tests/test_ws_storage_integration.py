@@ -27,6 +27,7 @@ from ai_agent.auth import mint_token
 from ai_agent.bridge import relay
 from ai_agent.bridge.daw_bridge import DawBridge
 from ai_agent.composer.audio_evidence import WHOLE_SONG_PEAK_QUERY
+from ai_agent.composer.voice_leading import pitch_ranges
 from ai_agent.config import get_settings
 from ai_agent.docs.search import MemoryDocStore
 from ai_agent.graphs import dispatch
@@ -560,8 +561,7 @@ class ScriptedNative(ScriptedTempo):
                     instrument = next((
                         item["instrument_id"] for item in self.instruments
                         if all(any(
-                            span["low"] <= pitch <= span["high"]
-                            for span in item.get("playable_pitch_ranges") or [{"low": 0, "high": 127}]
+                            low <= pitch <= high for low, high in (pitch_ranges(item) or [(0, 127)])
                         ) for pitch in (60, 64))
                     ), None)
                     if instrument is None:

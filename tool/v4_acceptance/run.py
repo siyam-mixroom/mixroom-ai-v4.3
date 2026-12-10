@@ -164,7 +164,14 @@ def main():
         default="lexical",
         help="Seed approved help into disposable storage before live requests.",
     )
+    p.add_argument(
+        "--recovery-case",
+        choices=("standard", "restart", "uncertain"),
+        help="Reproduce one native recovery scenario with --recovery-only.",
+    )
     args = p.parse_args()
+    if args.recovery_case and not args.recovery_only:
+        p.error("--recovery-case requires --recovery-only.")
     if args.live_only and not args.live:
         p.error("--live-only requires --live.")
     if args.recovery_only and args.live:
@@ -334,7 +341,11 @@ def main():
                     output / "backend.log",
                 ),
             )
-            for scenario in ("standard", "restart", "uncertain"):
+            for scenario in (
+                (args.recovery_case,)
+                if args.recovery_case
+                else ("standard", "restart", "uncertain")
+            ):
                 status(
                     "native_" + scenario,
                     call(
