@@ -72349,7 +72349,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return out;
   }
 
-  List<MidiNote> _midiNotesFromActionData(Map<String, dynamic> data) {
+  List<MidiNote> _midiNotesFromActionData(Map<String, dynamic> data, {bool exact = false}) {
     final rawNotes = (data['notes'] as List?) ?? const [];
     final out = <MidiNote>[];
     int i = 0;
@@ -72388,7 +72388,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             id: 'ai_note_${DateTime.now().microsecondsSinceEpoch}_${i++}',
             pitch: pitch,
             startBeat: math.max(0.0, startBeat),
-            lengthBeats: math.max(0.0625, lengthBeats),
+            lengthBeats: exact ? lengthBeats : math.max(0.0625, lengthBeats),
             velocity: velocity.clamp(0.0, 1.0).toDouble(),
           ),
         );
@@ -72855,7 +72855,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       target,
       operation,
     );
-    var notes = _midiNotesFromActionData(data);
+    final exactNotes = _toActionBool(data['exact_notes'], fallback: false);
+    var notes = _midiNotesFromActionData(data, exact: exactNotes);
     if (notes.isEmpty) {
       notes = _fallbackMidiNotesFromProgression(data);
     }
@@ -72992,7 +72993,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    final exactNotes = _toActionBool(data['exact_notes'], fallback: false);
     if (!exactNotes &&
         (clipIndex == null ||
             clipIndex < 0 ||
@@ -73192,7 +73192,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           )
         : null;
 
-    List<MidiNote> nextNotes = notes.map((n) => n.copy()).toList();
+    List<MidiNote> nextNotes = exactNotes && operation == 'replace_notes' && !append
+        ? reconcileMidiReplacement(oldNotes, notes)
+        : copyMidiNotesForEditing(notes);
     if (append) {
       final explicitAppendStartBeat = _toActionDouble(
         data['append_start_beat'],

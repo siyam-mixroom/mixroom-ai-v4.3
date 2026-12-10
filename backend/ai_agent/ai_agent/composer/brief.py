@@ -14,6 +14,7 @@ from typing import Any
 from ..graphs.common import stable_id
 from .motifs import KINDS
 from .render import drum_lane_pitches
+from .source import replacement_limit
 from .theory import beats_per_bar, project_key
 
 ROLES = frozenset({"drums", "bass", "chords", "pad", "melody", "lead", "arp"})
@@ -105,7 +106,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
             playhead = project.get("playhead_beat", (snapshot.get("selection") or {}).get("playhead_beat"))
             start = playhead if isinstance(playhead, (int, float)) else 0
         start = max(0.0, float(start))
-    constraints: dict[str, Any] = {"max_notes": 512, **(args.get("constraints") or {})}
+    constraints: dict[str, Any] = {"max_notes": replacement_limit(manifest) if source else 512, **(args.get("constraints") or {})}
     if isinstance(instrument_id, str) and instrument_id:
         constraints["instrument_id"] = instrument_id
     brief: dict[str, Any] = {

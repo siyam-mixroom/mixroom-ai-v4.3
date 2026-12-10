@@ -114,7 +114,7 @@
           "properties": {
             "pitch_range": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 127 }, "minItems": 2, "maxItems": 2 },
             "avoid_pitch_classes": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 11 } },
-            "max_notes": { "type": "integer", "minimum": 1, "maximum": 512, "default": 512 },
+            "max_notes": { "type": "integer", "minimum": 1, "maximum": 2048, "default": 512 },
             "instrument_id": { "type": "string", "description": "Force a specific instrument." },
             "sample_only": { "type": "boolean" },
             "diatonic_only": { "type": "boolean" },
@@ -126,7 +126,7 @@
           "properties": {
             "clip_id": { "type": "string", "minLength": 1 },
             "length_beats": { "type": "number", "exclusiveMinimum": 0 },
-            "notes": { "type": "array", "maxItems": 256, "items": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } } }
+            "notes": { "type": "array", "maxItems": 2048, "items": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } } }
           }
         },
         "user_text": { "type": "string", "maxLength": 2000, "description": "The user's original wording, verbatim." },

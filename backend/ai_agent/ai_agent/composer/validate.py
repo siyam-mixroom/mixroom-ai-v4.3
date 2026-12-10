@@ -14,7 +14,7 @@ from .context import harmony_spans
 from .harmonic_fit import assess_harmony
 from .models import contract_problems
 from .render import render
-from .source import IncompleteSource, note_limit, parse_notes
+from .source import IncompleteSource, note_limit, parse_notes, replacement_limit
 from .theory import beats_per_bar, scale_classes
 
 _PITCHED = frozenset({"chords", "line", "arp"})
@@ -88,8 +88,7 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
         return Validation(False, ["Silent phrases can contain rests, but the editor requires a note to create or replace a clip."])
     constraints = brief.get("constraints") or {}
     limit = int(constraints.get("max_notes") or 512)
-    if brief["target"]["destination"].get("clip_id"):
-        limit = min(limit, note_limit(manifest))
+    limit = min(limit, replacement_limit(manifest) if brief["target"]["destination"].get("clip_id") else 512)
     if len(validated) > limit:
         errors.append(f"the part has {len(validated)} notes; the limit is {limit}")
     ranges = []
@@ -112,7 +111,7 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
     bars = max(1.0, _length(brief) / beats_per_bar(project["meter"]))
     per_bar = len(validated) / bars
     density = brief.get("density") or "med"
-    if enforce_style_heuristics and len(validated) > density_note_limit(brief):
+    if enforce_style_heuristics and len(validated) > max(density_note_limit(brief), len((brief.get("source") or {}).get("notes") or [])):
         errors.append(f"density {density} but the part has {per_bar:.1f} notes per bar")
     in_key = 1.0
     if pitched and constraints.get("diatonic_only") and not project.get("key_known", True):
@@ -147,12 +146,13 @@ def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[
                        manifest: dict[str, Any] | None = None, *, share_new_row: bool = False) -> list[dict[str, Any]]:
     length = _length(brief)
     payload = sorted(parse_notes(notes, length), key=lambda note: (note.start_beat, note.pitch))
-    limit = note_limit(manifest or {})
     clip_id = brief["target"]["destination"].get("clip_id")
     if clip_id:
+        limit = replacement_limit(manifest or {})
         if len(payload) > limit:
             raise ValueError(f"full-clip replacement supports at most {limit} notes")
         return [{"name": "midi.replace_notes", "args": {"clip_id": clip_id, "notes": [note.model_dump() for note in payload]}}]
+    limit = note_limit(manifest or {})
     segments = []
     start = 0.0
     while payload:

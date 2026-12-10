@@ -71,7 +71,7 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
                               "description": "Optional in-memory harmonic improvements for new parts, within n_candidates. Use only when the brief calls for refinement."},
         "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Optional reproducible generation seed."},
         "operation": {"type": "string", "enum": ["humanize", "variation", "harmonize", "reharmonize"],
-                      "description": "Humanize or vary a complete clip_id. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
+                      "description": "Use for deterministic transformations. For creative drum fills or variations throughout a clip, pass clip_id and describe the changes in brief. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
         "variation_kind": {"type": "string", "enum": list(KINDS),
                            "description": "Optional explicit motif change for variation. Choose a pitch-changing option only if requested."},
         "variation_amount": {"type": "integer", "minimum": -12, "maximum": 12,
@@ -106,7 +106,8 @@ _COMPOSE_DESCRIPTION = (
     "Have the composer write a musical part as MIDI: drums, bass, chords, pad, melody, lead or arp. It writes in the "
     "project key and meter, inside the instrument's range. With clip_id it rewrites that clip from its current notes "
     "(new rhythm, harmony, groove or register); without it, it writes a new clip on row_id or on a new row. Use it when "
-    "the part itself should change or exist. For exact notes you have decided yourself (fixing a few pitches, "
+    "the part itself should change or exist. For dense clip edits, use compose with clip_id even when the chat note "
+    "preview is truncated. Compose reads the full source. For exact notes you have decided yourself (fixing a few pitches, "
     "timing or velocities), midi_replace_notes writes them directly; midi_transpose shifts every note; the mix tools "
     "change how the part sounds without touching its notes. Writes MIDI clips only; for audio clips or library sounds, "
     "sample_place places sounds."

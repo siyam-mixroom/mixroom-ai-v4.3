@@ -68,6 +68,8 @@ def test_256_note_boundary_preserves_every_note_and_inserts_phrase_clips():
                 for command in expanded for note in command["args"]["notes"]]
     assert restored == notes(257)
     brief["target"]["destination"]["clip_id"] = "source"
+    assert len(insertion_commands(brief, spec, notes(257), manifest)[0]["args"]["notes"]) == 257
+    del manifest["limits"]["max_notes_per_replacement"]
     with pytest.raises(ValueError, match="full-clip replacement"):
         insertion_commands(brief, spec, notes(257), manifest)
 

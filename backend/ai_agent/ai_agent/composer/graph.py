@@ -29,7 +29,7 @@ from .prompt import human_prompt, system_prompt
 from .providers import MidiLlmProvider, ProviderError
 from .refine import align_bass_attack, reduce_strong_beat_tension
 from .rules_provider import RulesProvider
-from .source import IncompleteSource, note_limit
+from .source import IncompleteSource, replacement_limit
 from .source import source_notes as read_source_notes
 from .validate import Validation, insertion_commands, validate, validate_notes
 
@@ -102,7 +102,7 @@ async def realize_commands(
                 original = await read_source_notes(clip, read_notes)
             except IncompleteSource as exc:
                 return [], f"incomplete_source: {exc}. The original MIDI clip was preserved."
-            limit = note_limit(manifest)
+            limit = replacement_limit(manifest)
             if len(original) > limit:
                 return [], f"unsupported_replacement: the source has {len(original)} notes, above the {limit}-note full-replacement limit."
             source_notes = [note.model_dump() for note in original]
