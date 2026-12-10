@@ -272,3 +272,5 @@ Use the [AI agent local setup](../../backend/ai_agent/README.md) for the gateway
 
 
 The disposable native MIDI codec harness uses the installed Flutter SDK and the repository's JUCE plugin. The Android harness requires JDK 17 and an Android API 29 or newer target. The iOS harness uses the same pinned CocoaPods dependencies as the plugin. [MIDI verification](midi-production/IMPLEMENTATION_STATUS.md)
+
+A debug macOS editor connected to the loopback V4 gateway meters whole-song JUCE exports with the FFmpeg runtime bundled with Mixroom. The local backend enables this capability by default. Set `COMPOSER_WHOLE_SONG_PEAK_ENABLED=false` to disable it on the backend.

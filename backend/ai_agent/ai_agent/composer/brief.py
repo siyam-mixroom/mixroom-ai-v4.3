@@ -36,6 +36,13 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "composer_unavailable: compose can't write sample or fx parts; sample_place with query_library_search places library sounds."
     if role not in ROLES:
         return f"compose role must be one of {', '.join(sorted(ROLES))}"
+    if "hat_phrasing" in args:
+        phrase = args["hat_phrasing"]
+        if (not isinstance(phrase, dict) or role != "drums" or not args.get("clip_id")
+                or set(phrase) != {"interval_bars", "ending_fill"}
+                or type(phrase["interval_bars"]) is not int or not 1 <= phrase["interval_bars"] <= 32
+                or type(phrase["ending_fill"]) is not bool):
+            return "Hat phrasing needs an existing drum clip, a 1–32 bar interval, and an explicit ending-fill choice."
     bars = args.get("length_bars", 8)
     if isinstance(bars, float) and bars.is_integer():
         bars = int(bars)

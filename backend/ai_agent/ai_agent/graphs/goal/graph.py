@@ -55,6 +55,7 @@ from .mix import (
     MAX_MASTER_PASSES,
     MAX_MIX_PASSES,
     background_gain_stage,
+    background_limiter_stage,
     judge,
     level_commands,
     loudness_delta_db,
@@ -1167,6 +1168,9 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
             if (not faders or not revision or revision != ctx.meta.get("goal_verified_revision")
                     or not ctx.payload.get("ask_via_agent") or "row.adjust_gain_db" not in ctx.manifest["commands"]
                     or not supports_whole_song_peak(ctx.manifest)):
+                log.info("goal.background_stage_unavailable", owned_rows=len(state.get("created_rows") or []),
+                         eligible_faders=len(faders), current_revision=bool(revision and revision == ctx.meta.get("goal_verified_revision")),
+                         render_supported=supports_whole_song_peak(ctx.manifest))
                 break
             # Always leave time for an independent final render, trial and readback.
             deadline = ctx.meta.get("production_deadline", 0.) - 3 * get_settings().composer_whole_song_render_seconds
@@ -1176,7 +1180,9 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
                 wave = await render_whole_song_peak(ctx.bridge, revision, None, deadline=deadline)
             except (TimeoutError, BridgeError):
                 break
-            commands = background_gain_stage(wave, faders, revision=revision, end=verification["end_beat"],
+            commands = background_limiter_stage(wave, faders, revision=revision, end=verification["end_beat"],
+                                                targets=plan["mix"]["targets"], manifest=ctx.manifest)
+            commands = commands or background_gain_stage(wave, faders, revision=revision, end=verification["end_beat"],
                                              targets=plan["mix"]["targets"])
         elif scoped and index > 0:
             direct = direct_song_plan(plan)
@@ -1272,7 +1278,10 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
                     "hold_cleanup": True, "audio_verification": {**report, "pending_native_peak": result}}
         if result["decision"] == "already_meets_ceiling":
             peak = original["loudness"]["true_peak_dbtp"]
-            return {"review": f"{_done_lead(plan, state)} The whole master measured {peak:.1f} dBTP.", "audio_verification": report}
+            level_text = f"{peak:.1f} dBTP"
+            if "target_lufs" in report:
+                level_text += f" and {report['integrated_lufs']:.1f} LUFS (target {report['target_lufs']:g} LUFS)"
+            return {"review": f"{_done_lead(plan, state)} The whole master measured {level_text}.", "audio_verification": report}
         return {"error": "The arrangement is saved. No isolated master gain candidate passed verification.",
                 "hold_cleanup": True, "audio_verification": report}
     if "analysis.peak_trial" in set(ctx.manifest.get("queries") or []) and end:

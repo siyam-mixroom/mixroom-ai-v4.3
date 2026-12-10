@@ -107,3 +107,5 @@ The [PRO-128 companion](pro128_daw_pet.md) uses macOS system TTS and the system
 output device. An unavailable voice keeps the reply visible and exposes a
 voice-unavailable hint. Windows/Linux provide the visual companion with the
 voice setting unavailable. Mobile surfaces keep their existing layout.
+
+Whole-song V4 metering is supported in the local macOS debug editor for eligible projects up to two minutes. Playback, recording, unsupported effects or a changing revision can make a render unavailable.

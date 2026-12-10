@@ -1184,6 +1184,7 @@ def truncated_reads(messages: list[BaseMessage]) -> set[str]:
 async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[dict[str, Any]], rounds: int, said: str,
                          truncated: set[str] | None = None) -> dict[str, Any]:
     from ...composer.brief import find_clip
+    from ...composer.drum_edit import hat_interval
     from ...composer.graph import realize_commands
     from ...composer.source import IncompleteSource, note_limit, replacement_limit, source_notes
 
@@ -1229,9 +1230,9 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
         if len(original) > replacement_limit(ctx.manifest):
             return {"error": {"ok": False, "applied": False, "code": "unsupported_replacement",
                               "message": "The original clip exceeds the editor's full-replacement note limit."}}
-        if len(original) > note_limit(ctx.manifest):
+        if len(original) > note_limit(ctx.manifest) or hat_interval(str(ctx.payload.get("text") or "")) is not None:
             return {"error": {"ok": False, "applied": False, "code": "use_source_composer",
-                              "message": "For this dense clip, call compose with the same clip_id and the requested edit. "
+                              "message": "For this scoped clip edit, call compose with the same clip_id and the requested edit. "
                                          "The composer reads the full source and applies one in-place replacement."}}
     if any(command["name"] in COMPOSE_NAMES for command in commands):
         if not full.get("state_digest"):

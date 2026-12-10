@@ -22,6 +22,7 @@ from ..observability.logging import get_logger
 from .brief import build_brief, compose_problem, find_clip
 from .context import brief_length, build_context, harmony_problem, harmony_spans, resolve_references
 from .direct_midi import DraftResult, generate_direct_midi
+from .drum_edit import hat_interval, phrase_hats, requested_ending_fill
 from .evaluate import comparable_preferences, evaluate
 from .models import Candidate, MidiNote, MidiTrack, contract_problems
 from .patterns import retrieve_patterns
@@ -113,6 +114,24 @@ async def realize_commands(
         if problems := contract_problems("CompositionBrief", brief):
             return [], f"I couldn't use that composition brief. {problems[0]}"
         constraints = brief["constraints"]
+        interval = hat_interval(user_text) if source_notes and brief["role"] == "drums" else None
+        phrasing = args.get("hat_phrasing") or {}
+        if interval is None:
+            interval = phrasing.get("interval_bars")
+        if interval is not None and source_notes:
+            fill = requested_ending_fill(user_text, phrasing.get("ending_fill", False))
+            if constraints.get("preserve_pitch_sequence") and fill:
+                return [], "Adding a fill would change the exact pitch sequence."
+            instrument = next((item for item in manifest.get("instruments", [])
+                               if item["instrument_id"] == constraints.get("instrument_id")), None)
+            try:
+                notes, changes = phrase_hats(brief, instrument, source_notes, interval, fill)
+                expanded.extend(insertion_commands(brief, {}, notes, manifest))
+            except ValueError as exc:
+                return [], f"I couldn't apply the requested drum edit. {exc}"
+            if evidence is not None:
+                evidence.append({"provider": "scoped_drum_edit", "clip_id": args["clip_id"], **changes})
+            continue
         if constraints.get("preserve_pitch_sequence") and (not direct_midi or not source_notes):
             return [], "Keeping the exact pitch sequence requires a Direct MIDI rewrite of an existing MIDI clip."
         if constraints.get("exact_harmony") and (not direct_midi or not brief.get("harmony") or brief["role"] == "drums"):

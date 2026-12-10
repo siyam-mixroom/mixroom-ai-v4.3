@@ -814,3 +814,5 @@ V3 MIDI transaction coverage also exercises the prepared executor used by V4. Co
 The V4 MIDI refinement adapter supplies an audition-grant check to the existing prepared executor. It runs immediately before the undoable note replacement. Ordinary V3 actions enter that executor without an audition grant. [V4 transaction contract](0004-unified-agent-runtime.md)
 
 The V4 adapter opts into deferred mix materialization inside the editor transaction so playable MIDI can supply native signal evidence. V3 callers continue to use imported-audio eligibility. See the [production reliability report](../composer_v2/PRODUCTION_RELIABILITY.md).
+
+The local V4 mastering flow calls the shared `effect.ensure_configured` row command with catalog parameter IDs and normalized values. The V3 preparer owns validation and the normal editor transaction applies each batch.

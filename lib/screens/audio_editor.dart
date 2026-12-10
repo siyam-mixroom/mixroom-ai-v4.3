@@ -213,6 +213,7 @@ import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/ai_agent/ai_agent_waveform_evaluator.dart';
+import 'package:mixroom/ai_agent/ai_agent_master_meter.dart';
 import 'package:mixroom/ai_agent/ai_agent_midi_render_state.dart';
 import 'package:mixroom/ai_agent/ai_agent_midi_preview.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
@@ -84115,13 +84116,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<MidiNote>? notes,
     double? masterGainOverride,
     bool bindProtectedContent = false,
+    bool allowProductionLimiter = false,
   }) async {
     final processing = [
       ..._masterEffectSnapshot.effects,
       for (final row in _rowEffectSnapshotsByRowId.values) ...row.effects,
       for (final group in _trackGroups) ...group.effects,
     ];
-    if (processing.any((effect) => !{'EQ 3-Band', 'Gain'}.contains(effect.effectId))) {
+    if (processing.any((effect) => !{'EQ 3-Band', 'Gain', if (allowProductionLimiter) 'Limiter'}.contains(effect.effectId))) {
       throw const AiAgentQueryException('Deterministic MIDI comparison supports native Gain and EQ 3-Band processing.', code: 'unsupported_midi_profile');
     }
     final before = _freshAiV3StateFingerprint();
@@ -87236,6 +87238,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     };
     final answer = aiAgentQueryResult(data, name, args);
     if (name == 'project.snapshot' && answer is Map && answer['clips'] is List) {
+      for (final row in (answer['rows'] as List).whereType<Map>()) {
+        final index = _rowIndexForId(row['row_id'] as int);
+        if (index >= 0) {
+          row['has_user_automation'] = _automationTargetIdsForRowSync(index)
+              .any((target) => _hasUserAutomationDataForTarget(index, target));
+        }
+      }
       for (final item in (answer['clips'] as List).whereType<Map>()) {
         final index = _clipIndexForPersistentId(item['clip_id']?.toString() ?? '');
         if (index < 0 || item['kind'] != 'midi') continue;

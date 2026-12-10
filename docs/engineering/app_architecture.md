@@ -777,3 +777,5 @@ visible assistant replies. Optional macOS system speech lives in
 MainFlutterWindow; UI observation preserves the existing AI execution boundary.
 
 V4 passes mixing goals through the existing editor transaction and evaluates playable MIDI at execution time. The worker verifies production against the editor's receipts and revision-bound audio. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
+
+The regular local macOS V4 editor owns full-song rendering and loudness measurement. The backend receives scoped measurements and checks the approved targets. Temporary WAVs stay on the device.
