@@ -22,7 +22,8 @@ async def test_scoped_drum_variation_never_touches_other_notes(structured):
     evidence = []
     commands, error = await realize_commands([{"name": "compose", "args": args}],
         snapshot={"project": {}, "rows": [{"row_id": 2, "instrument_id": "drumkit"}], "clips": [clip]},
-        manifest={"instruments": [{"instrument_id": "drumkit", "name": "Acoustic Drums"}],
+        manifest={"instruments": [{"instrument_id": "drumkit", "name": "GM Drum Kit", "note_names": {
+            "36": "Kick", "38": "Snare", "42": "Closed Hi-Hat", "46": "Open Hi-Hat", "49": "Crash", "45": "Tom"}}],
                   "limits": {"max_notes_per_replacement": 2048}},
         user_text="Varia los acentos." if structured else REQUEST, digest="r", run_id="drums",
         read_notes=source, evidence=evidence)
@@ -82,10 +83,11 @@ def test_explicit_request_to_omit_fill_wins_over_tool_arguments():
 
 
 async def test_device_catalog_search_keeps_every_sound_selectable():
+    import json
+
     from ai_agent.contracts import get_contracts
     from ai_agent.graphs.agent.readers import conversation_tools
     from ai_agent.graphs.agent.snapshot import instrument_catalog_text
-    import json
 
     instruments = [{"name": f"GM Piano {i}", "instrument_id": f"gm-bank-{i}"} for i in range(128)]
     manifest = {"instruments": instruments}

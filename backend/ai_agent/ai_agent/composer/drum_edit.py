@@ -64,7 +64,7 @@ def phrase_hats(brief: dict[str, Any], instrument: dict[str, Any] | None, notes:
             changed += hit["velocity"] != old
     added = 0
     if ending_fill:
-        toms = [lanes[k] for k in ("tom_hi", "tom_mid", "tom_lo") if k in lanes and lanes[k] not in protected | hats]
+        toms = [lanes[k] for k in ("tom_hi", "tom_mid", "tom_lo", "tom") if k in lanes and lanes[k] not in protected | hats]
         if not toms:
             raise ValueError("The selected kit has no mapped tom for a fill that preserves kick and snare.")
         step = min(1., bar, length) / 4
