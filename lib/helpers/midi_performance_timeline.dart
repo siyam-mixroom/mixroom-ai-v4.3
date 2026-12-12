@@ -2,7 +2,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:mixroom/helpers/midi_performance.dart';
+import 'package:mixroom/helpers/midi_performance_channel.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
+import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/models/models.dart';
 
 /// A single-channel edition of an archived General MIDI performance.
@@ -16,7 +18,7 @@ Uint8List? buildMidiPerformanceTimelineSource({
   Duration? clipExportDuration,
   bool realtime = false,
 }) {
-  const rate = 48000;
+  const rate = midiPerformanceFrameRate;
   final maxFrames = (realtime ? 30 * 60 : 120) * rate;
   final exportFrames = clipExportDuration == null
       ? null
@@ -37,130 +39,85 @@ Uint8List? buildMidiPerformanceTimelineSource({
     return null;
   }
   final channel = binding.channel - 1;
-  final framesPerBeat = rate * 60 / sourceTempoBpm;
-  final events = <({int frame, int priority, int order, List<int> bytes})>[];
-  void add(int frame, int priority, List<int> bytes) {
-    events.add((
-      frame: frame,
-      priority: priority,
-      order: events.length,
-      bytes: bytes,
-    ));
-  }
-
-  int sourceFrame(int tick) =>
+  final lastSourceFrame =
       (source.secondsAtTick(
-                tick,
+                source.endTick,
                 projectBpm: archive.keepFileTiming ? null : sourceTempoBpm,
               ) *
               rate)
           .round();
-
-  final lastSourceFrame = sourceFrame(source.endTick);
-  if (exportFrames == null && lastSourceFrame > maxFrames) return null;
-  var lastFrame = exportFrames ?? lastSourceFrame;
-  var volumeNeutralized = false;
-  var panNeutralized = false;
-  for (final event in source.events) {
-    final kind = event.status & 0xf0;
-    if (kind != 0xf0 && (event.status & 15) != channel) continue;
-    if (kind == 0x80 || kind == 0x90) continue;
-    final frame = sourceFrame(event.tick);
-    if (exportFrames != null && frame >= exportFrames) break;
-    if (kind == 0xf0) {
-      add(frame, 1, [0xf0, 5, 0x7e, 0x7f, 9, 1, 0xf7]);
-      volumeNeutralized = false;
-      panNeutralized = false;
-      continue;
-    }
-    switch (kind) {
-      case 0xb0:
-        if (!_supportedControl(event)) return null;
-        var value = event.data2;
-        if (exportFrames == null && event.data1 == 7 && binding.rowOwnsVolume) {
-          if (volumeNeutralized) continue;
-          volumeNeutralized = true;
-          value = 127;
-        } else if (exportFrames == null &&
-            event.data1 == 10 &&
-            binding.rowOwnsPan) {
-          if (panNeutralized) continue;
-          panNeutralized = true;
-          value = 64;
-        }
-        add(frame, 1, [event.status, event.data1, value]);
-      case 0xc0:
-        add(frame, 1, [event.status, event.data1]);
-      case 0xe0:
-        add(frame, 1, [event.status, event.data1, event.data2]);
-      default:
-        return null;
-    }
+  if (exportFrames == null &&
+      (lastSourceFrame > maxFrames ||
+          notes.any(
+            (note) =>
+                (note.startBeat + note.lengthBeats) *
+                    rate *
+                    60 /
+                    sourceTempoBpm >=
+                maxFrames + .5,
+          ))) {
+    return null;
   }
 
-  // The editable notes own key, onset, duration and velocity. The source channel
-  // owns controller state. Off edges precede on edges where two notes touch.
-  final orderedNotes = notes.indexed.toList()
-    ..sort((a, b) {
-      final onset = a.$2.startBeat.compareTo(b.$2.startBeat);
-      return onset == 0 ? a.$1.compareTo(b.$1) : onset;
-    });
-  final previousEnds = <int, int>{};
-  for (final (_, note) in orderedNotes) {
-    if (!note.startBeat.isFinite ||
-        !note.lengthBeats.isFinite ||
-        !note.velocity.isFinite ||
-        note.startBeat < 0 ||
-        note.lengthBeats <= 0 ||
-        note.pitch < 0 ||
-        note.pitch > 127) {
-      return null;
-    }
-    final velocity = (note.velocity.clamp(0.0, 1.0) * 127).round();
-    if (velocity == 0) continue;
-    final start = (note.startBeat * framesPerBeat).round();
-    if (exportFrames != null && start >= exportFrames) continue;
-    var end = math.max(
-      start + 1,
-      ((note.startBeat + note.lengthBeats) * framesPerBeat).round(),
+  final List<MidiLaneEvent> events;
+  try {
+    events = collectMidiLaneEvents(
+      archive: archive,
+      binding: binding,
+      notes: notes,
+      noteBpm: sourceTempoBpm,
+      endFrame: exportFrames ?? maxFrames + 1,
+      useRowMix: exportFrames == null,
     );
-    if (exportFrames != null) end = math.min(end, exportFrames);
-    if (end > maxFrames) return null;
-    // MIDI 1.0 releases the oldest outstanding note of a key on this lane.
-    // A nested edit would release a different note from the one in the editor.
-    if ((previousEnds[note.pitch] ?? 0) > end) return null;
-    previousEnds[note.pitch] = end;
-    add(start, 2, [0x90 | channel, note.pitch, velocity]);
-    add(end, 0, [0x80 | channel, note.pitch, 0]);
-    lastFrame = math.max(lastFrame, end);
+  } on MidiFileException {
+    return null;
   }
+
+  var lastFrame = math.max(lastSourceFrame, events.lastOrNull?.frame ?? 0);
   if (exportFrames != null) {
-    if (!events.any((event) => event.bytes[0] == (0x90 | channel))) return null;
-    // A note can still be held by the source pedal at the clip boundary.
-    add(exportFrames, 3, [0xb0 | channel, 120, 0]);
+    if (!events.any((event) => event.status == 0x90)) return null;
+    lastFrame = exportFrames;
+    events.add((frame: exportFrames, status: 0xb0, data1: 120, data2: 0));
   }
   // The SMF also contains the tempo and end-of-track events.
   if (events.length > MidiPerformance.maxEvents - 2 || lastFrame <= 0) {
     return null;
   }
-  events.sort((a, b) {
-    final time = a.frame.compareTo(b.frame);
-    if (time != 0) return time;
-    final priority = a.priority.compareTo(b.priority);
-    return priority == 0 ? a.order.compareTo(b.order) : priority;
-  });
 
+  return _encodeSchedule(events, channel, lastFrame, realtime);
+}
+
+/// Generated clips store the patch in their instrument ID. Use the same frame
+/// clock, note ownership and native schedule format as the import renderer.
+Uint8List? buildComposerGmSchedule(List<MidiNote> notes, double bpm, int program, bool drums) {
+  if (!bpm.isFinite || bpm <= 0 || program < 0 || program > 127) return null;
+  const maxFrames = 30 * 60 * midiPerformanceFrameRate;
+  if (notes.length > (MidiPerformance.maxEvents - 3) ~/ 2 ||
+      notes.any((n) => !n.startBeat.isFinite || !n.lengthBeats.isFinite ||
+          (n.startBeat + n.lengthBeats) * 60 / bpm * midiPerformanceFrameRate > maxFrames)) {
+    return null;
+  }
+  final events = collectMidiLaneEvents(archive: null, binding: null, notes: notes,
+      noteBpm: bpm, endFrame: maxFrames + 1)
+    ..removeWhere((event) => event.status == 0xc0)
+    ..insert(0, (frame: 0, status: 0xc0, data1: program, data2: 0));
+  return _encodeSchedule(events, drums ? 9 : 0, math.max(1, events.last.frame), true);
+}
+
+Uint8List? _encodeSchedule(List<MidiLaneEvent> events, int channel, int lastFrame, bool realtime) {
+  const rate = midiPerformanceFrameRate;
   final track = BytesBuilder(copy: false)
     ..add([0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20]); // 500,000 µs per quarter.
   final keysDown = <int>{};
   var previousFrame = 0;
   for (final event in events) {
-    final kind = event.bytes[0] & 0xf0;
-    if (!realtime && kind == 0x90 && !keysDown.add(event.bytes[1])) return null;
-    if (kind == 0x80) keysDown.remove(event.bytes[1]);
+    if (!realtime && event.status == 0x90 && !keysDown.add(event.data1)) {
+      return null;
+    }
+    if (event.status == 0x80) keysDown.remove(event.data1);
 
     _writeVariableLength(track, event.frame - previousFrame);
-    track.add(event.bytes);
+    track.add(encodeMidiLaneEvent(event, channel));
     previousFrame = event.frame;
   }
   _writeVariableLength(track, lastFrame - previousFrame);
@@ -177,27 +134,6 @@ Uint8List? buildMidiPerformanceTimelineSource({
         ..add(track.takeBytes()))
       .takeBytes();
 }
-
-bool _supportedControl(MidiPerformanceEvent event) => switch (event.data1) {
-  0 || 32 => event.data2 == 0,
-  1 ||
-  6 ||
-  7 ||
-  10 ||
-  11 ||
-  33 ||
-  38 ||
-  39 ||
-  42 ||
-  43 ||
-  64 ||
-  100 ||
-  101 ||
-  120 ||
-  121 ||
-  123 => true,
-  _ => false,
-};
 
 void _writeVariableLength(BytesBuilder output, int value) {
   final bytes = [value & 127];

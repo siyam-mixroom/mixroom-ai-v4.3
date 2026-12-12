@@ -119,7 +119,9 @@ class _MidiTestPicker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
-    expect(allowedExtensions, midiFileExtensions);
+    if (!listEquals(allowedExtensions, midiFileExtensions)) {
+      throw StateError('The import picker must use the MIDI extensions.');
+    }
     final path = input;
     if (path == null) return null;
     return FilePickerResult([
@@ -141,7 +143,9 @@ class _MidiTestPicker extends FilePicker {
     Uint8List? bytes,
     bool lockParentWindow = false,
   }) async {
-    expect(allowedExtensions, midiFileExtensions);
+    if (!listEquals(allowedExtensions, midiFileExtensions)) {
+      throw StateError('The export picker must use the MIDI extensions.');
+    }
     return output;
   }
 }
@@ -170,6 +174,7 @@ void main() {
     'MIXROOM_TEST_GM_EXPECT_FALLBACK',
   );
   const privateMidi = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_MIDI');
+  const privateWav = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_WAV');
   const testPerformance = bool.fromEnvironment(
     'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
   );
@@ -189,6 +194,18 @@ void main() {
     final reference = fixtureName == 'reference_import';
     final sourceClock = fixtureName == 'performance_source_clock';
     final privateSource = fixtureName == 'private_general_midi';
+    Future<void> keepPrivateWav(File wav) async {
+      if (privateSource && privateWav.isNotEmpty) {
+        expect(await File(privateWav).exists(), isFalse);
+        await wav.copy(privateWav);
+      }
+    }
+
+    final selectGeneralMidi =
+        testPerformance &&
+        (sourceClock ||
+            privateSource ||
+            fixtureName == 'mixed_small_selected_row');
     testWidgets(
       reference
           ? 'import as AI reference stages the selected MIDI and sends nothing'
@@ -464,26 +481,28 @@ void main() {
                 );
 
                 final stems = <Digest>{};
-                for (final id in prepared.values) {
-                  final stem = File(
-                    p.join(directory.path, 'editor-stem-$id.wav'),
+                final stemLengths = <int>{};
+                final stemDirectory = await directory.createTemp(
+                  'editor-stems-',
+                );
+                try {
+                  final rendered = await controller.midiFixture(
+                    'write_mac_wav_stems_for_verification',
+                    path: stemDirectory.path,
                   );
-                  expect(
-                    await JuceAudioEngine.exportMix(
-                      stem.path,
-                      sampleRate: 48000,
-                      wavBitDepth: 24,
-                      wavDithering: false,
-                      clipSnapshotJson: controller.audioExportClipSnapshot(),
-                      audibleClipIds: [id],
-                    ),
-                    stem.path,
-                  );
-                  final samples = await stem.readAsBytes();
-                  expect(_wavHasSignal(samples), isTrue);
-                  stems.add(sha256.convert(samples));
+                  final paths = (rendered?['files'] as List).cast<String>();
+                  expect(paths, hasLength(prepared.length));
+                  for (final stemPath in paths) {
+                    final samples = await File(stemPath).readAsBytes();
+                    expect(_wavHasSignal(samples), isTrue);
+                    stems.add(sha256.convert(samples));
+                    stemLengths.add(samples.length);
+                  }
+                } finally {
+                  await stemDirectory.delete(recursive: true);
                 }
                 expect(stems, hasLength(prepared.length));
+                expect(stemLengths, hasLength(1));
 
                 await JuceAudioEngine.setMasterMeterEnabled(true);
                 try {
@@ -538,6 +557,7 @@ void main() {
             );
             final output = await wav.readAsBytes();
             expect(_wavHasSignal(output), isTrue);
+            await keepPrivateWav(wav);
             debugPrint(
               'General MIDI editor exported its mix and saved the archive.',
             );
@@ -749,6 +769,19 @@ void main() {
           await tester.tap(timing);
           await tester.pump();
         }
+        if (testPerformance) {
+          final generalMidi = find.widgetWithText(
+            CheckboxListTile,
+            'Use General MIDI instruments',
+          );
+          await tester.ensureVisible(generalMidi);
+          expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
+          if (selectGeneralMidi) {
+            await tester.tap(generalMidi);
+            await tester.pump();
+            expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+          }
+        }
         if (privateSource) {
           final source = await readStandardMidiFile(input.path);
           expect(source.parts, hasLength(7));
@@ -797,6 +830,7 @@ void main() {
           );
           expect(rendered, wav.path);
           expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          await keepPrivateWav(wav);
           debugPrint('Exported the full private timeline to a WAV.');
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(() => controller.waitForEditorShutdown());
@@ -820,7 +854,7 @@ void main() {
         expect((imported['clips'] as List).take(existing.length), existing);
         final bpm = baseline['tempo_bpm'] as num;
         final expectedOffset = 4 * 60000 / bpm;
-        final source = testPerformance
+        final source = selectGeneralMidi
             ? await readStandardMidiFile(input.path, includePerformance: true)
             : null;
         final performance = source?.performance;
@@ -899,7 +933,7 @@ void main() {
           }
         }
 
-        if (testTimeline && expectFallback) {
+        if (testTimeline && expectFallback && selectGeneralMidi) {
           expect(imported['prepared_midi_clips'], isEmpty);
           await waitForSave(
             (state) => state[MidiPerformanceImport.projectKey] is List,
@@ -1072,10 +1106,19 @@ void main() {
           final midi = File(p.join(directory.path, 'edited-performance.mid'));
           picker.output = midi.path;
           await tester.tap(sourceControls.hitTestable().last);
-          await _waitFor(
-            tester,
-            () => midi.existsSync() && midi.lengthSync() > 14,
+          final exportErrors = find.textContaining(
+            RegExp(
+              'Could not save the MIDI file|cannot be reproduced|'
+              'unsupported for edited performance|overlap|selection exceeds|'
+              'MIDI export has too many|MIDI performance is unavailable',
+            ),
           );
+          await _waitFor(tester, () {
+            for (final message in tester.widgetList<Text>(exportErrors)) {
+              fail('The clip export reported: ${message.data}');
+            }
+            return midi.existsSync() && midi.lengthSync() > 14;
+          });
           final exported = await readStandardMidiFile(
             midi.path,
             includePerformance: true,
@@ -1175,14 +1218,14 @@ void main() {
           return;
         }
 
-        final initialSave = testPerformance
+        final initialSave = selectGeneralMidi
             ? await waitForSave(
                 (state) => state[MidiPerformanceImport.projectKey] is List,
               )
             : null;
         await controller.undo();
         expect(controller.snapshot()['clips'], existing);
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           await waitForSave(
             (state) => !state.containsKey(MidiPerformanceImport.projectKey),
           );
@@ -1196,7 +1239,7 @@ void main() {
               existing.length + parts.length,
         );
         final archived = saved[MidiPerformanceImport.projectKey];
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           expect(archived, initialSave![MidiPerformanceImport.projectKey]);
           final stored = MidiPerformanceImport.tryRead(
             (archived as List).single,
@@ -1247,7 +1290,7 @@ void main() {
           existing.length + parts.length,
         );
 
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           await reopened.undo();
           expect(reopened.snapshot()['clips'], existing);
           await waitForSave(

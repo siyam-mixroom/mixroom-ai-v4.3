@@ -41,10 +41,13 @@ extension on _AudioEditorScreenState2 {
       );
     }
     final currentGain = rowGainUiToDb(_masterGain);
+    final production = args['purpose'] == 'production_loudness';
     if (gain is num &&
-        (gain < -60 || gain > currentGain || currentGain - gain > .901)) {
+        (gain < -60 || gain > 6 || (production
+            ? (gain - currentGain).abs() > 6.001
+            : gain > currentGain || currentGain - gain > .901))) {
       throw const AiAgentQueryException(
-        'The candidate exceeds the small trim limit.',
+        'The candidate exceeds the permitted master gain range.',
         code: 'unsupported_whole_song_profile',
       );
     }

@@ -25,6 +25,8 @@ Assistant delivery and journaling run in Flutter. The editor uses the existing J
 
 Mac debug assistant analysis requests an exact bounded PCM window through `exportMix`. The optional isolated fader request changes a copy of the row in the export snapshot. The offline graph has its own FX clock and uses captured built-in state. Hosted plugins, missing assets and active playback prevent an isolated fader trial. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
 
+The native Composer listening fixture loads each accepted MIDI take into a disposable editor project and renders the exact clip snapshot through JUCE. The renderer uses the same presets, tempo and row gain within each pair. [Direct MIDI listening acceptance](composer_v2/DIRECT_MIDI_COMPOSER.md)
+
 - Dart API: `juce_audio_engine/lib/juce_audio_engine.dart`
 - Platform interface: `juce_audio_engine/lib/juce_audio_engine_platform_interface.dart`
 - Method channel implementation: `juce_audio_engine/lib/juce_audio_engine_method_channel.dart`

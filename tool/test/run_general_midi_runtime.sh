@@ -31,4 +31,4 @@ fi
   "$modules/juce_audio_basics/juce_audio_basics.cpp" \
   "$modules/juce_audio_formats/juce_audio_formats.cpp" \
   "${link[@]}" -o "$scratch/runtime-test"
-"$scratch/runtime-test" "$bank"
+"$scratch/runtime-test" "$bank" "${@:2}"

@@ -73,6 +73,7 @@ const List<String> aiAgentQueries = <String>[
   'analysis.roles',
   'analysis.rows',
   'clip.notes',
+  'clip.reference_notes',
   'effects.catalog',
   'instruments.catalog',
   'library.search',
