@@ -92,7 +92,7 @@ void main() {
     expect(followUp, contains('_aiAgentSession?.steer(text)'));
     expect(
       followUp,
-      contains('_queueAiAgentFollowUp(text, midiReference: midiReference)'),
+      contains('_queueAiAgentFollowUp(text)'),
     );
   });
 
