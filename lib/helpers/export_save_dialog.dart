@@ -8,8 +8,9 @@ import 'package:path/path.dart' as p;
 
 class ExportSaveDialog {
   const ExportSaveDialog._();
-  static const MethodChannel _savedExportsChannel =
-      MethodChannel('mixroom/saved_exports');
+  static const MethodChannel _savedExportsChannel = MethodChannel(
+    'mixroom/saved_exports',
+  );
 
   static String buildSuggestedFileName({
     required String baseName,
@@ -76,10 +77,17 @@ class ExportSaveDialog {
       return savedPath;
     }
 
+    final extension = _resolveExpectedExtension(
+      suggestedFileName: suggestedFileName,
+      sourceFilePath: sourceFilePath,
+    );
+    final useMacFileType = Platform.isMacOS && extension.isNotEmpty;
     final savePath = await FilePicker.platform.saveFile(
       dialogTitle: desktopDialogTitle ?? 'Save export',
       fileName: suggestedFileName,
       lockParentWindow: true,
+      type: useMacFileType ? FileType.custom : FileType.any,
+      allowedExtensions: useMacFileType ? [extension] : null,
     );
     if (savePath == null || savePath.isEmpty) {
       return null;

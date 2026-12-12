@@ -82,6 +82,9 @@ Future<void> runGeneralMidiForegroundSoak(
   required String midiPath,
   required IOSink evidence,
   required Duration duration,
+  bool ordinaryOnly = false,
+  int? requestedBufferFrames,
+  int? expectedGmLanes,
 }) async {
   void emit(Map<String, Object?> data) => evidence.writeln(jsonEncode(data));
 
@@ -89,12 +92,51 @@ Future<void> runGeneralMidiForegroundSoak(
     () => editor.isAttached && editor.snapshot()['project_ready'] == true,
   );
   _require((editor.snapshot()['clips'] as List).isEmpty, 'Use a fresh project');
-  await editor.midiFixture('import_midi_for_verification', path: midiPath);
+  if (requestedBufferFrames != null) {
+    var device = await _engine.invokeMapMethod<String, Object?>(
+      'getEngineDiagnostics',
+    );
+    if (device?['bufferSize'] != requestedBufferFrames) {
+      await editor.midiFixture(
+        'configure_mac_midi_fixture_buffer',
+        path: requestedBufferFrames.toString(),
+      );
+      device = await _engine.invokeMapMethod<String, Object?>(
+        'getEngineDiagnostics',
+      );
+    }
+    if (device?['bufferSize'] != requestedBufferFrames) {
+      emit({
+        'event': 'unsupportedBuffer',
+        'requested': requestedBufferFrames,
+        'actual': device?['bufferSize'],
+        'outputDeviceName': device?['outputDeviceName'],
+      });
+      throw StateError('The requested audio buffer could not be applied');
+    }
+  }
+  final importTime = Stopwatch()..start();
+  await editor.midiFixture(
+    ordinaryOnly
+        ? 'import_ordinary_midi_for_verification'
+        : 'import_midi_for_verification',
+    path: midiPath,
+  );
+  importTime.stop();
   final snapshot = editor.snapshot();
   final gm = snapshot['realtime_midi_clips'] as Map<String, int>;
-  _require(gm.length >= 4, 'Expected at least four live GM lanes');
+  _require(
+    ordinaryOnly
+        ? gm.isEmpty
+        : expectedGmLanes == null
+        ? gm.length >= 4
+        : gm.length == expectedGmLanes,
+    'Unexpected GM lane count: ${gm.length}',
+  );
   final clips = (snapshot['clips'] as List).cast<Map<String, dynamic>>();
-  final clip = clips.firstWhere((item) => gm.containsKey(item['clip_id']));
+  final clip = ordinaryOnly
+      ? clips.first
+      : clips.firstWhere((item) => gm.containsKey(item['clip_id']));
   final id = clip['clip_id'] as String;
   final row = clip['row_index'] as int;
   final pitch = (clip['midi_notes'] as List).first['pitch'] as int;
@@ -102,44 +144,23 @@ Future<void> runGeneralMidiForegroundSoak(
       .where((item) => gm.containsKey(item['clip_id']))
       .map((item) => item['row_index'] as int)
       .toSet();
-  final ordinaryClip = gm.values.reduce(math.max) + 1;
-
-  final ordinary = await JuceAudioEngine.addRow('QA Basic Synth');
-  final ordinaryIndex = (await JuceAudioEngine.getRows()).indexWhere(
-    (item) => item['rowId'] == ordinary,
-  );
-  _require(ordinary >= 0 && ordinaryIndex >= 0, 'Missing ordinary synth row');
-  _require(
-    await JuceAudioEngine.loadMidiClip(
-      ordinaryClip,
-      ordinary,
-      instrumentId: 'mixroom.basic_synth',
-      instrumentName: 'Basic Synth',
-      notes: [
-        for (var i = 0; i < 32; i++)
-          {
-            'id': i,
-            'pitch': 43 + i % 4,
-            'startBeat': i * .5,
-            'lengthBeats': .4,
-            'velocity': .33,
-          },
-      ],
-      params: {},
-      sourceTempoBpm: 120,
-      lengthSec: 8,
-    ),
-    'Failed to start ordinary synth',
-  );
+  final ordinary = await editor.midiFixture('add_mac_midi_fixture_synth');
+  final ordinaryIndex = ordinary?['row'] as int?;
+  _require(ordinaryIndex != null, 'Missing ordinary synth row');
   _require(await JuceAudioEngine.insertTrackEffect(row, 'EQ 3-Band'), 'Row EQ');
   _require(
-    await JuceAudioEngine.insertTrackEffect(ordinaryIndex, 'Compressor'),
+    await JuceAudioEngine.insertTrackEffect(ordinaryIndex!, 'Compressor'),
     'Row compressor',
   );
   _require(
     await JuceAudioEngine.insertMasterEffect('Limiter'),
     'Master limiter',
   );
+  await JuceAudioEngine.setTrackAutomationPoints(row, [
+    {'timeSeconds': 0.0, 'value': 1.0},
+    {'timeSeconds': 4.0, 'value': .76},
+    {'timeSeconds': 8.0, 'value': 1.0},
+  ]);
   await JuceAudioEngine.setMasterMeterEnabled(true);
   await JuceAudioEngine.setRowMetersEnabled(true);
   await editor.transportControl('restart');
@@ -223,6 +244,8 @@ Future<void> runGeneralMidiForegroundSoak(
   emit({
     'event': 'started',
     'gmClips': gm.length,
+    'ordinaryOnly': ordinaryOnly,
+    'importMs': importTime.elapsedMicroseconds / 1000.0,
     'ordinaryRow': ordinaryIndex,
     'firstSoundMs': firstSound,
     'pollIntervalMs': 20,
@@ -282,7 +305,11 @@ Future<void> runGeneralMidiForegroundSoak(
           );
         }
         nextEdit += const Duration(seconds: 10);
-        await JuceAudioEngine.seekTransport((edits % 7) + .437);
+        final durationMs = clip['length_ms'] as double;
+        final seek = durationMs > 120000 && edits % 4 == 1
+            ? durationMs / 2000
+            : (edits % 7) + .437;
+        await JuceAudioEngine.seekTransport(seek);
         if (edits % 3 == 0) {
           // Pause isolates the changed GM clip from already sounding material.
           await pauseEditor();
@@ -301,8 +328,9 @@ Future<void> runGeneralMidiForegroundSoak(
         }
         final afterEdit = editor.snapshot();
         _require(
-          (afterEdit['realtime_midi_clips'] as Map).containsKey(id),
-          'An edit fell back from live GM',
+          (afterEdit['realtime_midi_clips'] as Map).containsKey(id) !=
+              ordinaryOnly,
+          'An edit changed the playback instrument path',
         );
         final editedClip = (afterEdit['clips'] as List).cast<Map>().firstWhere(
           (item) => item['clip_id'] == id,
@@ -312,7 +340,7 @@ Future<void> runGeneralMidiForegroundSoak(
           'The edited note did not change pitch',
         );
         await editor.undo();
-        if (edits % 6 == 2) {
+        if (!ordinaryOnly && edits % 6 == 2) {
           _require(
             await JuceAudioEngine.playPreviewMidiNote(
               gm[id]!,
@@ -378,17 +406,29 @@ Future<void> runGeneralMidiForegroundSoak(
   await evidence.flush();
   _require(firstSound != null, 'Missing master output after playback start');
   _require(peakOrdinaryRowRms > _threshold, 'Ordinary synth remained silent');
-  _require(peakRowRms > _threshold, 'General MIDI remained silent');
+  _require(peakRowRms > _threshold, 'Imported MIDI remained silent');
   _require(
     !restartLatencies.contains(null),
     'An edited restart remained silent',
   );
-  _require(edits >= 1 && gmAuditionCount >= 1, 'No edit or audition verified');
+  _require(
+    edits >= 1 && (ordinaryOnly || gmAuditionCount >= 1),
+    'No edit or audition verified',
+  );
   _require(quietFailures == 0, 'Device output continued after pause');
   _require(unexpectedStops == 0, 'The editor stopped during the loop');
   _require(
     data['realtimeCallbackOverBudgetCount'] == 0,
     'An audio callback exceeded its device deadline',
+  );
+  final deadline = (data['callbackProfileLongestDeadlineMs'] as num).toDouble();
+  _require(
+    deadline > 0 && _percentile(data, .99) < deadline * .70,
+    'Callback p99 exceeded 70 percent of the actual device deadline',
+  );
+  _require(
+    data['callbackProfileInvalidShape'] == 0,
+    'A callback had an invalid shape',
   );
   final initialXruns = initial['callbackProfileDeviceXruns'] as int;
   _require(

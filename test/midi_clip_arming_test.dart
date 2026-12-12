@@ -805,7 +805,7 @@ void main() {
       selectionStart,
     );
     final selection = editor.substring(selectionStart, selectionEnd);
-    expect(selection, contains('_selectedRow = clipRow'));
+    expect(selection, matches(RegExp(r'_selectedRow\s*=\s*clipRow\s*;')));
     expect(selection, contains('unawaited('));
     expect(selection, contains('_syncLiveMidiInputTargetClip()'));
   });
