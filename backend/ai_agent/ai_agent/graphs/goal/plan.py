@@ -81,7 +81,38 @@ def plan_decision(answer: Any) -> tuple[str, str]:
 
 
 def direct_song_plan(plan: dict[str, Any]) -> bool:
-    return plan.get("composer_workflow") == "direct_song_v1"
+    return plan.get("composer_workflow") in {"direct_song_v1", "direct_song_v2"}
+
+
+def qualify_development(plan: dict[str, Any]) -> list[str]:
+    """Pin a musically testable change when the plan promises a distinct section."""
+    previous = None
+    for index, section in enumerate(plan["sections"]):
+        parts = section["parts"]
+        repeating = all(p.get("reuse_from_section") and not p.get("reuse_variation") for p in parts)
+        implicit = "development" not in section
+        section.setdefault("development", "opening" if not index else "ending" if section["function"] == "outro"
+                           else "repeat" if repeating else "variation" if any(p.get("reuse_variation") for p in parts)
+                           else "contrast")
+        # The first original body section can establish its own groove after
+        # a sparse introduction. Explicit variations still need source MIDI.
+        original_body = (implicit and previous and previous["development"] == "opening"
+                         and section["development"] == "contrast" and section["function"] not in {"intro", "outro"}
+                         and all(not p.get("reuse_from_section") for p in parts))
+        if previous and not original_body and section["development"] in {"variation", "contrast"}:
+            prior = {p["row_name"] for p in previous["parts"]}
+            if prior == {p["row_name"] for p in parts} and section["length_bars"] == previous["length_bars"]:
+                if repeating and all(p["reuse_from_section"] == previous["name"] for p in parts):
+                    return [f"{section['name']} promises development but copies every part from {previous['name']}. "
+                            "Plan a phrase variation, change the instrumentation, or mark the section as an intentional repeat."]
+                if not any(p.get("reuse_variation") for p in parts):
+                    eligible = [p for p in parts if not p.get("reuse_from_section")]
+                    if eligible:
+                        target = next((p for p in eligible if p["role"] in {"melody", "lead"}), eligible[0])
+                        target["development_source"] = previous["name"]
+                        target.setdefault("variation_dimension", "phrase")
+        previous = section
+    return []
 
 
 def creative_part(plan: dict[str, Any], part: dict[str, Any]) -> bool:
@@ -137,6 +168,11 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
                 kept["reuse_from_section"] = reuse.strip()[:40]
                 if part.get("reuse_variation") == "phrase":
                     kept["reuse_variation"] = "phrase"
+            if direct_song and kept.get("reuse_variation") == "phrase":
+                dimension = part.get("variation_dimension", "phrase")
+                if dimension not in ("phrase", "rhythm", "cadence", "pitch", "texture"):
+                    return None, [f"unsupported variation dimension for {row_name}"]
+                kept["variation_dimension"] = dimension
             parts.append(kept)
         if not parts:
             continue
@@ -160,6 +196,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
         sections.append({
             "name": str(section.get("name") or f"Section {index + 1}")[:40],
             "function": function if function in _FUNCTIONS else "other",
+            **({"development": section["development"]} if direct_song and section.get("development") in
+               ("opening", "repeat", "variation", "contrast", "ending") else {}),
             "start_bar": start,
             "length_bars": length,
             "energy": _energy(section.get("energy")),
@@ -528,7 +566,7 @@ def normalize_improve(raw: Any, *, base: dict[str, Any], snapshot: dict[str, Any
     }, []
 
 
-def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any]) -> None:
+def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any], *, user_request: str = "") -> None:
     """Record the exact catalog presets the user is being asked to approve."""
     existing = {row["name"].lower(): row.get("instrument_id") for row in snapshot.get("rows") or []
                 if isinstance(row.get("name"), str)}
@@ -539,7 +577,8 @@ def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapsh
         if name in existing:
             instrument_id = existing[name]
         elif blueprint := plan.get("blueprint"):
-            instrument_id = choose_song_instrument(manifest, row["role"], plan["style_tags"], hint, blueprint["intended_use"])
+            instrument_id = choose_song_instrument(manifest, row["role"], plan["style_tags"], hint, blueprint["intended_use"],
+                                                   user_request=user_request if plan.get("composer_workflow") == "direct_song_v2" else None)
         else:
             instrument_id = choose_instrument(manifest, row["role"], plan["style_tags"], hint)
         if instrument_id in catalog:
@@ -796,7 +835,7 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                 "role": part["role"],
                 "row_name": part["row_name"],
                 "start_beat": start,
-                **({"variation_source": part["reuse_from_section"]} if direct and part.get("reuse_variation") == "phrase" else {}),
+                **({"variation_source": part.get("development_source") or part.get("reuse_from_section")} if direct and (part.get("development_source") or part.get("reuse_variation") == "phrase") else {}),
                 "args": {
                     "role": part["role"],
                     "length_bars": int(section["length_bars"]),
@@ -813,6 +852,7 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                     **({"reference_clip_ids": plan["reference_clip_ids"]} if plan.get("reference_clip_ids") else {}),
                     **({"constraints": {"exact_harmony": True}} if part.get("exact_harmony") else {}),
                     **({"production_context": True} if direct else {}),
+                    **({"variation_dimension": part.get("variation_dimension", "phrase")} if plan.get("composer_workflow") == "direct_song_v2" and (part.get("development_source") or part.get("reuse_variation")) else {}),
                     **({"song_direction": part_direction(blueprint, section, part["role"]),
                         "approved_project": plan["project"],
                         **({"n_candidates": 2} if not direct and section is main and part["role"] in {"chords", "drums", "melody"} else {})}
@@ -826,8 +866,38 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
     return jobs
 
 
+def authored_section(plan: dict[str, Any], section_name: str, part: dict[str, Any]) -> dict[str, Any] | None:
+    """Find the MIDI behind a logical part. Only exact copies share their source notes."""
+    sections = plan["sections"]
+    index = next((i for i, section in enumerate(sections) if section["name"] == section_name), None)
+    while index is not None:
+        section = sections[index]
+        match = next((p for p in section["parts"] if p["role"] == part["role"]
+                      and p["row_name"].casefold() == part["row_name"].casefold()), None)
+        if match is None:
+            break
+        if not match.get("reuse_from_section") or match.get("reuse_variation"):
+            return section
+        index = next((i for i in range(index) if sections[i]["name"] == match["reuse_from_section"]
+                      and sections[i]["length_bars"] == section["length_bars"]), None)
+    return None
+
+
 def main_section(plan: dict[str, Any]) -> dict[str, Any]:
     sections = plan["sections"]
+    if plan.get("composer_workflow") == "direct_song_v2":
+        # Choose a section the ensemble writer can actually author. An opening
+        # used throughout a score is a better anchor than a derived contrast.
+        candidates = []
+        for section in sections:
+            pitched = [p for p in section["parts"] if p["role"] in {"chords", "bass", "melody", "lead"}
+                       and creative_part(plan, p)]
+            if 2 <= len(pitched) <= 4 and not any(p.get("development_source") or p.get("reuse_from_section") for p in pitched):
+                candidates.append(section)
+        if candidates:
+            return max(candidates, key=lambda s: (s.get("development") not in {"opening", "ending"} and
+                                                  s["function"] not in {"intro", "outro", "breakdown"},
+                                                  s["function"] != "outro", s["energy"]))
     return max(sections, key=lambda section: (
         section["function"] not in {"intro", "outro", "breakdown"},
         sum(not part.get("reuse_from_section") for part in section["parts"]),

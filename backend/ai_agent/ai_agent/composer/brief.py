@@ -184,17 +184,25 @@ _HOUSE_PALETTE = {
 }
 
 
-def choose_song_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint: str, use: str) -> str | None:
+def choose_song_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint: str, use: str, *,
+                           user_request: str | None = None) -> str | None:
     instruments = {item["instrument_id"]: item for item in manifest.get("instruments", []) if item.get("instrument_id")}
     normalized = hint.strip().casefold()
     exact = next((identifier for identifier, item in instruments.items()
                   if normalized in {identifier.casefold(), str(item.get("name") or "").casefold()}), None)
+    if exact and user_request is not None and not exact.startswith("mixroom.gm."):
+        name = str(instruments[exact].get("name") or exact)
+        explicit = any(value.casefold() in user_request.casefold() for value in (name, exact))
+        if not explicit and (preferred := _preferred_gm(instruments.values(), role, name)):
+            return preferred
     if exact is not None or "." in normalized and " " not in normalized:
         # An exact catalog choice should not be silently replaced.
         return choose_instrument(manifest, role, tags, exact) if exact is not None else None
     generic = {"keys", "soft keys", "warm keys", "chords", "pad", "warm pad", "bass", "round bass",
                "soft percussion", "drums", "melody", "lead", "arp", ""}
     wanted = _HOUSE_PALETTE.get(role, ()) if "house" in tags else _BACKGROUND_PALETTE.get(role, ()) if use == "background" else ()
+    if matched := _preferred_gm(instruments.values(), role, hint):
+        return matched
     if normalized in generic:
         for identifier in wanted:
             item = instruments.get(identifier)
@@ -202,6 +210,24 @@ def choose_song_instrument(manifest: dict[str, Any], role: str, tags: list[str],
                     role != "drums" or {"kick", "snare"} <= drum_lane_pitches(item).keys()):
                 return identifier
     return choose_instrument(manifest, role, tags, hint)
+
+
+def _preferred_gm(instruments, role: str, hint: str) -> str | None:
+    palette = [item for item in instruments if item["instrument_id"].startswith("mixroom.gm.")
+               and item.get("playable_pitch_ranges") and (role == "drums") == item["instrument_id"].endswith(".kit")
+               and (role != "drums" or {"kick", "snare"} <= drum_lane_pitches(item).keys())]
+    if not palette:
+        return None
+    text = hint.casefold()
+    for item in palette:
+        name = str(item.get("name") or "").removeprefix("GM ").casefold()
+        if name and name in text:
+            return item["instrument_id"]
+    for family in ("glockenspiel", "celesta", "vibraphone", "electric piano", "piano", "pizzicato", "strings", "guitar", "bass", "pad"):
+        if family in text:
+            return next((item["instrument_id"] for item in palette if family in str(item.get("name")).casefold()), None)
+    default = {"drums": "kit", "bass": "32", "chords": "0", "melody": "11", "lead": "0", "pad": "89", "arp": "8"}.get(role)
+    return next((item["instrument_id"] for item in palette if item["instrument_id"].rsplit(".", 1)[-1] == default), None)
 
 
 def choose_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint: str) -> str | None:
@@ -212,6 +238,11 @@ def choose_instrument(manifest: dict[str, Any], role: str, tags: list[str], hint
         if explicit is not None and explicit not in instruments:
             return None
     hint_l = hint.strip().lower()
+    exact = next((item for item in instruments if hint_l in {item["instrument_id"].lower(), str(item.get("name") or "").lower()}), None)
+    if exact:
+        return exact["instrument_id"]
+    if preferred := _preferred_gm(instruments, role, hint):
+        return preferred
     for instrument in instruments:
         if instrument["instrument_id"] == hint or hint_l and hint_l in str(instrument.get("name") or "").lower():
             return instrument["instrument_id"]

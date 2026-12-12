@@ -118,8 +118,10 @@ def system_prompt(genre: str, *, direct_song: bool = False) -> str:
         "has a chord symbol and can override duration_beats. Specify all durations in quarter-note beats. "
         "Use the exact requested chord sequence and harmonic rhythm. Mark a pitched part exact_harmony only when "
         "the request explicitly requires every note to stay within the chord tones. In notes_for_composer describe how a part plays those spans.\n"
-        "Shape the full track with clear entrances, changes in density, deliberate rests, and a convincing cadence or loop point. "
-        "For background music leave room for narration. Keep melodic phrases short, reduce competing textures, and return gently. "
+        "Prefer verified GM programs for new parts unless a different sound is requested. Give each section a development value: opening, repeat, variation, contrast or ending. For a phrase variation choose a variation_dimension of rhythm, cadence, pitch or texture. Identify which role will make the change audible. Shape entrances, rests and the final cadence. "
+        "For background music leave room for narration. Write the main groove as original parts; use its returns for continuity. "
+        "If the intro is deliberately sparse, give the body its own rhythmic figure. In a drumless piano/bass duo say which "
+        "hand or part carries the pulse and how the bass answers it. Keep melodic phrases short and return gently. "
         "For stylistically appropriate repetition use reuse_from_section. Set reuse_variation to phrase on one or two compatible "
         "parts for a new response that develops the source notes. Reuse only at equal section length and compatible harmony. "
         "Write no more than 16 creative parts including phrase variations. Each distinct section is at most 16 bars. "
@@ -131,10 +133,16 @@ def system_prompt(genre: str, *, direct_song: bool = False) -> str:
 
 def human_prompt(*, user_text: str, genre: str, snapshot: dict[str, Any], revision: str, errors: list[str],
                  length_seconds: float | None = None, intended_use: str | None = None,
-                 reference_clip_ids: tuple[str, ...] = ()) -> str:
+                 reference_clip_ids: tuple[str, ...] = (), instruments: list[dict[str, Any]] | None = None) -> str:
     project = snapshot.get("project") or {}
     rows = [{"row_id": row.get("row_id"), "name": row.get("name"), "kind": row.get("kind")} for row in (snapshot.get("rows") or [])[:32] if isinstance(row, dict)]
     request: dict[str, Any] = {"text": user_text, "genre": genre, "revision": revision, "project": {key: project.get(key) for key in ("tempo_bpm", "key", "meter")}, "rows": rows}
+    if instruments:
+        request["available_instruments"] = [
+            {"id": item["instrument_id"], "name": item.get("name") or item["instrument_id"]}
+            for item in sorted(instruments, key=lambda i: not str(i.get("instrument_id")).startswith("mixroom.gm."))
+            if item.get("instrument_id") and item.get("playable_pitch_ranges")
+        ][:80]
     if length_seconds:
         request["target_length_seconds"] = round(float(length_seconds))
     if intended_use:

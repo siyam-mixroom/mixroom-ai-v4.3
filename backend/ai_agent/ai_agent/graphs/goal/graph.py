@@ -38,12 +38,14 @@ from ...bridge.daw_bridge import BridgeError, Command
 from ...composer.blueprint import requested_song_use
 from ...composer.brief import find_clip
 from ...composer.context import describe_part
+from ...composer.direct_midi import DraftResult, write_ensemble
 from ...composer.graph import realize_commands
 from ...composer.models import MidiNote
+from ...composer.providers import ProviderError
 from ...composer.render import drum_lane_pitches
 from ...composer.rules_provider import vary
 from ...composer.section_evaluation import section_review
-from ...composer.source import IncompleteSource, note_limit, source_notes
+from ...composer.source import IncompleteSource, note_limit, reference_window, source_notes
 from ...composer.theory import beats_per_bar, project_key
 from ...config import get_settings
 from ...observability.logging import get_logger
@@ -52,6 +54,7 @@ from ..common import interrupt_value, merge_usage, stable_id, stream_text
 from .mix import (
     MAX_MASTER_PASSES,
     MAX_MIX_PASSES,
+    background_gain_stage,
     judge,
     level_commands,
     loudness_delta_db,
@@ -59,12 +62,14 @@ from .mix import (
     measure_window,
     measured_role_balance,
     mix_commands,
+    song_faders,
 )
 from .plan import (
     COMPOSABLE,
     MAX_COMPOSE,
     arrangement_commands,
     assess,
+    authored_section,
     batch_byte_limit,
     bind_embedded_rows,
     bind_song_instruments,
@@ -133,6 +138,7 @@ class GoalState(TypedDict, total=False):
     arrangement_verification: dict[str, Any]
     audio_verification: dict[str, Any]
     resume_missing: list[str] | None
+    background_trims_db: dict[str, float]
     mix_next_pass: int
     master_next_pass: int
 
@@ -269,6 +275,8 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
     genre = state.get("genre") or ""
     direct_song = provider == "direct_midi"
     references = (state.get("reference_clip_ids") or []) if direct_song else []
+    if direct_song and state.get("intended_use") == "accompaniment" and not references:
+        return {"stop": True, "result_text": "Select the MIDI melody you want me to accompany, then ask again.", "phase": "build_plan"}
     if len(references) > 8 or any((find_clip(snapshot, clip_id) or {}).get("kind") != "midi" for clip_id in references):
         return {"stop": True, "result_text": "The plan needs up to eight available MIDI reference clips.", "phase": "build_plan"}
     for _ in range(2):
@@ -303,7 +311,14 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
                                           length_seconds=request.length_seconds, direct_song=direct_song,
                                           intended_use=request.intended_use, references=request.reference_clip_ids)
             if plan is not None:
-                bind_song_instruments(plan, ctx.manifest, snapshot)
+                if direct_song and settings.composer_joint_core_enabled:
+                    from .plan import qualify_development
+
+                    plan["composer_workflow"] = "direct_song_v2"
+                    if errors := qualify_development(plan):
+                        plan = None
+                        continue
+                bind_song_instruments(plan, ctx.manifest, snapshot, user_request=request.user_text)
                 plan["feasibility"] = assess(plan, ctx.manifest, snapshot)
                 if not plan["feasibility"]["ok"]:
                     errors = plan["feasibility"]["notes"]
@@ -409,6 +424,11 @@ async def _phase(state: GoalState, name: str, build) -> dict[str, Any]:
     if name == "setup" and _over_budget(cfg.get("usage")):
         text = "I stopped here so this run stays inside its budget."
         return {"stop": True, "result_text": text, "summary": text, "phase": name}
+    plan = state.get("plan") or {}
+    if (name in {"mix", "master"} and plan.get("kind") == "song" and direct_song_plan(plan)
+            and not (state.get("arrangement_verification") or {}).get("complete")):
+        text = "I couldn't verify the complete approved arrangement. I stopped before the mix and master."
+        return {"stop": True, "result_text": text, "summary": text, "phase": name}
     try:
         extra = await build(state, ctx)
     except Exception as exc:
@@ -433,6 +453,7 @@ async def _phase(state: GoalState, name: str, build) -> dict[str, Any]:
                 "arrangement_verification": extra.get("arrangement_verification", state.get("arrangement_verification")),
                 "reuse_skipped": extra.get("reuse_skipped", state.get("reuse_skipped")),
                 "audio_verification": extra.get("audio_verification", state.get("audio_verification")),
+                "background_trims_db": extra.get("background_trims_db", state.get("background_trims_db", {})),
                 "mix_next_pass": extra.get("mix_next_pass", state.get("mix_next_pass", 0)),
                 "master_next_pass": extra.get("master_next_pass", state.get("master_next_pass", 0))}
     applied = list(state.get("applied") or [])
@@ -442,7 +463,7 @@ async def _phase(state: GoalState, name: str, build) -> dict[str, Any]:
     if extra.get("review"):
         result["review"] = extra["review"]
     for key in ("created_rows", "skipped", "reuse_skipped", "music_evaluation", "arrangement_verification", "audio_verification",
-                "mix_next_pass", "master_next_pass", "resume_missing"):
+                "background_trims_db", "mix_next_pass", "master_next_pass", "resume_missing"):
         if key in extra:
             result[key] = extra[key]
     return result
@@ -565,7 +586,7 @@ async def _committed_part_context(
     if not notes:
         return None
     instrument = rows.get(segments[0]["row_id"])
-    pitch = drum_lane_pitches(catalog.get(instrument)).get("kick") if part["role"] == "drums" else None
+    pitch = drum_lane_pitches(catalog.get(instrument or "")).get("kick") if part["role"] == "drums" else None
     return {"row_name": part["row_name"], **describe_part(
         notes, role=part["role"], start_beat=start, length_beats=length, project_window=(start, start + length),
         kick_pitches=frozenset({pitch}) if pitch is not None else frozenset(),
@@ -648,14 +669,17 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     gate = asyncio.Semaphore(MAX_PARALLEL_PARTS)
     finished = generated = 0
 
-    async def write(job: dict[str, Any]) -> WrittenPart:
+    async def checked(valid: bool) -> None:
         nonlocal finished, generated
-        async with gate:
-            result = await _one_part(job, snapshot, ctx, writer, provider)
         finished += 1
-        generated += bool(result[1] and not result[2])
+        generated += valid
         await ctx.bridge.status("running", mode="goal", phase="composition", progress=0.6 + 0.15 * finished / total,
                                 message=f"Validated {generated} of {total} parts ({finished} checked)")
+
+    async def write(job: dict[str, Any]) -> WrittenPart:
+        async with gate:
+            result = await _one_part(job, snapshot, ctx, writer, provider)
+        await checked(bool(result[1] and not result[2]))
         return result
 
     sections: dict[object, list[dict[str, Any]]] = {}
@@ -681,11 +705,25 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
 
     async def source_context(section_name: str, part: dict[str, Any]) -> dict[str, Any] | None:
         key = (section_name, part["row_name"])
-        if key not in part_context and direct_song:
-            restored = await _committed_part_context(ctx, plan, state.get("made") or {}, snapshot, section_name, part, catalog, rows)
-            if restored is not None:
-                part_context[key] = restored
-        return part_context.get(key)
+        if key in part_context or not direct_song:
+            return part_context.get(key)
+        origin = authored_section(plan, section_name, part)
+        if origin is None:
+            return None
+        origin_key = (origin["name"], part["row_name"])
+        context = part_context.get(origin_key)
+        if context is None:
+            context = await _committed_part_context(ctx, plan, state.get("made") or {}, snapshot, origin["name"], part, catalog, rows)
+            if context is None:
+                return None
+            part_context[origin_key] = context
+        if section_name != origin["name"]:
+            section = next(s for s in plan["sections"] if s["name"] == section_name)
+            start = (section["start_bar"] - 1) * beats_per_bar(plan["project"]["meter"])
+            context = {**context, "start_beat": start, "event_window_beats": [start, start + context["length_beats"]],
+                       "planned_reuse_from": origin["name"]}
+        part_context[key] = context
+        return context
 
     async def write_section(section_jobs: list[dict[str, Any]]) -> list[WrittenPart]:
         written = []
@@ -717,7 +755,53 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             ({"drums"}, {"chords"}, {"bass"}, {"melody", "lead"}, {"pad", "arp"}) if direct_song else
             ({"drums"}, {"bass"}, {"chords"}, {"melody", "lead"}, {"pad", "arp"})
         )
+        joint = (plan.get("composer_workflow") == "direct_song_v2" and section_jobs[0]["args"]["section"]["index"] == main_index
+                 and state.get("resume_missing") is None and not writer)
+        ensemble_jobs = [job for job in section_jobs if job["role"] in {"chords", "bass", "melody", "lead"}]
+        joint = joint and 2 <= len(ensemble_jobs) <= 4 and all(not job.get("variation_source") for job in ensemble_jobs)
+        drafts: dict[str, DraftResult] = {}
+        if joint:
+            waves = ({"drums"}, {"chords"}, {"bass"}, {"melody", "lead"}, {"pad", "arp"})
         for roles in waves:
+            if joint and roles == {"chords"}:
+                if _over_budget(_cfg().get("usage")):
+                    raise ValueError("The composition budget expired before the joint score.")
+                score_parts = []
+                for job in ensemble_jobs:
+                    row = next(r for r in plan["rows"] if r["row_name"] == job["row_name"])
+                    instrument = catalog.get(row.get("instrument_id")) or {}
+                    score_parts.append({"row_name": job["row_name"], "role": job["role"], "brief": job["user_text"],
+                                        "instrument_id": row.get("instrument_id"), "ranges": instrument.get("playable_pitch_ranges"),
+                                        "length_beats": job["args"]["length_bars"] * beats_per_bar(plan["project"]["meter"]),
+                                        "harmony": job["args"]["harmony"], "constraints": job["args"].get("constraints", {}),
+                                        "returns_in": [s["name"] for s in plan["sections"] if any(
+                                            p["row_name"] == job["row_name"] and p.get("reuse_from_section") == job["section"]
+                                            and not p.get("reuse_variation") for p in s["parts"])]})
+                locked = []
+                start = ensemble_jobs[0]["start_beat"]
+                end = start + score_parts[0]["length_beats"]
+                async def read_source(clip_id: str):
+                    return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
+                for clip_id in plan.get("reference_clip_ids", []):
+                    clip = find_clip(snapshot, clip_id)
+                    if clip is None:
+                        raise IncompleteSource("The approved reference clip is unavailable.")
+                    left, right = max(0., start - clip["start_beat"]), min(clip["length_beats"], end - clip["start_beat"])
+                    events = await reference_window(clip, left, right,
+                        (lambda args: ctx.bridge.query("clip.reference_notes", args)) if "clip.reference_notes" in ctx.manifest.get("queries", []) else None,
+                        read_source, snapshot["state_digest"]) if right > left else []
+                    part = describe_part(events, role=None, start_beat=clip["start_beat"], length_beats=clip["length_beats"],
+                                         project_window=(start, end), clip_id=clip_id, exact_events=True)
+                    if part["note_events_truncated"] or sum(item["note_count"] for item in locked) + part["note_count"] > 2048:
+                        raise IncompleteSource("The requested locked reference range exceeds the joint score budget.")
+                    locked.append(part)
+                try:
+                    async with asyncio.timeout(get_settings().composer_request_timeout):
+                        drafts = await write_ensemble({"project": plan["project"], "parts": score_parts,
+                            "groove": [p["note_events"] for p in staged if p["role"] == "drums"],
+                            "locked_sources": locked, "direction": blueprint}, _cfg().get("usage"))
+                except (TimeoutError, ProviderError) as exc:
+                    log.info("goal.joint_score_unavailable", reason=type(exc).__name__)
             wave = []
             for job in section_jobs:
                 if job["role"] not in roles:
@@ -728,6 +812,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
                     if error:
                         missing_context.append(f"{job['section']}: {error}")
                         written.append((job, [], error, []))
+                        await checked(False)
                         continue
                     args["staged_parts"] = context
                 elif theme and args.get("song_direction"):
@@ -740,7 +825,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
                         # A staged part has no persistent clip ID. Its real kick
                         # attacks and the requested lock are represented separately.
                         args["lock_bass_to_staged_kick"] = True
-                wave.append({**job, "args": args})
+                wave.append({**job, "args": args, **({"initial_direct_draft": drafts[job["row_name"]]} if job["row_name"] in drafts else {})})
             results = await asyncio.gather(*(write(job) for job in wave))
             written.extend(results)
             for job, commands, error, _evidence in results:
@@ -767,9 +852,16 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     written = []
     if blueprint:
         named = {section["name"]: index for index, section in enumerate(plan["sections"])}
-        dependencies = {index: {named[part["reuse_from_section"]] for part in section["parts"]
-                                if part.get("reuse_from_section") and (direct_song or not part.get("reuse_variation"))}
+        dependencies = {index: {named[source] for part in section["parts"]
+                                if (source := part.get("development_source") or part.get("reuse_from_section"))
+                                and (direct_song or not part.get("reuse_variation"))}
                         for index, section in enumerate(plan["sections"])}
+        if direct_song:
+            for index, section in enumerate(plan["sections"]):
+                for part in section["parts"]:
+                    source = part.get("development_source") or part.get("reuse_from_section")
+                    if source and (origin := authored_section(plan, source, part)):
+                        dependencies[index].add(named[origin["name"]])
         if main_index is not None and main_index in sections:
             required = set(dependencies[main_index])
             for index in reversed(range(main_index)):
@@ -818,6 +910,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             report = result["evaluation"]
             parts.append({"section": job["section"], "role": job["role"], "start_beat": job["start_beat"],
                           "candidate_id": result["candidate_id"], "provider": result["provider"], "seed": result["seed"],
+                          "writer": (result.get("provenance") or {}).get("writer"),
                           "attempts": report["attempts"], "rejections": [item["code"] for item in result["rejected"]],
                           "generation_seconds": result["generation_seconds"], "provider_revision": result["provider_revision"],
                           "selection": report["selection"], "alternatives": report["alternatives"],
@@ -941,6 +1034,8 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
         evidence=evidence,
         repair_with_rules=provider != "direct_midi" and not job["args"].get("clip_id"),
         creative_provider=provider,
+        initial_direct_draft=job.get("initial_direct_draft"),
+        read_window=(lambda args: ctx.bridge.query("clip.reference_notes", args)) if "clip.reference_notes" in ctx.manifest.get("queries", []) else None,
     )
     return job, commands, error, evidence
 
@@ -982,8 +1077,19 @@ async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
         if only is not None:
             copied_ids.update(clip_id for item in (state.get("arrangement_verification") or {}).get("parts", [])
                               if item.get("source_section") for clip_id in item["clip_ids"])
-        result["arrangement_verification"] = verify_arrangement(plan, made, current, placed_copies=copied_ids)
+        verified = verify_arrangement(plan, made, current, placed_copies=copied_ids)
+        result["arrangement_verification"] = verified
         result["resume_missing"] = None
+        if direct_song_plan(plan) and not error and not verified["complete"]:
+            missing = set(verified["missing_parts"])
+            attempted_copies = {part_key(item["section"], item["role"], item["row_name"]) for item in reuse}
+            verified["safe_missing_retry"] = bool(revision and current.get("state_digest") == revision and missing
+                                                  and missing.isdisjoint(attempted_copies) and missing.isdisjoint(made))
+            labels = [f"{s['name']} ({', '.join(absent)})" for s in plan["sections"]
+                      if (absent := [p["row_name"] for p in s["parts"] if part_key(s["name"], p["role"], p["row_name"]) in missing])]
+            reason = "Missing " + ", ".join(labels) if labels else "The approved duration could not be verified"
+            result.update(error=f"The arrangement is partial. Verified {verified['verified_parts']} of {verified['required_parts']} "
+                                f"required parts. {reason}. I stopped before mixing and mastering.", hold_cleanup=True)
     if reuse and not error and len(receipts) == len(commands) and all(receipt.get("ok") for receipt in receipts):
         sections = sorted(plan["sections"], key=lambda item: item["start_bar"])
         bar = beats_per_bar(plan["project"]["meter"])
@@ -1045,6 +1151,7 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
     if "mix.apply_goal" not in set(ctx.manifest.get("commands") or []):
         return {"receipts": []}
     receipts: list[dict[str, Any]] = []
+    trims = dict(state.get("background_trims_db") or {})
     next_pass = state.get("mix_next_pass", 0)
     for index in range(next_pass, MAX_MIX_PASSES):
         if await _cancelled(ctx):
@@ -1052,9 +1159,28 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
         snapshot = await ctx.bridge.snapshot("essential")
         revision = snapshot.get("state_digest")
         scoped = (plan.get("blueprint") or {}).get("intended_use") == "background"
-        if scoped and index > 0:
+        if scoped and index == 2 and plan.get("composer_workflow") == "direct_song_v2":
+            from ...composer.peak_refinement import render_whole_song_peak, supports_whole_song_peak
+
+            verification = state.get("arrangement_verification") or {}
+            faders = song_faders(snapshot, verification, set(state.get("created_rows") or []))
+            if (not faders or not revision or revision != ctx.meta.get("goal_verified_revision")
+                    or not ctx.payload.get("ask_via_agent") or "row.adjust_gain_db" not in ctx.manifest["commands"]
+                    or not supports_whole_song_peak(ctx.manifest)):
+                break
+            # Always leave time for an independent final render, trial and readback.
+            deadline = ctx.meta.get("production_deadline", 0.) - 3 * get_settings().composer_whole_song_render_seconds
+            if deadline <= time.monotonic() + 1:
+                break
+            try:
+                wave = await render_whole_song_peak(ctx.bridge, revision, None, deadline=deadline)
+            except (TimeoutError, BridgeError):
+                break
+            commands = background_gain_stage(wave, faders, revision=revision, end=verification["end_beat"],
+                                             targets=plan["mix"]["targets"])
+        elif scoped and index > 0:
             direct = direct_song_plan(plan)
-            if not revision or (not direct and index != 1) or "row.adjust_gain_db" not in ctx.manifest.get("commands", []):
+            if not revision or index != 1 or "row.adjust_gain_db" not in ctx.manifest.get("commands", []):
                 break
             section = main_section(plan)
             meter = beats_per_bar(plan["project"]["meter"])
@@ -1069,16 +1195,30 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
         else:
             analysis = await ctx.bridge.query("analysis.rows", {})
             commands = mix_commands(analysis, plan, index)
+        if scoped and index == 1 and not commands and plan.get("composer_workflow") == "direct_song_v2":
+            continue
         if not commands:
             break
+        for cmd in commands:
+            if cmd["name"] == "row.adjust_gain_db":
+                cmd["command_id"] = stable_id(ctx.payload.get('goal_thread_id') or ctx.run_id, f"background:{index}:{cmd['args']['row_id']}")
+        if scoped and index == 2:
+            limit = (ctx.manifest.get("limits") or {}).get("max_commands_per_batch") or 16
+            if len(split_batches(commands, max_commands=limit, max_bytes=batch_byte_limit(ctx.manifest))) != 1:
+                break
         if index == 0:
             await ctx.bridge.status("running", mode="goal", phase="mix", progress=0.9, message="Mixing")
         chunk, error = await _apply(ctx, commands, "Mix the song", revision, f"mix:{index}")
         receipts.extend(chunk)
+        confirmed = {r.get("command_id") for r in chunk if r.get("ok")}
+        for command in commands:
+            if command.get("command_id") in confirmed and command["name"] == "row.adjust_gain_db":
+                row = str(command["args"]["row_id"])
+                trims[row] = trims.get(row, 0.) + command["args"]["delta_db"]
         if error:
-            return {"receipts": receipts, "error": error, "mix_next_pass": next_pass}
+            return {"receipts": receipts, "error": error, "mix_next_pass": next_pass, "background_trims_db": trims}
         next_pass = index + 1
-    return {"receipts": receipts, "mix_next_pass": MAX_MIX_PASSES}
+    return {"receipts": receipts, "mix_next_pass": MAX_MIX_PASSES, "background_trims_db": trims}
 
 
 async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
@@ -1091,7 +1231,10 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
     from ...composer.peak_refinement import choose_whole_song_peak, supports_whole_song_peak
 
     if end and targets.get("true_peak_dbtp") == -1. and ctx.payload.get("ask_via_agent") and supports_whole_song_peak(ctx.manifest):
-        deadline = ctx.meta.get("whole_song_selection_deadline", 0.)
+        settings = get_settings()
+        # Start the render allowance at mastering, while reserving one final readback.
+        deadline = min(ctx.meta.get("production_deadline", 0.), time.monotonic() + settings.composer_whole_song_refinement_seconds)
+        deadline -= settings.composer_whole_song_render_seconds
         if deadline - time.monotonic() <= 1.:
             return {"error": "The arrangement is saved. The whole-song render budget was exhausted.", "hold_cleanup": True}
         await ctx.bridge.status("running", mode="goal", phase="master", progress=0.95, message="Rendering the whole master")
@@ -1100,7 +1243,8 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
             async with asyncio.timeout_at(deadline):
                 revision = (await ctx.bridge.snapshot("essential")).get("state_digest")
                 if revision:
-                    result = await choose_whole_song_peak(ctx.bridge, revision, ctx.meta.get("steering_seen") or [], deadline=deadline)
+                    result = await choose_whole_song_peak(ctx.bridge, revision, ctx.meta.get("steering_seen") or [], deadline=deadline,
+                        target_lufs=targets['integrated_lufs'] if direct_song_plan(plan) else None)
         except TimeoutError:
             result = {"decision": "budget_exhausted"}
         except BridgeError as exc:
@@ -1113,8 +1257,18 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
         if len(bounds) != 2 or abs(bounds[-1] - end) > .008:
             return {"error": "The arrangement is saved. I couldn't verify the complete native master.",
                     "audio_verification": report, "hold_cleanup": True}
+        if direct_song_plan(plan) and original:
+            levels = original["loudness"]
+            target = targets["integrated_lufs"]
+            report.update(target_lufs=target, integrated_lufs=levels["integrated_lufs"],
+                          loudness_status="met" if abs(levels["integrated_lufs"] - target) <= 1 else "unmet",
+                          peak_status="met" if levels["true_peak_dbtp"] <= targets["true_peak_dbtp"] else "exceeded")
+            if result["decision"] == "loudness_target_unmet":
+                return {"error": f"{_done_lead(plan, state)} Loudness target unmet. The whole song measured "
+                                 f"{levels['integrated_lufs']:.1f} LUFS against {target:g} LUFS, with a peak of {levels['true_peak_dbtp']:.1f} dBTP.",
+                        "hold_cleanup": True, "audio_verification": report}
         if result.get("proposal"):
-            return {"error": "The arrangement is saved. A measured master trim is ready for approval.",
+            return {"error": "The arrangement is saved. A measured master gain adjustment is ready for approval.",
                     "hold_cleanup": True, "audio_verification": {**report, "pending_native_peak": result}}
         if result["decision"] == "already_meets_ceiling":
             peak = original["loudness"]["true_peak_dbtp"]
@@ -1124,6 +1278,10 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
     if "analysis.peak_trial" in set(ctx.manifest.get("queries") or []) and end:
         return await _master_measured(state, ctx, plan, targets, end)
     lead = _done_lead(plan, state)
+    if plan.get("composer_workflow") == "direct_song_v2":
+        return {"error": f"{lead} I couldn't verify the whole-song loudness and peak on this editor.",
+                "hold_cleanup": True, "audio_verification": {"scope": "unavailable", "loudness_status": "unverified",
+                    "peak_status": "unverified", "target_lufs": targets.get("integrated_lufs")}}
     preview_unavailable = f"{lead} I couldn't verify the master preview."
     receipts: list[dict[str, Any]] = []
     measured: dict[str, Any] = {}
@@ -1181,7 +1339,10 @@ async def _master_measured(state: GoalState, ctx: dispatch.JobContext, plan: dic
         snapshot = await ctx.bridge.snapshot("essential")
         revision = snapshot.get("state_digest")
         report: dict[str, Any] = {"scope": "contiguous_windows" if len(indices) == window_count else "bounded_windows",
-                                  "project_revision": revision, "expected_windows": len(indices), "windows": []}
+                                  "project_revision": revision, "expected_windows": len(indices), "windows": [],
+                                  "target_lufs": targets["integrated_lufs"], "loudness_status": "unverified",
+                                  "peak_status": "unverified", "peak_ceiling_dbtp": ceiling,
+                                  "arrangement_complete": bool((state.get("arrangement_verification") or {}).get("complete"))}
         for window_index in indices:
             if await _cancelled(ctx):
                 return {"receipts": receipts, "error": "Cancelled during master verification.", "master_next_pass": index}
@@ -1210,6 +1371,8 @@ async def _master_measured(state: GoalState, ctx: dispatch.JobContext, plan: dic
         report.update(loudest_window_lufs=loudest, highest_true_peak_dbtp=peak, peak_ceiling_dbtp=ceiling)
         level = targets["integrated_lufs"] - loudest
         requested = level if level < -1.0 or (index == 0 and level > 1.0 and len(indices) == window_count) else 0.
+        if plan.get("composer_workflow") == "direct_song_v2" and requested > 0:
+            requested = 0.  # Raising programme level requires the verified whole-song master trial.
         reserve = .35 if plan.get("blueprint") else .1
         headroom = ceiling - peak - reserve if peak > ceiling or requested > 0 else 0.
         delta = round(max(-6., min(6., requested, headroom)), 1)
@@ -1240,12 +1403,25 @@ async def _master_measured(state: GoalState, ctx: dispatch.JobContext, plan: dic
         summary = (f"Verified {len(windows)} rendered windows covering {report['rendered_seconds']:g} seconds. "
                    f"The loudest window measured {loudest:.1f} LUFS. The highest measured true peak was {peak:.1f} dBTP.")
         if len(indices) < window_count:
+            report["peak_status"] = "exceeded" if peak > ceiling else "within_sampled_windows"
             return {"receipts": receipts, "error": f"I measured a sample of {len(windows)} master windows. Complete peak verification is unavailable. {summary}",
                     "audio_verification": report, "master_next_pass": final_pass}
+        target = targets["integrated_lufs"]
+        report["peak_status"] = "met" if peak <= ceiling else "exceeded"
         if peak > ceiling:
             prefix = "The approved arrangement is in the project. " if (state.get("arrangement_verification") or {}).get("complete") else ""
             return {"receipts": receipts, "error": f"{prefix}The measured master still exceeds the {ceiling:g} dBTP ceiling. {summary}",
                     "audio_verification": report, "master_next_pass": final_pass}
+        if plan.get("composer_workflow") and (len(windows) > 1 or abs(target - loudest) > 1):
+            verdict = (f"The measured audio missed the {target:g} LUFS target." if len(windows) == 1 or loudest < target - 1
+                       else f"The {target:g} LUFS target needs a whole-song measurement.")
+            arranged = "Arrangement complete. " if report["arrangement_complete"] else ""
+            if len(windows) == 1 or loudest < target - 1:
+                report["loudness_status"] = "unmet_in_measured_windows"
+            return {"receipts": receipts, "error": f"{arranged}{verdict} {summary}",
+                    "hold_cleanup": True, "audio_verification": report, "master_next_pass": final_pass}
+        if len(windows) == 1 and abs(target - loudest) <= 1:
+            report["loudness_status"] = "met"
         return {"receipts": receipts, "review": f"Finished. {_done_lead(plan, state)} {summary}",
                 "audio_verification": report, "master_next_pass": final_pass}
     raise AssertionError("The bounded master loop must return a verified result")
@@ -1534,7 +1710,7 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
         missing = last_arrangement.get("missing_parts") or []
         phase = previous.get("stopped_at")
         made = previous.get("made") or {}
-        if phase == "composition" or (phase == "arrangement" and missing) or any(
+        if phase == "composition" or (phase == "arrangement" and missing and not last_arrangement.get("safe_missing_retry")) or any(
             key in made and made[key].get("clips") for key in missing
         ):
             return dispatch.JobOutcome(text="The previous build may have placed part of a phrase. I stopped before writing any more clips.",
@@ -1605,6 +1781,7 @@ def _details(result: dict[str, Any]) -> dict[str, Any]:
         "music_evaluation": result.get("music_evaluation"),
         "arrangement_verification": result.get("arrangement_verification"),
         "audio_verification": result.get("audio_verification"),
+        "background_trims_db": result.get("background_trims_db") or {},
     }
 
 
@@ -1621,7 +1798,8 @@ async def model_planner(request: PlanRequest) -> PlanDraft:
         SystemMessage(content=system_prompt(request.genre, direct_song=request.direct_song)),
         HumanMessage(content=human_prompt(user_text=request.user_text, genre=request.genre, snapshot=request.snapshot,
                                          revision=request.revision, errors=request.errors, length_seconds=request.length_seconds,
-                                         intended_use=request.intended_use, reference_clip_ids=request.reference_clip_ids)),
+                                         intended_use=request.intended_use, reference_clip_ids=request.reference_clip_ids,
+                                         instruments=request.manifest.get('instruments') if request.direct_song else None)),
     ]
     return await chain.ainvoke(registry.prepare_messages(resolved.provider, messages))
 

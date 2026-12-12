@@ -95,6 +95,45 @@ def measured_role_balance(analysis: dict[str, Any], plan: dict[str, Any], revisi
     return commands
 
 
+def song_faders(snapshot: dict[str, Any], verification: dict[str, Any], created: set[int]) -> dict[int, float]:
+    """A common trim is safe only when every sounding clip belongs to this arrangement."""
+    ids = {cid for part in verification.get("parts", []) for cid in part["clip_ids"]}
+    clips = snapshot.get("clips") or []
+    if not verification.get("complete") or not ids or {clip["clip_id"] for clip in clips} != ids:
+        return {}
+    sounding = {clip["row_id"] for clip in clips}
+    if not sounding.issubset(created):
+        return {}
+    faders = {}
+    for row in snapshot.get("rows", []):
+        if row["row_id"] not in sounding:
+            continue
+        gain = _number(row.get("gain_db"))
+        if gain is None or not -60 <= gain <= 6 or row.get("muted") or row.get("soloed") or row.get("automation_targets"):
+            return {}
+        faders[row["row_id"]] = gain
+    return faders if sounding == faders.keys() else {}
+
+
+def background_gain_stage(wave: dict[str, Any], faders: dict[int, float], *, revision: str,
+                          end: float, targets: dict[str, Any]) -> list[dict[str, Any]]:
+    """Leave 6 dB of mastering room and keep the existing relative row balance."""
+    if (not faders or wave.get("project_revision") != revision or not wave.get("scope")
+            or wave.get("render_config") != "juce_whole_song_master_pcm16_v1" or not wave.get("pcm_sha256")
+            or wave.get("trial_gain_db") is not None or wave.get("range_beats") != [0, end]):
+        return []
+    loudness = wave.get("loudness") or {}
+    level, peak = _number(loudness.get("integrated_lufs")), _number(loudness.get("true_peak_dbtp"))
+    target, ceiling = _number(targets.get("integrated_lufs")), _number(targets.get("true_peak_dbtp"))
+    if level is None or peak is None or target is None or ceiling is None:
+        return []
+    delta = min(6., 6. - max(faders.values()), target - 6. - level, ceiling - 6. - peak)
+    if delta < 1.:
+        return []
+    return [{"name": "row.adjust_gain_db", "args": {"row_id": row_id, "delta_db": math.floor(delta * 10) / 10}}
+            for row_id in sorted(faders)]
+
+
 def master_commands(analysis: dict[str, Any], targets: dict[str, Any]) -> list[dict[str, Any]]:
     """A limiter when the peak is hot, and a level move when loudness is far off."""
     if not analysis or not targets:
