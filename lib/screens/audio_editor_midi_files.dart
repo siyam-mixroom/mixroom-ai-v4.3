@@ -14,9 +14,13 @@ class _GeneralMidiAudition {
   _GeneralMidiAudition(this.inputPath, this.projectBpm, this.bank);
 
   static const _bankPath = String.fromEnvironment('MIXROOM_DEV_GM_BANK');
+  static const _bundledReference = bool.fromEnvironment(
+    'MIXROOM_DEV_GM_BUNDLE',
+  );
   static const _bankDigest = GeneralMidiBankDescriptor.referenceDigest;
   static Future<GeneralMidiBankStore>? _referenceStore;
   static Future<GeneralMidiBankStore>? _releaseStore;
+  static bool _reportedReferencePreparation = false;
 
   static GeneralMidiBankDescriptor? approvedBank(String digest) =>
       GeneralMidiBankDescriptor.approvedForRelease
@@ -63,7 +67,9 @@ class _GeneralMidiAudition {
   }
 
   static bool get enabled =>
-      kDebugMode && Platform.isMacOS && _bankPath.isNotEmpty;
+      kDebugMode &&
+      Platform.isMacOS &&
+      (_bankPath.isNotEmpty || _bundledReference);
 
   final String inputPath;
   final double projectBpm;
@@ -126,20 +132,49 @@ class _GeneralMidiAudition {
   }
 
   static Future<File> prepareBank() async {
-    final source = File(_bankPath);
+    final elapsed = Stopwatch()..start();
+    if (!enabled) {
+      throw const MidiFileException('The reference SoundFont is unavailable.');
+    }
+    final descriptor = _bankPath.isEmpty
+        ? GeneralMidiBankDescriptor.localMacReference
+        : GeneralMidiBankDescriptor.reference;
+    final root = p.join(
+      p.dirname(p.dirname(Platform.resolvedExecutable)),
+      'Resources',
+      localMacMidiResourceDirectory,
+    );
+    final bundledAsset = descriptor.releaseAsset;
+    final source = bundledAsset == null
+        ? File(_bankPath)
+        : File(p.join(root, bundledAsset));
     // A missing explicit debug path is also the native fallback test control.
     if (!await source.exists()) {
       throw const MidiFileException('The reference SoundFont is unavailable.');
     }
-    final store = await (_referenceStore ??= getTemporaryDirectory().then(
+    if (descriptor.releaseNoticeAsset case final String relativeNotice) {
+      final notice = File(p.join(root, relativeNotice));
+      if (await notice.length() > 256 * 1024) {
+        throw const FormatException('The General MIDI notice is too large.');
+      }
+      descriptor.verifyReleaseNotice(await notice.readAsBytes());
+    }
+    final cacheRoot = bundledAsset == null
+        ? getTemporaryDirectory
+        : getApplicationSupportDirectory;
+    final store = await (_referenceStore ??= cacheRoot().then(
       (root) => GeneralMidiBankStore(
         Directory(p.join(root.path, 'verified-gm-banks')),
       ),
     ));
-    return store.obtain(
-      GeneralMidiBankDescriptor.reference,
-      openSource: source.openRead,
-    );
+    final file = await store.obtain(descriptor, openSource: source.openRead);
+    if (_bundledReference && !_reportedReferencePreparation) {
+      _reportedReferencePreparation = true;
+      debugPrint(
+        'Local General MIDI bank verified in ${elapsed.elapsedMilliseconds} ms.',
+      );
+    }
+    return file;
   }
 
   Future<void> close() async {
@@ -377,6 +412,34 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       (_archivedMidiPerformanceForClip(clip.clipId) == null
           ? null
           : clip.clipId);
+
+  String? _macMidiPlaybackLabel(AudioTrack clip) {
+    if (!Platform.isMacOS) return null;
+    final sourceId = clip.midiPerformanceSourceClipId ?? clip.clipId;
+    final binding = _archivedMidiPerformanceForClip(sourceId)?.clips
+        .where((entry) => entry.clipId == sourceId)
+        .firstOrNull;
+    if (binding == null || binding.fallbackInstrumentId != clip.instrumentId) {
+      return null;
+    }
+    if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) {
+      return L10n.translateWithParams(
+        context,
+        'General MIDI playback · {sound}',
+        {
+          'sound': L10n.translate(
+            context,
+            generalMidiSoundName(binding.channel, binding.program),
+          ),
+        },
+      );
+    }
+    return L10n.translateWithParams(
+      context,
+      'Mixroom fallback · {instrument}',
+      {'instrument': _instrumentNameFromId(clip.instrumentId)},
+    );
+  }
 
   bool _midiClipKeepsFileTiming(AudioTrack clip) =>
       _archivedMidiPerformanceForClip(
@@ -682,8 +745,16 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _aiAgentSession?.hasActiveTurn != true &&
       _chatTextController.text.trim().isEmpty;
 
+  bool get _canCreateLocalTestMidiPerformance =>
+      _inMidiPerformanceTestLibrary &&
+      const bool.fromEnvironment('MIXROOM_TEST_MIDI_PERFORMANCE_SAVE') &&
+      _GeneralMidiAudition.enabled;
+
   Future<GeneralMidiBankDescriptor?> _refreshMidiCreationBank() async {
     if (!Platform.isMacOS || !_localMidiPerformanceProject) return null;
+    if (_canCreateLocalTestMidiPerformance) {
+      return GeneralMidiBankDescriptor.reference;
+    }
     final approved = GeneralMidiBankDescriptor.approvedForRelease
         .where((entry) => entry.releaseAsset != null)
         .firstOrNull;
@@ -711,11 +782,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
             ),
           ))?.files.singleOrNull?.path;
       if (path == null || !mounted || !_canImportMidiFile) return;
-      final approved = await _refreshMidiCreationBank();
+      final availableBank = await _refreshMidiCreationBank();
       if (!mounted || !_canImportMidiFile) return;
       final previewBank = _GeneralMidiAudition.enabled
           ? GeneralMidiBankDescriptor.reference
-          : approved;
+          : availableBank;
       if (previewBank != null) {
         audition = _GeneralMidiAudition(path, _tempo, previewBank);
       }
@@ -724,7 +795,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         includePerformance: audition != null,
         includeOriginal:
             audition != null &&
-            (_inMidiPerformanceTestLibrary || approved != null),
+            (_inMidiPerformanceTestLibrary || availableBank != null),
       );
       if (!mounted || !_canImportMidiFile) return;
       final projectBeat =
@@ -732,6 +803,17 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           _tempo /
           60000;
       final instruments = preview.parts.map(_midiImportInstrument).toList();
+      final performance = preview.performance;
+      String? generalMidiUnavailableReason;
+      if (availableBank != null) {
+        if (performance == null ||
+            !_hasMidiPerformanceImportCapacity(performance)) {
+          generalMidiUnavailableReason =
+              'This file exceeds the supported General MIDI archive limits.';
+        } else if (performance.events.any((event) => event.port != 0)) {
+          generalMidiUnavailableReason = 'This file uses multiple MIDI ports. Import with Mixroom instruments.';
+        }
+      }
       final plan = await showMidiImportOptions(
         context,
         name: p.basename(path),
@@ -744,12 +826,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         },
         preferredRowId: droppedRowId,
         chooseInstrument: _chooseMidiImportInstrument,
-        auditionOriginal: preview.performance == null ? null : audition?.play,
+        auditionOriginal: performance == null ? null : audition?.play,
         canPrepareAiReference: _canPrepareMidiReference,
         allowGeneralMidiPlayback:
-            approved != null &&
-            preview.performance != null &&
-            preview.performance!.events.every((event) => event.port == 0),
+            availableBank != null && generalMidiUnavailableReason == null,
+        generalMidiUnavailableReason: generalMidiUnavailableReason,
         canAdoptTempo:
             preview.bpm == _clampTempo(preview.bpm) &&
             !preview.hasMapChanges &&
@@ -762,16 +843,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           ? await _refreshMidiCreationBank()
           : null;
       if (!mounted || !_canImportMidiFile) return;
-      if (plan.useGeneralMidiPlayback && creationBank == null) {
-        throw const MidiFileException(
-          'General MIDI creation is unavailable. Import with Mixroom instruments or try again.',
-        );
-      }
       await _applyMidiFileImport(
         preview,
         plan,
         instruments,
-        approvedBank: creationBank,
+        creationBank: creationBank,
       );
     } on MidiFileException catch (error) {
       if (mounted) _showSmallNotice(error.message);
@@ -846,7 +922,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     MidiFilePreview preview,
     MidiImportOptions options,
     List<String> instruments, {
-    GeneralMidiBankDescriptor? approvedBank,
+    GeneralMidiBankDescriptor? creationBank,
   }) async {
     final selected = options.partIndices;
     final targetId = options.destinationRowId;
@@ -857,13 +933,13 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     if (options.keepFileTiming && (performance == null || options.adoptTempo)) {
       throw const MidiFileException('The source MIDI timing is unavailable.');
     }
-    final localReference =
-        _inMidiPerformanceTestLibrary &&
-        const bool.fromEnvironment('MIXROOM_TEST_MIDI_PERFORMANCE_SAVE');
-    final creationBank = localReference
-        ? GeneralMidiBankDescriptor.reference
-        : approvedBank;
+    if (options.useGeneralMidiPlayback && creationBank == null) {
+      throw const MidiFileException(
+        'General MIDI creation is unavailable. Import with Mixroom instruments or try again.',
+      );
+    }
     final recordPerformance =
+        options.useGeneralMidiPlayback &&
         creationBank != null &&
         _unrecognizedMidiPerformanceImports == null &&
         performance != null &&
@@ -887,6 +963,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     void validate() {
       if (mounted &&
           options.useGeneralMidiPlayback &&
+          !_canCreateLocalTestMidiPerformance &&
           context.read<EntitlementService?>()?.canCreateGeneralMidi != true) {
         throw const MidiFileException('General MIDI creation is unavailable.');
       }
@@ -1216,9 +1293,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         );
       } else {
         _showSmallNotice(
-          L10n.translateWithParams(context, 'Imported {count} MIDI parts.', {
-            'count': selected.length.toString(),
-          }),
+          L10n.translateWithParams(
+            context,
+            'Imported {count} MIDI parts with Mixroom instruments.',
+            {'count': selected.length.toString()},
+          ),
         );
       }
     } finally {
@@ -1233,6 +1312,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       'one complementary instrument clip on a new track at the same position. '
       'Keep the imported clip and its notes unchanged.',
     );
+    _midiReferenceDraft = true;
     _chatTextController.value = TextEditingValue(
       text: prompt,
       selection: TextSelection.collapsed(offset: prompt.length),
@@ -1281,7 +1361,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         name: clip.label,
         archive: archive,
         binding: binding,
-        notes: copyMidiNotesForEditing(clip.midiNotes),
+        notes: [for (final note in clip.midiNotes)
+          note.copy(programOverride: ComposerGmPatch.resolve(clip.instrumentId)?.program)],
         startSec: scope == _MidiExportScope.clipPerformance ? 0.0 : clip.offset,
         trimSec: clip.trimStart.inMicroseconds / 1000000 / ratio,
         lengthSec: _clipTimelineDurationSec(clip),
@@ -1461,6 +1542,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         final sourceBeatsPerSecond = _resolvedClipSourceTempoBpm(clip) / 60;
         clips.add(
           MidiExportClip(
+            program: ComposerGmPatch.resolve(clip.instrumentId)?.program,
             offsetBeat: clip.offset * _tempo / 60,
             trimStartBeat:
                 clip.trimStart.inMicroseconds / 1e6 * sourceBeatsPerSecond,

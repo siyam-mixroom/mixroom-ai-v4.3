@@ -47,6 +47,8 @@ returns a boolean. The ordinary note and instrument fields provide recovery.
 Android routes the prepared processor through JNI. Windows completes worker
 loads through the Flutter host window and forwards preview notes to JUCE.
 
+The macOS bundled SFZ resolver tries the percent-encoded Flutter asset path when a literal path with spaces is absent. This covers the pizzicato violin samples used in the Composer listening fixture through the existing instrument-loading channel. [Direct MIDI listening acceptance](composer_v2/DIRECT_MIDI_COMPOSER.md)
+
 On Apple platforms, pause and seek complete on the JUCE message thread before
 the bridge replies. A following Play command starts from that acknowledged
 transport state. The device graph fixture verifies paused seeks and advancing

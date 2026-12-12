@@ -84,6 +84,28 @@ Uint8List? buildMidiPerformanceTimelineSource({
     return null;
   }
 
+  return _encodeSchedule(events, channel, lastFrame, realtime);
+}
+
+/// Generated clips store the patch in their instrument ID. Use the same frame
+/// clock, note ownership and native schedule format as the import renderer.
+Uint8List? buildComposerGmSchedule(List<MidiNote> notes, double bpm, int program, bool drums) {
+  if (!bpm.isFinite || bpm <= 0 || program < 0 || program > 127) return null;
+  const maxFrames = 30 * 60 * midiPerformanceFrameRate;
+  if (notes.length > (MidiPerformance.maxEvents - 3) ~/ 2 ||
+      notes.any((n) => !n.startBeat.isFinite || !n.lengthBeats.isFinite ||
+          (n.startBeat + n.lengthBeats) * 60 / bpm * midiPerformanceFrameRate > maxFrames)) {
+    return null;
+  }
+  final events = collectMidiLaneEvents(archive: null, binding: null, notes: notes,
+      noteBpm: bpm, endFrame: maxFrames + 1)
+    ..removeWhere((event) => event.status == 0xc0)
+    ..insert(0, (frame: 0, status: 0xc0, data1: program, data2: 0));
+  return _encodeSchedule(events, drums ? 9 : 0, math.max(1, events.last.frame), true);
+}
+
+Uint8List? _encodeSchedule(List<MidiLaneEvent> events, int channel, int lastFrame, bool realtime) {
+  const rate = midiPerformanceFrameRate;
   final track = BytesBuilder(copy: false)
     ..add([0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20]); // 500,000 µs per quarter.
   final keysDown = <int>{};

@@ -76,6 +76,8 @@ This development build supports a single archived arrangement with up to eight s
 
 In the opted-in MIDI library, **Source controls**, **Track with source controls** and **Project with source controls** export current notes and supported channel events. Clip scope starts at beat zero. Track and project scopes use the arrangement position. A common source clock reconstructs the tempo and meter map through the exported window. Independent clocks use the project tempo and preserve elapsed timing.
 
+On macOS, the piano roll header for an archived clip shows General MIDI playback and the source program when the bank is active. If the clip plays its assigned Mixroom fallback, the header identifies that instrument. The instrument picker continues to manage the Mixroom assignment.
+
 Left trim restores the applicable source channel setup. Right trim ends the selected channel's voices. Splits and copies use a reference to the original immutable source lane and keep their own note identities. The exporter allocates independent output channels to prevent controls in one clip from cutting voices in another. The MIDI 1.0 channel budget, independent drum-channel collisions and ambiguous repeated-pitch release order can require a smaller selection. The original-file choice is available for captured inputs up to 64 KiB.
 
 Prepared playback and edited export share a frame-ordered lane projection.

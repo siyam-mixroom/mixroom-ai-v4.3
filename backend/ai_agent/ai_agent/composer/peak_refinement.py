@@ -64,12 +64,13 @@ def supports_whole_song_peak(manifest: dict[str, Any]) -> bool:
             and {WHOLE_SONG_PEAK_QUERY, "project.snapshot"} <= set(manifest.get("queries") or []))
 
 
-async def render_whole_song_peak(bridge: DawBridge, revision: str, gain: float | None, *, deadline: float) -> dict[str, Any]:
+async def render_whole_song_peak(bridge: DawBridge, revision: str, gain: float | None, *, deadline: float, production: bool = False) -> dict[str, Any]:
     remaining = min(get_settings().composer_whole_song_render_seconds, deadline - monotonic() - 1.)
     if remaining < .1:
         raise TimeoutError
     response = await bridge.query(WHOLE_SONG_PEAK_QUERY, {
         "expected_state_digest": revision, "gain_db": gain, "budget_ms": int(remaining * 1000),
+        **({"purpose": "production_loudness"} if production else {}),
     }, timeout_s=remaining + 1.)
     waveform = (response.get("analysis") or {}).get("waveform") if isinstance(response, dict) else None
     if not isinstance(waveform, dict) or not waveform.get("scope") or waveform.get("project_revision") != revision:
@@ -80,12 +81,25 @@ async def render_whole_song_peak(bridge: DawBridge, revision: str, gain: float |
     ) if key in waveform}
 
 
-async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering: list[str], *, deadline: float) -> dict[str, Any]:
+async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering: list[str], *, deadline: float,
+                                 target_lufs: float | None = None) -> dict[str, Any]:
     original = await render_whole_song_peak(bridge, revision, None, deadline=deadline)
     levels = original.get("loudness") or {}
     peak, loudness, gain = levels.get("true_peak_dbtp"), levels.get("integrated_lufs"), original.get("observed_gain_db")
     if not isinstance(peak, (int, float)) or not isinstance(loudness, (int, float)) or not isinstance(gain, (int, float)):
         return {"decision": "render_unavailable"}
+    if peak <= -1. and target_lufs is not None and abs(target_lufs - loudness) > 1:
+        delta = max(-6., min(6., target_lufs - loudness, -1.35 - peak))
+        chosen = round(max(-60., min(6., gain + delta)), 3)
+        if abs(chosen - gain) >= .5 and not await bridge.steering(seen_steering):
+            trial = await render_whole_song_peak(bridge, revision, chosen, deadline=deadline, production=True)
+            verdict = compare_peak_safety(original, trial, expected_revisions=(revision, revision), target_lufs=target_lufs)
+            if (verdict["choose"] == "trial" and trial["protected_fingerprint"] == original["protected_fingerprint"]
+                    and trial["pcm_sha256"] != original["pcm_sha256"]):
+                return {"decision": "approval_required", "baseline": original, "candidate": trial,
+                        "target_lufs": target_lufs, "revision_before": revision,
+                        "proposal": {"gain_db": chosen, "candidate_fingerprint": trial["render_fingerprint"]}}
+        return {"decision": "loudness_target_unmet", "baseline": original}
     if peak <= -1.:
         return {"decision": "already_meets_ceiling", "baseline": original}
     minimum = round(max(.25, peak + 1.1), 2)
@@ -102,6 +116,7 @@ async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering
         verdict = compare_peak_safety(original, trial, expected_revisions=(revision, revision))
         if verdict["choose"] == "trial" and trial["pcm_sha256"] != original["pcm_sha256"]:
             return {"decision": "approval_required", "baseline": original, "candidate": trial,
+                    **({"target_lufs": target_lufs} if target_lufs is not None else {}),
                     "proposal": {"gain_db": chosen, "candidate_fingerprint": trial["render_fingerprint"]},
                     "revision_before": revision}
     return {"decision": "no_verified_improvement", "baseline": original}
@@ -118,6 +133,7 @@ async def verify_whole_song_peak(bridge: DawBridge, trial: dict[str, Any], revis
     matched = (isinstance(gain, (int, float)) and abs(gain - trial["proposal"]["gain_db"]) <= .001
                and all(final.get(key) == candidate.get(key) for key in (
                    "protected_fingerprint", "render_fingerprint", "pcm_sha256", "range_beats", "sample_rate", "frames", "channels", "render_config")))
-    valid = compare_peak_safety(trial["baseline"], final, expected_revisions=(trial["revision_before"], revision))
+    valid = compare_peak_safety(trial["baseline"], final, expected_revisions=(trial["revision_before"], revision),
+                                target_lufs=trial.get("target_lufs"))
     return {"decision": "verified_applied" if matched and valid["choose"] == "trial" else "applied_verification_mismatch",
             "final": final}
