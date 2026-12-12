@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:mixroom/helpers/midi_performance.dart';
+import 'package:mixroom/helpers/standard_midi_file.dart';
 
 /// Source-event ownership for an ordinary editable MIDI clip. The IDs are in
 /// the order of the importer projection and remain useful after note edits.
@@ -19,11 +23,18 @@ class MidiPerformanceImport {
   MidiPerformanceImport({
     required this.id,
     required this.bankSha256,
+    this.bankId,
+    this.bankVersion,
     required this.keepFileTiming,
     required this.projectionBpm,
     required this.performance,
+    this.originalSmfBase64,
     required List<MidiPerformanceClipBinding> clips,
-  }) : clips = List.unmodifiable([
+    Map<String, Object?>? persistedSource,
+  }) : _persistedSource = persistedSource == null
+           ? null
+           : Map.unmodifiable(persistedSource),
+       clips = List.unmodifiable([
          for (final clip in clips)
            (
              clipId: clip.clipId,
@@ -43,12 +54,36 @@ class MidiPerformanceImport {
   static const maxNotes = 50000;
   static final _bankDigestPattern = RegExp(r'^[a-f0-9]{64}$');
 
+  final Map<String, Object?>? _persistedSource;
   final String id;
   final String bankSha256;
+  final String? bankId;
+  final String? bankVersion;
   final bool keepFileTiming;
   final double projectionBpm;
   final MidiPerformance performance;
+  final String? originalSmfBase64;
   final List<MidiPerformanceClipBinding> clips;
+
+  Uint8List? originalSmfBytes() => _readOriginal(originalSmfBase64);
+
+  static Uint8List? _readOriginal(Object? encoded) {
+    if (encoded is! String ||
+        encoded.length > ((maxArchivedMidiSourceBytes + 2) ~/ 3) * 4) {
+      return null;
+    }
+    try {
+      final bytes = base64Decode(encoded);
+      if (bytes.length < 14 ||
+          bytes.length > maxArchivedMidiSourceBytes ||
+          ascii.decode(bytes.take(4).toList(), allowInvalid: true) != 'MThd') {
+        return null;
+      }
+      return bytes;
+    } on FormatException {
+      return null;
+    }
+  }
 
   static bool _validId(Object? value) =>
       value is String && value.isNotEmpty && value.length <= 128;
@@ -57,13 +92,18 @@ class MidiPerformanceImport {
     if (raw is! Map || raw['version'] != version) return null;
     final id = raw['id'];
     final digest = raw['bankSha256'];
+    final bankId = raw['bankId'];
+    final bankVersion = raw['bankVersion'];
     final keepFileTiming = raw['keepFileTiming'];
     final bpm = raw['projectionBpm'];
     final rawClips = raw['clips'];
+    final original = raw['originalSmfBase64'];
     if (id is! String ||
         !_validId(id) ||
         digest is! String ||
         !_bankDigestPattern.hasMatch(digest) ||
+        ((bankId != null || bankVersion != null) &&
+            (!_validId(bankId) || !_validId(bankVersion))) ||
         keepFileTiming is! bool ||
         bpm is! num ||
         !bpm.isFinite ||
@@ -73,6 +113,7 @@ class MidiPerformanceImport {
         rawClips.length > 128) {
       return null;
     }
+    if (original != null && _readOriginal(original) == null) return null;
     final performance = MidiPerformance.tryRead(raw['performance']);
     if (performance == null ||
         performance.events.isEmpty ||
@@ -136,33 +177,42 @@ class MidiPerformanceImport {
     return MidiPerformanceImport(
       id: id,
       bankSha256: digest,
+      bankId: bankId as String?,
+      bankVersion: bankVersion as String?,
       keepFileTiming: keepFileTiming,
       projectionBpm: bpm.toDouble(),
       performance: performance,
+      originalSmfBase64: original as String?,
       clips: clips,
+      persistedSource: Map<String, Object?>.from(raw),
     );
   }
 
-  Map<String, Object?> toJson() => {
-    'version': version,
-    'id': id,
-    'bankSha256': bankSha256,
-    'keepFileTiming': keepFileTiming,
-    'projectionBpm': projectionBpm,
-    'performance': performance.toJson(),
-    'clips': [
-      for (final clip in clips)
-        {
-          'clipId': clip.clipId,
-          'track': clip.track,
-          'channel': clip.channel,
-          'program': clip.program,
-          'originalNoteIds': clip.originalNoteIds,
-          if (clip.fallbackInstrumentId != null)
-            'fallbackInstrumentId': clip.fallbackInstrumentId,
-          if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
-          if (clip.rowOwnsPan) 'rowOwnsPan': true,
-        },
-    ],
-  };
+  Map<String, Object?> toJson() =>
+      _persistedSource ??
+      {
+        'version': version,
+        'id': id,
+        'bankSha256': bankSha256,
+        if (bankId != null) 'bankId': bankId,
+        if (bankVersion != null) 'bankVersion': bankVersion,
+        'keepFileTiming': keepFileTiming,
+        'projectionBpm': projectionBpm,
+        'performance': performance.toJson(),
+        if (originalSmfBase64 != null) 'originalSmfBase64': originalSmfBase64,
+        'clips': [
+          for (final clip in clips)
+            {
+              'clipId': clip.clipId,
+              'track': clip.track,
+              'channel': clip.channel,
+              'program': clip.program,
+              'originalNoteIds': clip.originalNoteIds,
+              if (clip.fallbackInstrumentId != null)
+                'fallbackInstrumentId': clip.fallbackInstrumentId,
+              if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
+              if (clip.rowOwnsPan) 'rowOwnsPan': true,
+            },
+        ],
+      };
 }

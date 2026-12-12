@@ -134,6 +134,21 @@ class MidiPerformance {
     }
   }
 
+  double tickAtSeconds(double seconds) {
+    var low = 0;
+    var high = _tempoPoints.length;
+    while (high - low > 1) {
+      final middle = (low + high) ~/ 2;
+      if (_tempoPoints[middle].seconds > seconds) {
+        high = middle;
+      } else {
+        low = middle;
+      }
+    }
+    final point = _tempoPoints[low];
+    return point.tick + (seconds - point.seconds) / point.secondsPerTick;
+  }
+
   double secondsAtTick(int tick, {double? projectBpm}) {
     if (projectBpm != null) {
       if (!projectBpm.isFinite || projectBpm <= 0) {

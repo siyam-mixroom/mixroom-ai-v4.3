@@ -61,6 +61,8 @@ class EntitlementService extends ChangeNotifier {
   DateTime? _lastSyncedAtUtc;
   DateTime? _accountSurfaceLastSyncedAtUtc;
   DateTime? _featureFlagsLastSyncedAtUtc;
+  Stopwatch? _liveFeatureFlagsAge;
+  int _featureFlagsRequestId = 0;
 
   String? _boundUserId;
   Future<void>? _refreshInFlight;
@@ -106,6 +108,10 @@ class EntitlementService extends ChangeNotifier {
       _appFeatureFlags.accountPlanBillingEnabled;
   bool get areIapPurchasesEnabled => _appFeatureFlags.iapPurchasesEnabled;
   bool get areCloudProjectsEnabled => _appFeatureFlags.cloudProjectsEnabled;
+  bool get canCreateGeneralMidi =>
+      _boundUserId != null &&
+      _auth?.signedInUser?.userId == _boundUserId &&
+      _appFeatureFlags.allowsGeneralMidiCreation(_liveFeatureFlagsAge?.elapsed);
 
   String? get storeAccountToken {
     final raw = _auth?.signedInUser?.userId.trim() ?? '';
@@ -166,6 +172,7 @@ class EntitlementService extends ChangeNotifier {
   void bindAuth(AuthService auth) {
     if (identical(_auth, auth)) return;
     _detachAuthListener();
+    _liveFeatureFlagsAge = null;
     _auth = auth;
     _authListener = _handleAuthStateChanged;
     auth.addListener(_authListener!);
@@ -458,11 +465,16 @@ class EntitlementService extends ChangeNotifier {
     final auth = _auth;
     final user = auth?.signedInUser;
     if (auth == null || user == null) return;
-    final generation = _accountGeneration;
-    bool current() =>
-        generation == _accountGeneration && _boundUserId == user.userId;
     if (!force && !_areFeatureFlagsStale) return;
 
+    final generation = _accountGeneration;
+    final requestId = ++_featureFlagsRequestId;
+    bool current() =>
+        generation == _accountGeneration &&
+        requestId == _featureFlagsRequestId &&
+        identical(_auth, auth) &&
+        _boundUserId == user.userId;
+    _liveFeatureFlagsAge = null;
     try {
       if (!AppApiConfig.hasApiBaseUrl) return;
       final json = await _getAuthed('/v1/feature-flags');
@@ -472,10 +484,12 @@ class EntitlementService extends ChangeNotifier {
         fallback: AppFeatureFlags.defaults(),
       );
       _featureFlagsLastSyncedAtUtc = DateTime.now().toUtc();
+      _liveFeatureFlagsAge = Stopwatch()..start();
       await _writeCachedFeatureFlags(user.userId, _appFeatureFlags);
       if (current()) notifyListeners();
     } catch (_) {
-      // Keep cached/local defaults if remote flags are temporarily unavailable.
+      // Billing keeps cached/local defaults. Advanced MIDI needs a live result.
+      if (current()) notifyListeners();
     }
   }
 
@@ -1104,6 +1118,7 @@ class EntitlementService extends ChangeNotifier {
 
   void _resetAccountRequests() {
     _accountGeneration++;
+    _liveFeatureFlagsAge = null;
     _isLoading = false;
     _isAccountSurfaceLoading = false;
     _refreshInFlight = null;

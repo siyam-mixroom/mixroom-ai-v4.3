@@ -18,9 +18,21 @@ preferences, undo/recovery metadata, and optional cloud-facing state. This page
 points to the code that owns those concerns and records the invariants that
 should not drift.
 
-Imported MIDI uses the existing note and instrument identifiers and persists starting volume and pan as ordinary row mixer state. The import undo command records these initial values so a recreated lane restores its mix. [Standard MIDI files](standard_midi_files.md)
+Imported MIDI uses the existing note and instrument identifiers and persists starting volume and pan as ordinary row mixer state. The import undo command records these initial values so a recreated lane restores its mix. [Standard MIDI files](standard_midi_files.md) New archive entries record bank ID, version and digest. Older pilot archives identify the bank by digest.
 
-A debug fixture library can exercise a versioned source MIDI archive in the same JSON write as the editable clips. The importer saves one shared source per import, linked by clip and original note IDs. Undo and redo apply the archive together with the imported clips. The fixture reader preserves an unrecognized archive as opaque data. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture)
+A split or copied MIDI clip stores its source clip ID in the clip JSON. The immutable source archive lives once per import. Each view retains its own notes, trim, position and mixer state.
+
+The General MIDI real-time test build derives the native schedule from the archived controllers and current editable notes during clip admission. Decoded samples and native schedule checkpoints live with the graph and are never serialized.
+
+A debug fixture library can exercise a versioned source MIDI archive in the same JSON write as the editable clips. The importer saves one shared source per import, linked by clip and original note IDs. Undo and redo apply the archive together with the imported clips. The fixture reader preserves an unrecognized archive as opaque data. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture) Advanced MIDI snapshots compare the loaded music revision under the project-file lock. A bounded compressed import undo record can share the same snapshot with a large import. A creation flag change does not alter the reader or erase an existing archive.
+
+The editor, metadata writer and in-place bundle replacement acquire a local
+kernel lock for the canonical project path. Save checks the loaded performance
+revision before replacement. The lock lives outside the project so a directory
+swap preserves writer coordination. Older app versions must use a detached
+compatible copy to edit the notes independently. Canonical advanced Cloud
+publication stays gated until the server protects these revisions from older
+writers. [Project safety acceptance](midi-production/IMPLEMENTATION_STATUS.md)
 
 ## Client Entry Points
 

@@ -25,6 +25,8 @@ Assistant delivery and journaling run in Flutter. The editor uses the existing J
 
 Mac debug assistant analysis requests an exact bounded PCM window through `exportMix`. The optional isolated fader request changes a copy of the row in the export snapshot. The offline graph has its own FX clock and uses captured built-in state. Hosted plugins, missing assets and active playback prevent an isolated fader trial. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
 
+The native Composer listening fixture loads each accepted MIDI take into a disposable editor project and renders the exact clip snapshot through JUCE. The renderer uses the same presets, tempo and row gain within each pair. [Direct MIDI listening acceptance](composer_v2/DIRECT_MIDI_COMPOSER.md)
+
 - Dart API: `juce_audio_engine/lib/juce_audio_engine.dart`
 - Platform interface: `juce_audio_engine/lib/juce_audio_engine_platform_interface.dart`
 - Method channel implementation: `juce_audio_engine/lib/juce_audio_engine_method_channel.dart`
@@ -33,7 +35,18 @@ Mac debug assistant analysis requests an exact bounded PCM window through `expor
 - Editor callers: `lib/screens/audio_editor.dart`,
   `lib/screens/audio_timeline_pro.dart`, and helpers under `lib/helpers/`
 
-Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md)
+Standard MIDI import can initialize mixer gain and pan on newly created instrument lanes from supported starting controls. The engine applies these through the ordinary row mixer. [Standard MIDI files](standard_midi_files.md) The native renderer retains a shared decoded bank for the life of the graph processors that use it. The renderer checks the full melodic program list and standard percussion coverage before admission. Bank eligibility for an existing local project is determined by its saved identity. Missing resources leave the compatible instrument available. General MIDI preparation metrics contain only an outcome category and elapsed milliseconds. Audio processing records no performance contents.
+
+The GM1 voice adapter applies modulation-wheel MSB and LSB through the preset vibrato oscillator. Reset clears both channel modulation and its contribution to active voices.
+
+The real-time General MIDI candidate schedules event edges within each callback at the current graph rate and clip tempo ratio. The MIDI loader shares immutable decoded bank samples and preallocates channels and voices. Seek and loop use a checkpoint every 64 events, bounded replay of controller state, and held-note reattack. Offline WAV rendering instantiates a fresh synth from the same schedule. See [the runtime evidence](midi-production/IMPLEMENTATION_STATUS.md).
+
+Admission budgets account for the SoundFont regions sounded by each held note.
+The graph retires processors after a render-generation grace interval, which
+keeps their bank leases valid through a callback. The opt-in Mac device profile
+records the maximum elapsed callback time, its render phase, the device
+deadline and reported xruns. Audio acceptance uses those worst-case results
+alongside percentile timings.
 
 The macOS debug timeline fixture shares prepared General MIDI PCM between a live timeline processor and the isolated offline graph. The editor sends current notes and archived controller timing to the preparation worker. The serial preparation worker shares one verified decoded SoundFont across a batch while each rendered clip has its own voices and channel state. It releases the bank when preparation finishes. Clip identity stays MIDI and scheduling, mixer routing and export keep using the existing JUCE graph. [Prepared timeline playback](standard_midi_files.md#prepared-timeline-playback)
 

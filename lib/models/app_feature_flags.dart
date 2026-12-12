@@ -10,6 +10,8 @@ class AppFeatureFlagKeys {
       'subscription_enforcement_enabled';
   static const String iapPurchasesEnabled = 'iap_purchases_enabled';
   static const String cloudProjectsEnabled = 'cloud_projects_enabled';
+  static const String generalMidiCreationEnabled =
+      'general_midi_creation_enabled';
 }
 
 class AppFeatureFlags {
@@ -29,6 +31,7 @@ class AppFeatureFlags {
         AppFeatureFlagKeys.iapPurchasesEnabled: IapConfig.purchasesEnabled,
         AppFeatureFlagKeys.cloudProjectsEnabled:
             AppApiConfig.cloudProjectsEnabled,
+        AppFeatureFlagKeys.generalMidiCreationEnabled: false,
       },
       updatedAt: null,
       source: 'local',
@@ -51,6 +54,10 @@ class AppFeatureFlags {
         }
       }
     }
+    nextFlags[AppFeatureFlagKeys.generalMidiCreationEnabled] =
+        json['source'] == 'remote' &&
+        rawFlags is Map &&
+        rawFlags[AppFeatureFlagKeys.generalMidiCreationEnabled] == true;
     return AppFeatureFlags(
       flags: Map<String, bool>.unmodifiable(nextFlags),
       updatedAt: (json['updated_at'] ?? '').toString().trim().isEmpty
@@ -79,6 +86,13 @@ class AppFeatureFlags {
   bool get cloudProjectsEnabled =>
       flags[AppFeatureFlagKeys.cloudProjectsEnabled] ??
       AppApiConfig.cloudProjectsEnabled;
+
+  bool allowsGeneralMidiCreation(Duration? verifiedAge) =>
+      source == 'remote' &&
+      verifiedAge != null &&
+      !verifiedAge.isNegative &&
+      verifiedAge < const Duration(minutes: 5) &&
+      flags[AppFeatureFlagKeys.generalMidiCreationEnabled] == true;
 
   static bool? _localOverrideFor(String key) {
     switch (key) {

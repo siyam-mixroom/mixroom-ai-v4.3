@@ -34,8 +34,6 @@
 
 namespace {
 
-juce::ScopedJuceInitialiser_GUI g_juce_initialiser;
-
 const flutter::EncodableValue* FindValue(const flutter::EncodableMap* args,
                                          const char* key) {
   if (args == nullptr) return nullptr;
@@ -59,6 +57,14 @@ int FindInt(const flutter::EncodableMap* args, const char* key,
     }
   }
   return default_value;
+}
+
+std::int64_t FindInt64(const flutter::EncodableMap* args, const char* key) {
+  const auto* raw = FindValue(args, key);
+  if (raw == nullptr) return 0;
+  if (const auto* value = std::get_if<int64_t>(raw)) return *value;
+  if (const auto* value = std::get_if<int32_t>(raw)) return *value;
+  return 0;
 }
 
 double FindDouble(const flutter::EncodableMap* args, const char* key,
@@ -933,7 +939,9 @@ void JuceAudioEnginePlugin::RunRecordingTask(
     std::function<flutter::EncodableValue()> operation,
     std::function<void(flutter::EncodableValue&)> after) {
   auto completion = std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
-  const HWND window = registrar_->GetView()->GetNativeWindow();
+  // Flutter gives the plugin its child view HWND. The registered delegate
+  // receives messages from the runner's host HWND, including task results.
+  const HWND window = GetAncestor(registrar_->GetView()->GetNativeWindow(), GA_ROOT);
   recording_tasks_->worker.addJob([this, completion, operation, after, window] {
     flutter::EncodableValue value;
     try { value = operation(); }
@@ -952,6 +960,12 @@ void JuceAudioEnginePlugin::RunRecordingTask(
 // static
 void JuceAudioEnginePlugin::RegisterWithRegistrar(
     flutter::PluginRegistrarWindows* registrar) {
+  // JUCE creates a Windows message manager. Do this on Flutter's platform
+  // thread after the DLL loader lock has been released. The engine and its
+  // message manager live until process exit.
+  static const auto* const juce_runtime = new juce::ScopedJuceInitialiser_GUI();
+  (void)juce_runtime;
+
   auto channel =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           registrar->messenger(), "juce_audio_engine",
@@ -1039,6 +1053,17 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       return;
     }
 
+    if (method_call.method_name() == "getEngineDiagnostics") {
+      auto diagnostics = CallOnMessageThreadSync(
+          [] { return JuceEngine::get().getEngineDiagnostics(); });
+      auto object = std::make_unique<juce::DynamicObject>();
+      for (int i = 0; i < diagnostics.size(); ++i) {
+        object->setProperty(diagnostics.getName(i), diagnostics.getValueAt(i));
+      }
+      result->Success(JuceVarToEncodable(juce::var(object.release())));
+      return;
+    }
+
     if (method_call.method_name() == "shutdown") {
       CallOnMessageThreadSync([] { JuceEngine::get().shutdownEngine(); });
       result->Success(flutter::EncodableValue());
@@ -1116,8 +1141,9 @@ void JuceAudioEnginePlugin::HandleMethodCall(
     }
 
     if (method_call.method_name() == "play") {
-      CallOnMessageThreadSync([] { JuceEngine::get().play(); });
-      result->Success(flutter::EncodableValue());
+      const bool played =
+          CallOnMessageThreadSync([] { return JuceEngine::get().play(); });
+      result->Success(flutter::EncodableValue(played));
       return;
     }
 
@@ -1401,6 +1427,19 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       return;
     }
 
+    if (method_call.method_name() == "playPreviewMidiNote") {
+      const int clip = FindInt(args, "clip", -1);
+      const int pitch = FindInt(args, "pitch", 60);
+      const float velocity = static_cast<float>(FindDouble(args, "velocity", 0.9));
+      const int duration_ms = FindInt(args, "durationMs", 220);
+      const bool played = CallOnMessageThreadSync([=] {
+        return JuceEngine::get().playPreviewMidiNote(
+            clip, pitch, velocity, duration_ms);
+      });
+      result->Success(flutter::EncodableValue(played));
+      return;
+    }
+
     if (method_call.method_name() == "loadMidiClip") {
       const int clip = FindInt(args, "clip", 0);
       const int row = ResolveRowId(args, 0);
@@ -1414,6 +1453,33 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       const double start_sec = FindDouble(args, "startSec", 0.0);
       const double length_sec = FindDouble(args, "lengthSec", 0.0);
       const double offset_sec = FindDouble(args, "inFileOffsetSec", 0.0);
+      const auto* source = FindValue(args, "generalMidi");
+      const auto* bank_arg = FindValue(args, "generalMidiBank");
+      const auto* key_arg = FindValue(args, "generalMidiBankKey");
+      if (source != nullptr || bank_arg != nullptr || key_arg != nullptr) {
+        const auto* bytes = source == nullptr ? nullptr
+            : std::get_if<std::vector<uint8_t>>(source);
+        const auto bank = ToJuceString(FindString(args, "generalMidiBank"));
+        const auto key = ToJuceString(FindString(args, "generalMidiBankKey"));
+        if (bytes == nullptr || bytes->empty() || bytes->size() > mixroom::smf::maxBytes ||
+            key.length() != 64 || !juce::File::isAbsolutePath(bank)) {
+          result->Success(flutter::EncodableValue(false));
+          return;
+        }
+        const auto request = FindInt64(args, "loadRequestId");
+        RunRecordingTask(std::move(result), [=, input = *bytes] {
+          auto prepared = JuceEngine::get().prepareBuiltInMidiClipLoad(
+              clip, row, ToJuceString(instrument_id), ToJuceString(instrument_name),
+              notes, params, source_tempo, start_sec, length_sec, offset_sec,
+              request, juce::File{}, juce::MemoryBlock(input.data(), input.size()),
+              juce::File(bank), key);
+          const bool installed = prepared != nullptr && CallOnMessageThreadSync([&] {
+            return JuceEngine::get().installPreparedMidiClipLoad(prepared);
+          });
+          return flutter::EncodableValue(installed);
+        });
+        return;
+      }
 
       const bool ok = CallOnMessageThreadSync([=] {
         return JuceEngine::get().loadMidiClip(
@@ -1421,6 +1487,16 @@ void JuceAudioEnginePlugin::HandleMethodCall(
             notes, params, source_tempo, start_sec, length_sec, offset_sec);
       });
       result->Success(flutter::EncodableValue(ok));
+      return;
+    }
+
+    if (method_call.method_name() == "cancelMidiClipLoad") {
+      const int clip = FindInt(args, "clip", -1);
+      const auto request = FindInt64(args, "loadRequestId");
+      const bool cancelled = CallOnMessageThreadSync([=] {
+        return JuceEngine::get().cancelMidiClipLoad(clip, request);
+      });
+      result->Success(flutter::EncodableValue(cancelled));
       return;
     }
 

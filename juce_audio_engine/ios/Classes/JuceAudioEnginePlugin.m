@@ -314,7 +314,7 @@ static dispatch_queue_t MixroomBuiltInMidiClipPreparationQueue(void) {
     return queue;
 }
 
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 static dispatch_queue_t MixroomGeneralMidiPreviewQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t onceToken;
@@ -8388,7 +8388,7 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                 completion([FlutterStandardTypedData typedDataWithBytes:output]);
             });
         });
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
     } else if ([call.method isEqualToString:@"renderGeneralMidiPreview"]) {
         NSString *input = args[@"input"];
         NSString *bank = args[@"bank"];
@@ -8446,6 +8446,26 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         double inFileOffsetSec = [args[@"inFileOffsetSec"] doubleValue];
         int64_t loadRequestId = [args[@"loadRequestId"] longLongValue];
         NSString *preparedAudioPath = nil;
+        NSData *generalMidi = nil;
+        NSString *generalMidiBank = nil;
+        NSString *generalMidiBankKey = nil;
+        if (args[@"generalMidi"] != nil || args[@"generalMidiBank"] != nil ||
+            args[@"generalMidiBankKey"] != nil) {
+            if (![args[@"generalMidi"] isKindOfClass:[FlutterStandardTypedData class]] ||
+                ![args[@"generalMidiBank"] isKindOfClass:[NSString class]] ||
+                ![args[@"generalMidiBankKey"] isKindOfClass:[NSString class]]) {
+                result(@(NO));
+                return;
+            }
+            generalMidi = [args[@"generalMidi"] data];
+            generalMidiBank = args[@"generalMidiBank"];
+            generalMidiBankKey = args[@"generalMidiBankKey"];
+            if (generalMidi.length == 0 || generalMidi.length > 8 * 1024 * 1024 ||
+                generalMidiBankKey.length != 64) {
+                result(@(NO));
+                return;
+            }
+        }
 #if defined(DEBUG) && TARGET_OS_OSX
         if ([args[@"preparedAudioPath"] isKindOfClass:[NSString class]]) {
             preparedAudioPath = [args[@"preparedAudioPath"] copy];
@@ -8480,7 +8500,10 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                                          lengthSec:lengthSec
                                    inFileOffsetSec:inFileOffsetSec
                                      loadRequestId:loadRequestId
-                                preparedAudioPath:preparedAudioPath];
+                                preparedAudioPath:preparedAudioPath
+                                       generalMidi:generalMidi
+                                   generalMidiBank:generalMidiBank
+                                generalMidiBankKey:generalMidiBankKey];
             dispatch_async(dispatch_get_main_queue(), ^{
                 loadResult(@(ok));
             });

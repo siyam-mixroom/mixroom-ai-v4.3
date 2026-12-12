@@ -19,6 +19,55 @@ void main() {
   });
 
   group('EntitlementService', () {
+    test('cached and out-of-order flags cannot authorize MIDI creation', () async {
+      const key = 'mixroom.feature_flags.v1.user-1';
+      http.Response flags(bool enabled) => http.Response(
+        jsonEncode({
+          'source': 'remote',
+          'flags': {'general_midi_creation_enabled': enabled},
+        }),
+        200,
+      );
+      SharedPreferences.setMockInitialValues({key: flags(true).body});
+      final api = FakeSubscriptionApi();
+      final pending = <Completer<http.Response>>[];
+      final service = EntitlementService(
+        httpClient: FakeHttpClient((request) async {
+          if (request.url.path.endsWith('/v1/feature-flags')) {
+            final response = Completer<http.Response>();
+            pending.add(response);
+            return response.future;
+          }
+          return api.handle(request);
+        }),
+      );
+      service.bindAuth(buildSignedInAuthService());
+      await flushAsync();
+      expect(pending, hasLength(1));
+      expect(service.canCreateGeneralMidi, isFalse);
+      pending.removeAt(0).complete(flags(true));
+      await flushAsync();
+      expect(service.canCreateGeneralMidi, isTrue);
+
+      final older = service.refreshFeatureFlags(force: true);
+      await flushAsync();
+      final newer = service.refreshFeatureFlags(force: true);
+      await flushAsync();
+      expect(service.canCreateGeneralMidi, isFalse);
+      expect(pending, hasLength(2));
+      pending.removeLast().complete(flags(false));
+      await newer;
+      pending.removeLast().complete(flags(true));
+      await older;
+      expect(service.canCreateGeneralMidi, isFalse);
+
+      final offline = service.refreshFeatureFlags(force: true);
+      await flushAsync();
+      pending.removeLast().complete(http.Response('', 503));
+      await offline;
+      expect(service.canCreateGeneralMidi, isFalse);
+    });
+
     test('exposes local billing catalog before network account surface loads',
         () {
       final service = EntitlementService(

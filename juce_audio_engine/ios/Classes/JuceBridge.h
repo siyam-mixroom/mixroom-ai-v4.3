@@ -7,7 +7,7 @@
 + (NSData * _Nonnull)processStandardMidiFileObjC:(NSData * _Nonnull)data
                                       importing:(BOOL)importing
                              includePerformance:(BOOL)includePerformance;
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 + (NSData * _Nonnull)renderGeneralMidiPreviewObjC:(NSString * _Nonnull)inputPath
                                         bankPath:(NSString * _Nonnull)bankPath
                                       outputPath:(NSString * _Nonnull)outputPath
@@ -218,7 +218,10 @@
                lengthSec:(double)lengthSec
          inFileOffsetSec:(double)inFileOffsetSec
            loadRequestId:(int64_t)loadRequestId
-      preparedAudioPath:(nullable NSString *)preparedAudioPath;
+      preparedAudioPath:(nullable NSString *)preparedAudioPath
+             generalMidi:(nullable NSData *)generalMidi
+         generalMidiBank:(nullable NSString *)generalMidiBank
+      generalMidiBankKey:(nullable NSString *)generalMidiBankKey;
 + (BOOL)cancelMidiClipLoadObjC:(NSInteger)clipIndex
                  requestId:(int64_t)loadRequestId;
 + (BOOL)updateMidiClipObjC:(NSInteger)clipIndex

@@ -119,7 +119,9 @@ class _MidiTestPicker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
-    expect(allowedExtensions, midiFileExtensions);
+    if (!listEquals(allowedExtensions, midiFileExtensions)) {
+      throw StateError('The import picker must use the MIDI extensions.');
+    }
     final path = input;
     if (path == null) return null;
     return FilePickerResult([
@@ -141,7 +143,9 @@ class _MidiTestPicker extends FilePicker {
     Uint8List? bytes,
     bool lockParentWindow = false,
   }) async {
-    expect(allowedExtensions, midiFileExtensions);
+    if (!listEquals(allowedExtensions, midiFileExtensions)) {
+      throw StateError('The export picker must use the MIDI extensions.');
+    }
     return output;
   }
 }
@@ -161,16 +165,22 @@ Future<void> _waitFor(
 void main() {
   const testReference = bool.fromEnvironment('AI_AGENT_MIDI_REFERENCE_QA');
   const testTimeline = bool.fromEnvironment('MIXROOM_TEST_GM_TIMELINE');
+  const testRealtime = bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME');
+  const directEditor = bool.fromEnvironment('MIXROOM_TEST_GM_DIRECT_EDITOR');
+  const bankSwitchDirectory = String.fromEnvironment(
+    'MIXROOM_TEST_GM_BANK_SWITCH',
+  );
   const expectFallback = bool.fromEnvironment(
     'MIXROOM_TEST_GM_EXPECT_FALLBACK',
   );
   const privateMidi = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_MIDI');
+  const privateWav = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_WAV');
   const testPerformance = bool.fromEnvironment(
     'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
   );
   const preparationTimeout = Duration(minutes: 3);
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  binding.framePolicy = testReference
+  binding.framePolicy = testReference || testRealtime
       ? LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps
       : LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   for (final fixtureName in [
@@ -184,6 +194,18 @@ void main() {
     final reference = fixtureName == 'reference_import';
     final sourceClock = fixtureName == 'performance_source_clock';
     final privateSource = fixtureName == 'private_general_midi';
+    Future<void> keepPrivateWav(File wav) async {
+      if (privateSource && privateWav.isNotEmpty) {
+        expect(await File(privateWav).exists(), isFalse);
+        await wav.copy(privateWav);
+      }
+    }
+
+    final selectGeneralMidi =
+        testPerformance &&
+        (sourceClock ||
+            privateSource ||
+            fixtureName == 'mixed_small_selected_row');
     testWidgets(
       reference
           ? 'import as AI reference stages the selected MIDI and sends nothing'
@@ -192,7 +214,7 @@ void main() {
         SharedPreferences.setMockInitialValues({});
         await DawOnboardingPrefs.markSeen('integration-user');
         await DawOnboardingPrefs.markSeen(null);
-        if (reference) {
+        if (reference || testRealtime) {
           tester.view.physicalSize = const Size(1280, 800);
           tester.view.devicePixelRatio = 1;
           addTearDown(() {
@@ -292,19 +314,383 @@ void main() {
               ),
             ),
           );
-          await _waitFor(
-            tester,
-            () =>
-                controller.isAttached &&
-                controller.snapshot()['project_ready'] == true,
-            timeout: testTimeline
-                ? preparationTimeout
-                : const Duration(seconds: 40),
-          );
+          bool ready() =>
+              controller.isAttached &&
+              controller.snapshot()['project_ready'] == true;
+          if (directEditor) {
+            await tester.runAsync(() async {
+              final deadline = DateTime.now().add(preparationTimeout);
+              while (!ready() && DateTime.now().isBefore(deadline)) {
+                await Future<void>.delayed(const Duration(milliseconds: 80));
+              }
+              expect(ready(), isTrue);
+            });
+          } else {
+            await _waitFor(
+              tester,
+              () =>
+                  controller.isAttached &&
+                  controller.snapshot()['project_ready'] == true,
+              timeout: testTimeline
+                  ? preparationTimeout
+                  : const Duration(seconds: 40),
+            );
+          }
           return controller;
         }
 
         final controller = await openProject();
+        if (directEditor) {
+          final evidence = await tester.runAsync(() async {
+            final parsed = await readStandardMidiFile(input.path);
+            expect(controller.snapshot()['clips'], isEmpty);
+            final importing = Stopwatch()..start();
+            await controller
+                .midiFixture('import_midi_for_verification', path: input.path)
+                .timeout(preparationTimeout);
+            final imported = controller.snapshot();
+            final prepared = (imported['realtime_midi_clips'] as Map)
+                .cast<String, int>();
+            expect(
+              prepared,
+              hasLength(expectFallback ? 0 : parsed.parts.length),
+            );
+            final clips = (imported['clips'] as List).cast<Map>();
+            expect(clips, hasLength(parsed.parts.length));
+            final notes = clips
+                .expand((clip) => clip['midi_notes'] as List)
+                .length;
+            expect(notes, parsed.parts.expand((part) => part.notes).length);
+            if (privateSource) {
+              expect(clips, hasLength(7));
+              expect(notes, 2407);
+            }
+            debugPrint(
+              'General MIDI editor imported ${clips.length} clips and $notes notes in ${importing.elapsedMilliseconds} ms.',
+            );
+
+            final clipId = clips.first['clip_id'] as String;
+            final sourcePitch =
+                (clips.first['midi_notes'] as List).first['pitch'] as int;
+            final editedPitch = sourcePitch == 127 ? 126 : sourcePitch + 1;
+            if (!privateSource) {
+              await controller.midiFixture('change_midi_fixture_tempo');
+              expect(controller.snapshot()['tempo_bpm'], 90);
+              await controller.undo();
+              expect(controller.snapshot()['tempo_bpm'], imported['tempo_bpm']);
+
+              await controller.repitchMidiNote(clipId, editedPitch);
+              if (!expectFallback) {
+                expect(
+                  (await controller.midiFixture(
+                    'audition_general_midi',
+                  ))?['played'],
+                  isTrue,
+                );
+              }
+              final output = File(
+                p.join(fixture.directory.path, 'editor-edited.mid'),
+              );
+              await controller.midiFixture(
+                'write_midi_for_verification',
+                path: output.path,
+              );
+              final exported = await readStandardMidiFile(
+                output.path,
+                includePerformance: true,
+              );
+              expect(exported.parts, hasLength(parsed.parts.length));
+              expect(exported.parts.first.notes.first.pitch, editedPitch);
+              await controller.undo();
+              expect(
+                (controller.snapshot()['clips'] as List)
+                    .first['midi_notes']
+                    .first['pitch'],
+                sourcePitch,
+              );
+              await controller.redo();
+              if (!expectFallback) {
+                Future<Digest> mixerRender(String name) async {
+                  final output = File(
+                    p.join(directory.path, 'editor-mixer-$name.wav'),
+                  );
+                  expect(
+                    await JuceAudioEngine.exportMix(
+                      output.path,
+                      sampleRate: 48000,
+                      wavBitDepth: 24,
+                      wavDithering: false,
+                      clipSnapshotJson: controller.audioExportClipSnapshot(),
+                    ),
+                    output.path,
+                  );
+                  final bytes = await output.readAsBytes();
+                  expect(_wavHasSignal(bytes), isTrue);
+                  return sha256.convert(bytes);
+                }
+
+                final neutral = await mixerRender('neutral');
+                final mixed = await controller.midiFixture(
+                  'verify_midi_row_gain_and_pan',
+                );
+                expect(mixed?['gain'], 1.25);
+                expect(mixed?['pan'], .2);
+                expect(await mixerRender('gain-pan'), isNot(neutral));
+                await controller.undo();
+                await controller.undo();
+                final muted = await controller.midiFixture(
+                  'verify_midi_row_mute',
+                );
+                expect(muted?['muted'], isTrue);
+                final withoutRow = await mixerRender('muted');
+                expect(withoutRow, isNot(neutral));
+                await controller.undo();
+                final soloed = await controller.midiFixture(
+                  'verify_midi_row_solo',
+                );
+                expect(soloed?['soloed'], isTrue);
+                expect(await mixerRender('solo'), isNot(withoutRow));
+                await controller.undo();
+                expect(await mixerRender('restored'), neutral);
+
+                final edit = await controller.midiFixture(
+                  'edit_midi_arrangement_for_verification',
+                );
+                expect(edit?['startMs'], 200);
+                expect(edit?['trimStartUs'], 25125);
+                expect(edit?['duplicated'], isTrue);
+                final transformed = controller.snapshot();
+                expect(
+                  transformed['realtime_midi_clips'],
+                  hasLength(clips.length + 2),
+                );
+                await controller.midiFixture('save');
+                final edited = await ProjectManager.readProjectJson(
+                  fixture.directory,
+                );
+                final aliases = (edited['tracks'] as List).cast<Map>().where(
+                  (clip) => clip['midiPerformanceSourceClipId'] == clipId,
+                );
+                expect(aliases, hasLength(2));
+                for (var i = 0; i < 4; i++) {
+                  await controller.undo();
+                }
+                expect(controller.snapshot()['clips'], hasLength(clips.length));
+                debugPrint(
+                  'General MIDI editor verified tempo, move, fractional trim, split, duplicate and undo.',
+                );
+
+                final stems = <Digest>{};
+                final stemLengths = <int>{};
+                final stemDirectory = await directory.createTemp(
+                  'editor-stems-',
+                );
+                try {
+                  final rendered = await controller.midiFixture(
+                    'write_mac_wav_stems_for_verification',
+                    path: stemDirectory.path,
+                  );
+                  final paths = (rendered?['files'] as List).cast<String>();
+                  expect(paths, hasLength(prepared.length));
+                  for (final stemPath in paths) {
+                    final samples = await File(stemPath).readAsBytes();
+                    expect(_wavHasSignal(samples), isTrue);
+                    stems.add(sha256.convert(samples));
+                    stemLengths.add(samples.length);
+                  }
+                } finally {
+                  await stemDirectory.delete(recursive: true);
+                }
+                expect(stems, hasLength(prepared.length));
+                expect(stemLengths, hasLength(1));
+
+                await JuceAudioEngine.setMasterMeterEnabled(true);
+                try {
+                  await controller.transportControl('play');
+                  await JuceAudioEngine.setLoopRegion(
+                    enabled: true,
+                    startSeconds: .1,
+                    endSeconds: .35,
+                  );
+                  await JuceAudioEngine.seekTransport(.15);
+                  var heardSignal = false;
+                  for (var i = 0; i < 20; i++) {
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 25),
+                    );
+                    final meter = await JuceAudioEngine.getMasterMeterValues();
+                    heardSignal =
+                        heardSignal || meter.take(2).any((peak) => peak > .001);
+                  }
+                  expect(heardSignal, isTrue);
+                  expect(
+                    await JuceAudioEngine.getCurrentPosition(0),
+                    inInclusiveRange(.07, .38),
+                  );
+                } finally {
+                  await controller.transportControl('pause');
+                  await JuceAudioEngine.setLoopRegion(
+                    enabled: false,
+                    startSeconds: 0,
+                    endSeconds: 0,
+                  );
+                  await JuceAudioEngine.setMasterMeterEnabled(false);
+                }
+              }
+            }
+            await controller.midiFixture('save');
+            final saved = await ProjectManager.readProjectJson(
+              fixture.directory,
+            );
+            expect(saved[MidiPerformanceImport.projectKey], hasLength(1));
+
+            final wav = File(p.join(directory.path, 'editor-performance.wav'));
+            expect(
+              await JuceAudioEngine.exportMix(
+                wav.path,
+                sampleRate: 48000,
+                wavBitDepth: 24,
+                wavDithering: false,
+                clipSnapshotJson: controller.audioExportClipSnapshot(),
+              ).timeout(const Duration(seconds: 90)),
+              wav.path,
+            );
+            final output = await wav.readAsBytes();
+            expect(_wavHasSignal(output), isTrue);
+            await keepPrivateWav(wav);
+            debugPrint(
+              'General MIDI editor exported its mix and saved the archive.',
+            );
+            return sha256.convert(output);
+          });
+          expect(evidence, isNotNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => controller.waitForEditorShutdown().timeout(
+              const Duration(seconds: 25),
+            ),
+          );
+          final reopening = Stopwatch()..start();
+          final reopened = await openProject();
+          await tester.runAsync(() async {
+            final after = reopened.snapshot();
+            expect(after['clips'], isNotEmpty);
+            expect(
+              after['realtime_midi_clips'],
+              hasLength(expectFallback ? 0 : (after['clips'] as List).length),
+            );
+            final output = File(p.join(directory.path, 'editor-reopened.wav'));
+            expect(
+              await JuceAudioEngine.exportMix(
+                output.path,
+                sampleRate: 48000,
+                wavBitDepth: 24,
+                wavDithering: false,
+                clipSnapshotJson: reopened.audioExportClipSnapshot(),
+              ).timeout(const Duration(seconds: 90)),
+              output.path,
+            );
+            expect(sha256.convert(await output.readAsBytes()), evidence);
+            debugPrint(
+              'General MIDI editor reopened and reproduced its saved mix after ${reopening.elapsedMilliseconds} ms.',
+            );
+          });
+          final reopenedSnapshot = reopened.snapshot();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(
+            () => reopened.waitForEditorShutdown().timeout(
+              const Duration(seconds: 25),
+            ),
+          );
+          if (bankSwitchDirectory.isNotEmpty) {
+            expect(expectFallback, isFalse);
+            final bank = Link(p.join(bankSwitchDirectory, 'reference.sf3'));
+            expect(
+              const String.fromEnvironment('MIXROOM_DEV_GM_BANK'),
+              bank.path,
+            );
+            expect(
+              await File(p.join(bankSwitchDirectory, '.mixroom-midi-test'))
+                  .exists(),
+              isTrue,
+            );
+            expect(await bank.exists(), isTrue);
+            final savedBefore = await ProjectManager.readProjectJson(
+              fixture.directory,
+            );
+            final offline = await bank.rename('${bank.path}.offline');
+            try {
+              final fallback = await openProject();
+              expect(fallback.snapshot()['realtime_midi_clips'], isEmpty);
+              expect(fallback.snapshot()['clips'], reopenedSnapshot['clips']);
+              await tester.runAsync(() async {
+                final wav = File(
+                  p.join(directory.path, 'editor-missing-bank.wav'),
+                );
+                expect(
+                  await JuceAudioEngine.exportMix(
+                    wav.path,
+                    sampleRate: 48000,
+                    wavBitDepth: 24,
+                    wavDithering: false,
+                    clipSnapshotJson: fallback.audioExportClipSnapshot(),
+                  ),
+                  wav.path,
+                );
+                final bytes = await wav.readAsBytes();
+                expect(_wavHasSignal(bytes), isTrue);
+                expect(sha256.convert(bytes), isNot(evidence));
+                await fallback.midiFixture('save');
+                final preserved = await ProjectManager.readProjectJson(
+                  fixture.directory,
+                );
+                expect(
+                  preserved[MidiPerformanceImport.projectKey],
+                  savedBefore[MidiPerformanceImport.projectKey],
+                );
+              });
+              await tester.pumpWidget(const SizedBox.shrink());
+              await tester.runAsync(
+                () => fallback.waitForEditorShutdown().timeout(
+                  const Duration(seconds: 25),
+                ),
+              );
+            } finally {
+              await offline.rename(bank.path);
+            }
+            final restored = await openProject();
+            expect(
+              restored.snapshot()['realtime_midi_clips'],
+              hasLength((restored.snapshot()['clips'] as List).length),
+            );
+            await tester.runAsync(() async {
+              final wav = File(
+                p.join(directory.path, 'editor-restored-bank.wav'),
+              );
+              expect(
+                await JuceAudioEngine.exportMix(
+                  wav.path,
+                  sampleRate: 48000,
+                  wavBitDepth: 24,
+                  wavDithering: false,
+                  clipSnapshotJson: restored.audioExportClipSnapshot(),
+                ),
+                wav.path,
+              );
+              expect(sha256.convert(await wav.readAsBytes()), evidence);
+            });
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(
+              () => restored.waitForEditorShutdown().timeout(
+                const Duration(seconds: 25),
+              ),
+            );
+            debugPrint(
+              'General MIDI editor preserved the archive during fallback and restored the same mix.',
+            );
+          }
+          return;
+        }
         final baseline = controller.snapshot();
         final existing = baseline['clips'] as List;
         final add = find.bySemanticsLabel('Add');
@@ -383,6 +769,19 @@ void main() {
           await tester.tap(timing);
           await tester.pump();
         }
+        if (testPerformance) {
+          final generalMidi = find.widgetWithText(
+            CheckboxListTile,
+            'Use General MIDI instruments',
+          );
+          await tester.ensureVisible(generalMidi);
+          expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
+          if (selectGeneralMidi) {
+            await tester.tap(generalMidi);
+            await tester.pump();
+            expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+          }
+        }
         if (privateSource) {
           final source = await readStandardMidiFile(input.path);
           expect(source.parts, hasLength(7));
@@ -408,6 +807,7 @@ void main() {
           expect(ready['undo_depth'], (baseline['undo_depth'] as int) + 1);
           final prepared = ready['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(7));
+          if (testRealtime) expect(ready['realtime_midi_clips'], prepared);
           final clips = (controller.snapshot()['clips'] as List).cast<Map>();
           expect(
             clips.fold<int>(
@@ -430,6 +830,7 @@ void main() {
           );
           expect(rendered, wav.path);
           expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          await keepPrivateWav(wav);
           debugPrint('Exported the full private timeline to a WAV.');
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(() => controller.waitForEditorShutdown());
@@ -453,7 +854,7 @@ void main() {
         expect((imported['clips'] as List).take(existing.length), existing);
         final bpm = baseline['tempo_bpm'] as num;
         final expectedOffset = 4 * 60000 / bpm;
-        final source = testPerformance
+        final source = selectGeneralMidi
             ? await readStandardMidiFile(input.path, includePerformance: true)
             : null;
         final performance = source?.performance;
@@ -532,7 +933,7 @@ void main() {
           }
         }
 
-        if (testTimeline && expectFallback) {
+        if (testTimeline && expectFallback && selectGeneralMidi) {
           expect(imported['prepared_midi_clips'], isEmpty);
           await waitForSave(
             (state) => state[MidiPerformanceImport.projectKey] is List,
@@ -569,6 +970,9 @@ void main() {
           final clipId = newClips[4]['clip_id'] as String;
           final prepared = controller.snapshot()['prepared_midi_clips'] as Map;
           expect(prepared, hasLength(parts.length));
+          if (testRealtime) {
+            expect(controller.snapshot()['realtime_midi_clips'], prepared);
+          }
           Future<Digest> exportAudio(
             AudioEditorEvaluationController editor,
             String name,
@@ -656,43 +1060,65 @@ void main() {
 
           await controller.repitchMidiNote(clipId, 88);
           expect(controller.snapshot()['prepared_midi_clips'], prepared);
+          if (testRealtime) {
+            expect(controller.snapshot()['realtime_midi_clips'], prepared);
+            final audition = await controller.midiFixture(
+              'audition_general_midi',
+            );
+            expect(audition?['played'], isTrue);
+          }
           final modifiedAudio = await exportAudio(
             controller,
             'repitched-audio',
           );
           expect(modifiedAudio, isNot(originalAudio));
 
-          final settings = find.byWidgetPredicate(
-            (widget) =>
-                widget is Semantics &&
-                widget.properties.identifier == 'daw.project_settings',
-          );
-          await _waitFor(
-            tester,
-            () => settings.hitTestable().evaluate().isNotEmpty,
-          );
-          await tester.tap(settings.hitTestable().first);
-          final export = find.byKey(const ValueKey('editor_export_midi'));
-          await _waitFor(
-            tester,
-            () => export.hitTestable().evaluate().isNotEmpty,
-          );
-          await tester.tap(export.hitTestable().first);
+          if (testRealtime) {
+            expect(
+              controller.snapshot()['selected_clip_ids'],
+              contains(clipId),
+            );
+            await controller.midiFixture('export_general_midi');
+          } else {
+            final settings = find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics &&
+                  widget.properties.identifier == 'daw.project_settings',
+            );
+            await _waitFor(
+              tester,
+              () => settings.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(settings.hitTestable().first);
+            final export = find.byKey(const ValueKey('editor_export_midi'));
+            await _waitFor(
+              tester,
+              () => export.hitTestable().evaluate().isNotEmpty,
+            );
+            await tester.tap(export.hitTestable().first);
+          }
           final sourceControls = find.widgetWithText(
             TextButton,
             'Source controls',
           );
-          await _waitFor(
-            tester,
-            () => sourceControls.hitTestable().evaluate().isNotEmpty,
-          );
+          await _waitFor(tester, () => sourceControls.evaluate().isNotEmpty);
+          await tester.ensureVisible(sourceControls);
           final midi = File(p.join(directory.path, 'edited-performance.mid'));
           picker.output = midi.path;
           await tester.tap(sourceControls.hitTestable().last);
-          await _waitFor(
-            tester,
-            () => midi.existsSync() && midi.lengthSync() > 14,
+          final exportErrors = find.textContaining(
+            RegExp(
+              'Could not save the MIDI file|cannot be reproduced|'
+              'unsupported for edited performance|overlap|selection exceeds|'
+              'MIDI export has too many|MIDI performance is unavailable',
+            ),
           );
+          await _waitFor(tester, () {
+            for (final message in tester.widgetList<Text>(exportErrors)) {
+              fail('The clip export reported: ${message.data}');
+            }
+            return midi.existsSync() && midi.lengthSync() > 14;
+          });
           final exported = await readStandardMidiFile(
             midi.path,
             includePerformance: true,
@@ -713,6 +1139,54 @@ void main() {
             exported.performance!.secondsAtTick(bend.tick),
             closeTo(performance!.secondsAtTick(2400), 1 / 48000),
           );
+
+          if (testRealtime) {
+            final allParts = File(
+              p.join(directory.path, 'all-performance.mid'),
+            );
+            picker.output = allParts.path;
+            await controller.midiFixture('export_general_midi');
+            final all = find.widgetWithText(
+              TextButton,
+              'Project with source controls',
+            );
+            await _waitFor(tester, () => all.evaluate().isNotEmpty);
+            await tester.ensureVisible(all);
+            await tester.tap(all);
+            await _waitFor(
+              tester,
+              () => allParts.existsSync() && allParts.lengthSync() > 14,
+            );
+            final arrangement = await readStandardMidiFile(
+              allParts.path,
+              includePerformance: true,
+            );
+            expect(arrangement.parts, hasLength(parts.length));
+            expect(
+              arrangement.parts
+                  .expand((part) => part.notes)
+                  .map((note) => note.pitch),
+              unorderedEquals([60, 36, 38, 69, 88, 79]),
+            );
+
+            final stems = <Digest>{};
+            for (final id in prepared.values.cast<int>()) {
+              final output = File(p.join(directory.path, 'stem-$id.wav'));
+              final path = await JuceAudioEngine.exportMix(
+                output.path,
+                sampleRate: 48000,
+                wavBitDepth: 24,
+                wavDithering: false,
+                clipSnapshotJson: controller.audioExportClipSnapshot(),
+                audibleClipIds: [id],
+              );
+              expect(path, output.path);
+              final bytes = await output.readAsBytes();
+              expect(_wavHasSignal(bytes), isTrue);
+              stems.add(sha256.convert(bytes));
+            }
+            expect(stems, hasLength(parts.length));
+          }
 
           await controller.undo();
           expect(await exportAudio(controller, 'undo-audio'), originalAudio);
@@ -744,14 +1218,14 @@ void main() {
           return;
         }
 
-        final initialSave = testPerformance
+        final initialSave = selectGeneralMidi
             ? await waitForSave(
                 (state) => state[MidiPerformanceImport.projectKey] is List,
               )
             : null;
         await controller.undo();
         expect(controller.snapshot()['clips'], existing);
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           await waitForSave(
             (state) => !state.containsKey(MidiPerformanceImport.projectKey),
           );
@@ -765,7 +1239,7 @@ void main() {
               existing.length + parts.length,
         );
         final archived = saved[MidiPerformanceImport.projectKey];
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           expect(archived, initialSave![MidiPerformanceImport.projectKey]);
           final stored = MidiPerformanceImport.tryRead(
             (archived as List).single,
@@ -816,7 +1290,7 @@ void main() {
           existing.length + parts.length,
         );
 
-        if (testPerformance) {
+        if (selectGeneralMidi) {
           await reopened.undo();
           expect(reopened.snapshot()['clips'], existing);
           await waitForSave(
