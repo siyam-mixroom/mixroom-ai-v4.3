@@ -30,7 +30,7 @@ Composer V2 uses the existing Compose and Produce tools. It selects in-memory MI
 
 Direct Compose uses an internal row reference for segmented MIDI when the editor advertises support. It places every segment in one prepared transaction. Produce retains the physical clip IDs and offsets from verified placements and checks the revision again before any additional batch. The primary agent can also measure existing MIDI through the read-only `evaluate_midi` tool. [Composer acceptance record](../composer_v2/ACCEPTANCE.md)
 
-Local V4 Compose can select Direct MIDI. Explicit pitch-sequence and chord-tone constraints are checked before the existing editor transaction. The worker logs the provider and receipt count after the editor verifies a local Compose edit. [Direct MIDI acceptance](../composer_v2/DIRECT_MIDI_COMPOSER.md)
+Local V4 Compose and Produce default to Direct MIDI. Produce pins the provider at plan approval. Explicit pitch-sequence and chord-tone constraints are checked before the existing editor transaction. The worker logs the provider and receipt count after the editor verifies a local Compose edit. [Direct MIDI Produce](../composer_v2/DIRECT_MIDI_PRODUCE.md)
 
 Revisit when command schema ownership, the transaction boundary, provider cost controls or the resume protocol changes.
 
@@ -41,3 +41,5 @@ An approved production records its verified project revision and remaining secti
 A capable Mac debug client can also advertise `analysis.midi_trial`. The primary agent can use `refine_midi` to compare a revision-bound phrase variation before opening the existing durable MIDI replacement approval. The shared executor rechecks the project revision and records a single transaction. Post-commit render evidence is tied to the resulting revision. [Music Intelligence V2](../composer_v2/MUSIC_INTELLIGENCE_V2.md)
 
 V2.1 MIDI approval uses `ask.user` with the existing `pick_candidate` mode. Its option references are local, opaque audition grants. The durable mutation frame includes the expected source and selected render fingerprints, common window and chosen preview reference. The editor completes asynchronous validation and then checks the exact grant synchronously immediately before the undoable write. The worker distinguishes failed comparison, a completed no-change comparison, and committed PCM equivalence. [Refinement contract and limits](../composer_v2/MUSIC_INTELLIGENCE_V2.md)
+
+Local Direct MIDI Produce pins its workflow and shared musical parameters in the approved plan. Dependent parts receive bounded, verified candidate or committed MIDI. Missing required context stops the dependent part. Additive accompaniment keeps existing clips and global settings intact. [Direct MIDI Produce and acceptance](../composer_v2/DIRECT_MIDI_PRODUCE.md)

@@ -162,6 +162,15 @@ _PRODUCE_SCHEMA: dict[str, Any] = {
             "maximum": 1200,
             "description": "Only when the user asked for a length: 180 for '3 min', 90 for 'a minute and a half'.",
         },
+        "intended_use": {
+            "type": "string", "enum": ["background", "featured", "loop", "accompaniment"],
+            "description": "Preserve the user's intended use. Music under narration or speech is background. New parts under a selected melody are accompaniment.",
+        },
+        "reference_clip_ids": {
+            "type": "array", "maxItems": 8, "uniqueItems": True,
+            "items": {"type": "string", "minLength": 1, "maxLength": 160},
+            "description": "Known MIDI clips to keep as read-only references. For accompaniment use kind new_song and the user's selected clip IDs.",
+        },
         "continue_after_build": {
             "type": "boolean",
             "description": "True when the user asks for evaluation, creative refinement, or another task after this build.",
