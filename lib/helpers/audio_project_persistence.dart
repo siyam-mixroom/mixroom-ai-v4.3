@@ -101,7 +101,7 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     required Directory projectDir,
     required Map<String, dynamic> projectState,
     required AudioProjectSaveMode mode,
-  }) => ProjectFileOperations.exclusive(
+  }) => ProjectFileOperations.exclusiveWrite(
     projectDir,
     () => _saveProjectState(
       projectDir: projectDir,

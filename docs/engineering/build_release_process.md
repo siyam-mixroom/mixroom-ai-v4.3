@@ -32,6 +32,15 @@ lint/build does not authorize deployment or prove live IAM/storage compatibility
 Build app releases with Flutter 3.47.4 and its bundled Dart 3.13.3. The exact
 Flutter version is enforced by `pubspec.yaml` and the Windows build workflow.
 
+General MIDI release packages require redistribution approval for the exact
+bank and its notices. Verify the release manifest and then verify the installed
+Flutter assets in the signed candidate.
+
+```sh
+dart run tool/check_midi_release_assets.dart
+dart run tool/check_midi_release_assets.dart /path/to/flutter_assets
+```
+
 Run docs freshness:
 
 ```bash
