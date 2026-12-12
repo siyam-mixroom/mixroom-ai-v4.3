@@ -1,9 +1,8 @@
 """Turn one CompositionBrief into MIDI commands: a new clip, or new notes for an existing clip.
 
-    load skills → pattern search → write_spec → validate
-    A failed spec is rewritten at most twice. Library patterns are examples in
-    the prompt. The model still returns notation, and the renderer still expands it.
-    The caller inserts the commands in the same transaction as the rest of the batch.
+The notation provider renders a CompositionSpec. Direct MIDI supplies the events
+itself. The caller inserts validated commands in the same transaction as the rest
+of the batch.
 """
 from __future__ import annotations
 
@@ -22,6 +21,7 @@ from ..graphs.common import stable_id
 from ..observability.logging import get_logger
 from .brief import build_brief, compose_problem, find_clip
 from .context import brief_length, build_context, harmony_problem, harmony_spans, resolve_references
+from .direct_midi import DraftResult, generate_direct_midi
 from .evaluate import comparable_preferences, evaluate
 from .models import Candidate, MidiNote, MidiTrack, contract_problems
 from .patterns import retrieve_patterns
@@ -66,12 +66,18 @@ async def realize_commands(
     share_new_row: bool = False,
     provider_diagnostics: list[dict[str, Any]] | None = None,
     repair_with_rules: bool = False,
+    creative_provider: str | None = None,
+    initial_direct_draft: DraftResult | None = None,
+    read_window: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
 
     expanded: list[dict[str, Any]] = []
-    deadline = time.monotonic() + get_settings().composer_request_timeout
+    reference_rows: set[int] = set()
+    settings = get_settings()
+    deadline = time.monotonic() + settings.composer_request_timeout
+    default_provider = creative_provider or ("llm" if writer is not None else settings.composer_provider)
     for command in commands:
         if command["name"] not in COMPOSE_NAMES:
             expanded.append(command)
@@ -79,6 +85,12 @@ async def realize_commands(
         args = command["args"]
         if problem := compose_problem(args):
             return [], f"I couldn't write that part safely, so I didn't change the project. {problem}"
+        provider = args.get("provider") or default_provider
+        if args.get("operation"):
+            provider = "rules"
+        direct_midi = provider == "direct_midi"
+        if direct_midi and not settings.is_local:
+            return [], "Direct MIDI is available only in local development."
         source_notes = None
         if args.get("clip_id"):
             clip = find_clip(snapshot, args["clip_id"])
@@ -100,6 +112,11 @@ async def realize_commands(
             return [], f"I couldn't write that part safely, so I didn't change the project. {_short_write_error(exc)}"
         if problems := contract_problems("CompositionBrief", brief):
             return [], f"I couldn't use that composition brief. {problems[0]}"
+        constraints = brief["constraints"]
+        if constraints.get("preserve_pitch_sequence") and (not direct_midi or not source_notes):
+            return [], "Keeping the exact pitch sequence requires a Direct MIDI rewrite of an existing MIDI clip."
+        if constraints.get("exact_harmony") and (not direct_midi or not brief.get("harmony") or brief["role"] == "drums"):
+            return [], "Exact harmony requires a pitched Direct MIDI part and an explicit chord progression."
         if brief.get("harmony") and (problem := harmony_problem(brief["harmony"], brief["project"])):
             return [], f"I couldn't use the shared harmony. {problem}"
         if brief.get("harmony"):
@@ -115,18 +132,35 @@ async def realize_commands(
                 brief["harmony_origin"] = "approved_plan" if args.get("approved_harmony") else "plan"
             else:
                 brief["harmony_origin"] = "explicit"
-        brief["musical_context"] = await build_context(brief, snapshot, read_notes, args.get("staged_parts"))
+        brief["musical_context"] = await build_context(
+            brief, snapshot, read_notes, args.get("staged_parts"), include_note_events=direct_midi,
+            production_context=direct_midi and args.get("production_context") is True, read_window=read_window,
+        )
         if missing := brief["musical_context"].get("missing_references"):
             return [], f"I couldn't read the requested MIDI references within the project limits: {', '.join(missing)}."
+        if incomplete := brief["musical_context"].get("incomplete_required_context"):
+            return [], f"The required production MIDI exceeds the context limit: {', '.join(incomplete)}."
         if not brief.get("harmony") and any(item["relation"] == "follow_harmony" for item in brief["relationships"]):
             if not brief["musical_context"]["harmony_spans"]:
                 return [], "I couldn't verify the requested reference harmony within the target section."
-        provider = args.get("provider") or ("llm" if writer is not None else get_settings().composer_provider)
+        if args.get("variation_dimension"):
+            brief["variation_dimension"] = args["variation_dimension"]
+        if direct_midi:
+            destination = brief["target"]["destination"]
+            for part in brief["musical_context"]["parts"]:
+                if not part.get("requested_relations"):
+                    continue
+                clip = find_clip(snapshot, part.get("clip_id")) or {}
+                if clip.get("row_id") is not None:
+                    reference_rows.add(clip["row_id"])
+                    if destination.get("row_id") == clip["row_id"]:
+                        return [], "A locked MIDI reference needs a separate destination row."
+                if part.get("note_events_truncated"):
+                    return [], "The locked MIDI reference exceeds the supported phrase window. Choose a shorter range."
         if args.get("operation"):
             brief["operation"] = args["operation"]
             brief["variation_kind"] = args.get("variation_kind")
             brief["variation_amount"] = args.get("variation_amount")
-            provider = "rules"
         controls = {key: val for key, val in (brief.get("groove") or {}).items() if key in {"swing", "humanize"}}
         if args.get("performance") is not None:
             if problems := contract_problems("Performance", args["performance"]):
@@ -141,7 +175,7 @@ async def realize_commands(
             async with asyncio.timeout(max(0., deadline - time.monotonic())):
                 candidate, report, rejected = await _select_candidate(
                     brief, manifest, provider, args.get("provider") is not None, writer, pattern_store, usage, deadline, provider_diagnostics,
-                    repair_with_rules=repair_with_rules and not source_notes)
+                    repair_with_rules=repair_with_rules and not source_notes, user_request=user_text, initial_direct_draft=initial_direct_draft)
             if time.monotonic() >= deadline:
                 raise TimeoutError
         except TimeoutError:
@@ -159,7 +193,10 @@ async def realize_commands(
             evidence.append({"candidate_id": candidate.candidate_id, "provider": candidate.provider,
                              "provider_revision": candidate.provider_revision, "seed": candidate.seed, "provenance": candidate.provenance,
                              "project_revision": candidate.project_revision, "generation_seconds": round(candidate.generation_seconds, 3),
+                             **({"model_usage": candidate.model_usage} if candidate.model_usage else {}),
                              "evaluation": report, "rejected": rejected[:3]})
+    if reference_rows and _edits_reference(expanded, snapshot, reference_rows):
+        return [], "This batch would change the locked reference or its playback. Place the accompaniment on separate rows."
     limits = manifest.get("limits") or {}
     if len(expanded) > (limits.get("max_commands_per_batch") or 16):
         return [], "The generated phrases exceed the editor's atomic command capacity."
@@ -171,14 +208,38 @@ async def realize_commands(
     return expanded, None
 
 
+def _edits_reference(commands: list[dict[str, Any]], snapshot: dict[str, Any], rows: set[int]) -> bool:
+    protected = {c["clip_id"] for c in snapshot.get("clips", []) if c.get("row_id") in rows}
+    groups = {r["group_id"] for r in snapshot.get("rows", []) if r.get("group_id") and r.get("row_id") in rows}
+    for command in commands:
+        name, args = command["name"], command["args"]
+        if name in {"row.select", "project.export", "project.duplicate"} or name.startswith("transport."):
+            continue
+        if name.startswith("project.set_") or name == "row.set_soloed":
+            return True
+        target = args["target"] if isinstance(args.get("target"), dict) else {}
+        if name == "mix.apply_goal" and (target.get("scope") in {"master", "project"} or target.get("group_id") in groups):
+            return True
+        destination = args["destination"] if isinstance(args.get("destination"), dict) else {}
+        if any(row in rows for row in (args.get("row_id"), args.get("destination_row_id"), destination.get("row_id"), target.get("row_id"))):
+            return True
+        if name != "clip.duplicate_to" and (args.get("clip_id") in protected or protected.intersection(args.get("clip_ids") or [])):
+            return True
+        if rows.intersection(args.get("row_ids") or []):
+            return True
+    return False
+
+
 async def _select_candidate(brief, manifest, provider, explicit, writer, pattern_store, usage, deadline, provider_diagnostics,
-                            *, repair_with_rules=False):
+                            *, repair_with_rules=False, user_request="", initial_direct_draft=None):
     settings = get_settings()
     count = brief.get("n_candidates") or 1
-    refinements = min(brief.get("refinement_cycles", 0), count - 1)
+    refinements = 0 if provider == "direct_midi" else min(brief.get("refinement_cycles", 0), count - 1)
     initial_count = count - refinements
     order = [provider]
-    if provider == "hybrid":
+    if provider == "direct_midi":
+        order = [provider] * count
+    elif provider == "hybrid":
         order = ["llm", "midi_llm", "rules"] if settings.composer_midi_llm_enabled else ["llm", "rules"]
     elif provider == "midi_llm" and not explicit:
         order.append("llm")
@@ -207,6 +268,11 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
                     reserved = max(1, reserved)
                 limit = _ATTEMPTS - refinements - len(attempts) - reserved
                 candidate = await _llm_candidate(variation, manifest, writer, pattern_store, usage, attempts, limit)
+            elif kind == "direct_midi":
+                remaining_slots = len(order) - index - 1
+                limit = min(2, _ATTEMPTS - len(attempts) - remaining_slots)
+                candidate = await generate_direct_midi(variation, manifest, user_request, usage=usage, attempts=attempts, limit=limit,
+                                                       **({"initial": initial_direct_draft} if initial_direct_draft is not None else {}))
             else:
                 adapter = MidiLlmProvider(settings) if kind == "midi_llm" else RulesProvider()
                 if isinstance(adapter, MidiLlmProvider):

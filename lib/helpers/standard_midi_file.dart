@@ -106,18 +106,7 @@ class MidiFilePart {
   final MidiInitialMix? initialMix;
   final List<MidiNote> notes;
 
-  String get requestedSound => channel == 10
-      ? 'General MIDI drums'
-      : switch (program) {
-          0 => 'Acoustic Grand Piano',
-          8 => 'Celesta',
-          9 => 'Glockenspiel',
-          32 => 'Acoustic Bass',
-          45 => 'Pizzicato Strings',
-          48 => 'String Ensemble',
-          final int value => 'GM program ${value + 1}',
-          null => 'Default General MIDI piano',
-        };
+  String get requestedSound => generalMidiSoundName(channel, program);
 
   String? get exactBundledInstrument => channel == 10
       ? null
@@ -200,6 +189,19 @@ class MidiFilePreview {
       parts.map((part) => part.sourceTrack).toSet().length;
 }
 
+String generalMidiSoundName(int channel, int? program) => channel == 10
+    ? 'General MIDI drums'
+    : switch (program) {
+        0 => 'Acoustic Grand Piano',
+        8 => 'Celesta',
+        9 => 'Glockenspiel',
+        32 => 'Acoustic Bass',
+        45 => 'Pizzicato Strings',
+        48 => 'String Ensemble',
+        final int value => 'GM program ${value + 1}',
+        null => 'Default General MIDI piano',
+      };
+
 Future<MidiFilePreview> readStandardMidiFile(
   String path, {
   bool includePerformance = false,
@@ -251,6 +253,7 @@ Map<String, dynamic> _decodeMidiResponse(Uint8List? output) {
 
 class MidiExportClip {
   const MidiExportClip({
+    this.program,
     required this.offsetBeat,
     required this.trimStartBeat,
     required this.trimEndBeat,
@@ -259,6 +262,7 @@ class MidiExportClip {
   });
 
   final double offsetBeat;
+  final int? program;
   final double trimStartBeat;
   final double trimEndBeat;
   final List<MidiNote> notes;
@@ -384,7 +388,7 @@ Map<String, dynamic> prepareMidiExport(
           next,
           (note.velocity * 127).round().clamp(1, 127),
           note.midiChannel ?? track.defaultChannel,
-          note.midiProgram ?? -1,
+          clip.program ?? note.midiProgram ?? -1,
         ]);
       }
     }

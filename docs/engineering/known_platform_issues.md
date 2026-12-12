@@ -73,6 +73,10 @@ it factual and tied to current code or release requirements.
 - Treat Windows as a separate build and file-access target. Verify export paths,
   plugin behavior, and bundled native dependencies directly on Windows before
   release.
+- The hosted Windows MIDI runner has no usable output endpoint even with both
+  audio services running. The codec and full-app process fixtures run there.
+  Use a Windows device with an active output for the graph and audition
+  checks. [Device evidence](midi-production/IMPLEMENTATION_STATUS.md)
 
 ## Cross-Platform Risks
 
