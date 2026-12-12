@@ -54,7 +54,15 @@ publication paths retain their stronger no-fallback guards.
 
 ### Experimental General MIDI projects
 
-The performance archive experiment is limited to a disposable debug integration library with no cloud project, publication, workspace or organization metadata. A supported mixed-version writer contract remains a release gate for storing these archives in normal projects. [Performance save fixture](standard_midi_files.md#isolated-performance-save-fixture)
+General MIDI performance archive creation uses an opt-in disposable debug
+library. A portable performance bundle retains the archive. A detached
+compatible copy uses ordinary instruments and editable notes under a new
+project ID. The older-source editor round trip changed and saved the detached
+copy with the canonical checksum intact. An older binary with direct write
+access to the original local directory can still erase archive data. Canonical
+cloud publication stays gated until the server rejects every incompatible
+writer and the oldest supported released clients pass the round trip.
+[General MIDI acceptance](midi-production/IMPLEMENTATION_STATUS.md#concurrent-writers-and-release-packaging)
 
 ## Release provenance and limits
 

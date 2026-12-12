@@ -45,6 +45,7 @@ Future<AudioTrack> _buildMidiTrack(
 Widget _buildEditor({
   required AudioTrack clip,
   required MidiCommitCallback onCommit,
+  String? playbackInstrumentLabel,
   bool Function()? canEdit,
   double projectPlayheadMs = 0,
   ValueListenable<Duration>? projectPlayheadListenable,
@@ -81,7 +82,9 @@ Widget _buildEditor({
           width: width,
           height: height,
           child: PianoRollEditor(
-            canEdit: canEdit,            clip: clip,
+            canEdit: canEdit,
+            clip: clip,
+            playbackInstrumentLabel: playbackInstrumentLabel,
             availableInstruments: availableInstruments,
             bpm: 120,
             beatsPerBar: 4,
@@ -201,6 +204,34 @@ MidiNote _noteById(List<MidiNote> notes, String id) {
 }
 
 void main() {
+  testWidgets('Piano roll shows the active MIDI playback sound', (tester) async {
+    final clip = await _buildMidiTrack([
+      MidiNote(id: 'gm', pitch: 60, startBeat: 0, lengthBeats: 1, velocity: .7),
+    ]);
+    Future<void> pumpEditor(String playbackLabel) => tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        playbackInstrumentLabel: playbackLabel,
+        onCommit: ({
+          required notes,
+          required instrumentParams,
+          required instrumentId,
+          required instrumentName,
+        }) async {},
+      ),
+    );
+
+    const original = 'General MIDI playback · Acoustic Grand Piano';
+    await pumpEditor(original);
+    expect(find.text(original), findsOneWidget);
+
+    const fallback = 'Mixroom fallback · Test Synth';
+    await pumpEditor(fallback);
+    expect(find.text(original), findsNothing);
+    expect(find.text(fallback), findsOneWidget);
+    expect(clip.instrumentName, 'Test Synth');
+  });
+
   testWidgets('Viewer note drags and MIDI auditions never commit or forward input', (tester) async {
     final clip = await _buildMidiTrack([MidiNote(id: 'view', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7)]);
     var commits = 0; var notes = 0;

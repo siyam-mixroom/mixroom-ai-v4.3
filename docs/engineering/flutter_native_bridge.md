@@ -41,7 +41,18 @@ the DAW; see [Audio engine architecture](audio_engine_architecture.md).
 
 The Standard MIDI decoder returns optional starting mixer values on parts with an unambiguous source channel. Flutter consumes this metadata during the ordinary import transaction. The optional performance decode returns a versioned event stream. On macOS debug builds the General MIDI preview and bank-release commands share a serialized preparation queue. [Standard MIDI files](standard_midi_files.md) On macOS the real-time schedule method is compiled in build configurations used by internal testing. Flutter resolves a verified local file for the request. The legacy preview renderer remains available in debug builds. The macOS audition path accepts a verified bundled bank in a rollout build. Timeline processors continue to receive an immutable native schedule.
 
-The opted-in macOS native loader accepts General MIDI schedule bytes, a verified bank path and its content key in the existing cancellable MIDI load. Admission returns the same completion boolean. The ordinary note and instrument fields remain the recovery path.
+The opted-in native loader accepts General MIDI schedule bytes, a verified bank
+path and its content key through the existing cancellable MIDI load. Admission
+returns a boolean. The ordinary note and instrument fields provide recovery.
+Android routes the prepared processor through JNI. Windows completes worker
+loads through the Flutter host window and forwards preview notes to JUCE.
+
+The macOS bundled SFZ resolver tries the percent-encoded Flutter asset path when a literal path with spaces is absent. This covers the pizzicato violin samples used in the Composer listening fixture through the existing instrument-loading channel. [Direct MIDI listening acceptance](composer_v2/DIRECT_MIDI_COMPOSER.md)
+
+On Apple platforms, pause and seek complete on the JUCE message thread before
+the bridge replies. A following Play command starts from that acknowledged
+transport state. The device graph fixture verifies paused seeks and advancing
+playback across rapid command sequences.
 
 ## iOS playback reconciliation (PRO-167)
 

@@ -32,7 +32,7 @@ NOT_ADVERTISED = frozenset({
 })
 CLIENT_QUERIES = (
     "analysis.clip", "analysis.key_tempo", "analysis.master", "analysis.overlap", "analysis.roles",
-    "analysis.rows", "clip.notes", "effects.catalog", "instruments.catalog", "library.search", "project.snapshot",
+    "analysis.rows", "clip.notes", "clip.reference_notes", "effects.catalog", "instruments.catalog", "library.search", "project.snapshot",
 )
 MEASURED_QUERIES = ("analysis.clip", "analysis.master", "analysis.rows")
 CLIENT_MAX_BATCH_BYTES = 512000
@@ -253,6 +253,14 @@ class FakeDaw:
             if clip is None or clip.kind != "midi":
                 raise CommandError("query_failed", "no such MIDI clip")
             return {"clip_id": clip.clip_id, "length_beats": clip.length_beats, "notes": [n.to_json() for n in clip.notes]}
+        if name == "clip.reference_notes":
+            clip = p.clips.get(a["clip_id"])
+            if clip is None or clip.kind != "midi" or a["revision"] != p.state_digest():
+                raise CommandError("stale_state", "reference unavailable")
+            left, right = a["start_beat"], a["end_beat"]
+            notes = [n.to_json() for n in clip.notes if n.start_beat < right and n.start_beat + n.length_beats > left]
+            return {"clip_id": clip.clip_id, "revision": a["revision"], "window": [left, right],
+                    "length_beats": clip.length_beats, "note_count": len(notes), "truncated": len(notes) > 512, "notes": notes[:512]}
         if name == "analysis.clip":
             clip = p.clips.get(a["clip_id"])
             if clip is None:

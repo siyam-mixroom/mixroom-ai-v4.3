@@ -92,6 +92,7 @@ class PianoRollEditor extends StatefulWidget {
     super.key,
     this.canEdit,
     required this.clip,
+    this.playbackInstrumentLabel,
     required this.availableInstruments,
     required this.bpm,
     required this.beatsPerBar,
@@ -121,6 +122,7 @@ class PianoRollEditor extends StatefulWidget {
   });
 
   final AudioTrack clip;
+  final String? playbackInstrumentLabel;
   final List<Map<String, dynamic>> availableInstruments;
   final double bpm;
   final int beatsPerBar;
@@ -3710,9 +3712,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         children: [
           Expanded(
             child: Text(
-              _instrumentName.isEmpty
-                  ? L10n.translate(context, 'Instrument')
-                  : _instrumentName,
+              widget.playbackInstrumentLabel ??
+                  (_instrumentName.isEmpty
+                      ? L10n.translate(context, 'Instrument')
+                      : _instrumentName),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

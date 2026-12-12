@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 enum GeneralMidiBankFormat { sf2, sf3 }
 
+const localMacMidiResourceDirectory = 'MixroomLocalGeneralMidi';
+
 class GeneralMidiBankDescriptor {
   const GeneralMidiBankDescriptor({
     required this.id,
@@ -61,12 +63,73 @@ class GeneralMidiBankDescriptor {
         'https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/',
   );
 
+  /// The same bank identity in the opt-in macOS test bundle, outside Flutter's
+  /// release asset tree. Its notice is the exact upstream download.
+  static final localMacReference = GeneralMidiBankDescriptor(
+    id: reference.id,
+    version: reference.version,
+    sha256Digest: reference.sha256Digest,
+    size: reference.size,
+    format: reference.format,
+    rendererVersion: reference.rendererVersion,
+    licenseReference: reference.licenseReference,
+    attributionReference: reference.attributionReference,
+    releaseAsset: 'assets/general_midi/MuseScore_General.sf3',
+    releaseNoticeAsset: 'assets/general_midi/MuseScore_General_License.md',
+    releaseNoticeSha256:
+        '5ad8d737e13c7f01f5b9674872a82a92b4ba253603e8ed14b9db12293550b4b9',
+  );
+
+  static const localMacUpstreamNotices = <String, String>{
+    'VERSION':
+        '1f930dd1f133c1f97a94fe3acb8db34372cf4c01ffdb2b3ff4ca72f9494121e9',
+    'MuseScore_General_Readme.md':
+        'e4ee85d097cda49a7926ea73e59ea8b7bb90d6ad715f82d20c6bfddf5dcfeb4c',
+    'MuseScore_General_Sample_Sources.csv':
+        'cbec757614fa47d2ba71a2f1276bf010918261d94987cfb678352e9755e9bdd4',
+  };
+
   // Shipping entries require approval of the exact artifact and its notices.
   static const approvedForRelease = <GeneralMidiBankDescriptor>[];
 }
 
-/// Content-addressed local storage. A source is reopened only when the exact
-/// artifact is absent or invalid. Native processors retain decoded bank leases.
+/// Program identities and playable key ranges for the pinned local reference bank.
+class ComposerGmPatch {
+  const ComposerGmPatch(this.program, this.name, this.category, {
+    this.lowKey = 0,
+    this.highKey = 127,
+    this.drums = false,
+  });
+
+  final int program;
+  final String name;
+  final String category;
+  final bool drums;
+  final int lowKey;
+  final int highKey;
+  String get id => 'mixroom.gm.${GeneralMidiBankDescriptor.referenceDigest}.${drums ? "kit" : program}';
+  Map<String, dynamic> get spec => {'id': id, 'name': 'GM $name', 'category': category};
+
+  static const palette = [
+    ComposerGmPatch(0, 'Acoustic Grand Piano', 'keys', lowKey: 12, highKey: 108),
+    ComposerGmPatch(4, 'Electric Piano', 'keys', highKey: 108),
+    ComposerGmPatch(8, 'Celesta', 'keys', highKey: 108),
+    ComposerGmPatch(9, 'Glockenspiel', 'keys'),
+    ComposerGmPatch(11, 'Vibraphone', 'keys', highKey: 108),
+    ComposerGmPatch(24, 'Nylon Guitar', 'guitar'),
+    ComposerGmPatch(32, 'Acoustic Bass', 'bass'),
+    ComposerGmPatch(33, 'Fingered Bass', 'bass', highKey: 84),
+    ComposerGmPatch(45, 'Pizzicato Strings', 'strings', highKey: 108),
+    ComposerGmPatch(48, 'String Ensemble', 'strings'),
+    ComposerGmPatch(89, 'Warm Pad', 'pad'),
+    ComposerGmPatch(0, 'Standard Drum Kit', 'drum', lowKey: 35, highKey: 81, drums: true),
+  ];
+
+  static ComposerGmPatch? resolve(String id) =>
+      palette.where((patch) => patch.id == id).firstOrNull;
+}
+
+/// Content-addressed local storage. Native processors retain decoded bank leases.
 class GeneralMidiBankStore {
   GeneralMidiBankStore(this.directory);
 
