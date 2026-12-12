@@ -7082,9 +7082,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   };
 
   bool _canUseInstrumentForCurrentPlan(String instrumentId) {
-    if (ComposerGmPatch.resolve(instrumentId) != null) {
-      return _canPickGmInstrument;
-    }
+    if (ComposerGmPatch.resolve(instrumentId) != null)
+      return _canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance;
     if (!_isSubscriptionEnforcementEnabled) return true;
     final normalizedId = instrumentId.trim().toLowerCase();
     if (normalizedId.isNotEmpty &&
@@ -11225,10 +11224,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ? base
         : _mergeInstrumentCatalogs([base, hosted]);
     return [
-      ...merged,
-      if (_canPickGmInstrument)
-        ...ComposerGmPatch.palette.map((patch) => patch.spec),
-    ]
+          ...merged,
+          if (_composerGmBank != null && _canCreateLocalTestMidiPerformance)
+            ...ComposerGmPatch.palette.map((patch) => patch.spec),
+        ]
         .where((spec) => !_isPitchLabToolSpec(spec))
         .map((spec) => Map<String, dynamic>.from(spec))
         .toList(growable: false);
@@ -35380,15 +35379,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     final patch = ComposerGmPatch.resolve(instrumentId);
-    if (patch != null && binding == null) {
-      final bank = _composerGmBank;
-      if (bank == null || !_usesRealtimeMidiPerformance) {
-        throw const MidiFileException('This project needs its saved General MIDI bank.');
+    if (patch != null) {
+      if (!_canCreateLocalTestMidiPerformance ||
+          !_usesRealtimeMidiPerformance) {
+        throw const MidiFileException(
+          'This project needs its saved General MIDI bank.',
+        );
       }
-      final events = buildComposerGmSchedule(midiNotes, sourceTempoBpm, patch.program, patch.drums);
-      if (events == null || !await load(generalMidi: (events: events, bankPath: bank.path,
-          bankKey: GeneralMidiBankDescriptor.referenceDigest))) {
-        throw const MidiFileException('Could not install the saved General MIDI program.');
+      final bank = await _GeneralMidiAudition.prepareBank();
+      final events = buildComposerGmSchedule(
+        midiNotes,
+        sourceTempoBpm,
+        patch.program,
+        patch.drums,
+      );
+      if (events == null ||
+          !await load(
+            generalMidi: (
+              events: events,
+              bankPath: bank.path,
+              bankKey: GeneralMidiBankDescriptor.referenceDigest,
+            ),
+          )) {
+        throw const MidiFileException(
+          'Could not install the saved General MIDI program.',
+        );
       }
       if (persistentClipId != null) {
         _preparedMidiTimelineClips[engineClipId] = persistentClipId;
@@ -78352,10 +78367,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     },
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
-    'master_gain': _masterGain,
-    'master_pan': _masterPan,
-    'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
-    'has_verified_master_trial': _verifiedMasterGainCandidate != null &&
+    'waiting_for_ai_choice':
+        _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
+    'has_verified_master_trial':
+        _verifiedMasterGainCandidate != null &&
         _verifiedMasterGainCandidate!.revision == _freshAiV3StateFingerprint(),
     'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
@@ -84123,8 +84138,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       for (final row in _rowEffectSnapshotsByRowId.values) ...row.effects,
       for (final group in _trackGroups) ...group.effects,
     ];
-    if (processing.any((effect) => !{'EQ 3-Band', 'Gain', if (allowProductionLimiter) 'Limiter'}.contains(effect.effectId))) {
-      throw const AiAgentQueryException('Deterministic MIDI comparison supports native Gain and EQ 3-Band processing.', code: 'unsupported_midi_profile');
+    if (processing.any(
+      (effect) => !{'EQ 3-Band', 'Gain'}.contains(effect.effectId),
+    )) {
+      throw const AiAgentQueryException(
+        'Deterministic MIDI comparison supports native Gain and EQ 3-Band processing.',
+        code: 'unsupported_midi_profile',
+      );
     }
     final before = _freshAiV3StateFingerprint();
     final account = context.read<AuthService>().signedInUser?.userId ?? '';
@@ -87237,14 +87257,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         entry.key: List<String>.from(entry.value),
     };
     final answer = aiAgentQueryResult(data, name, args);
-    if (name == 'project.snapshot' && answer is Map && answer['clips'] is List) {
-      for (final row in (answer['rows'] as List).whereType<Map>()) {
-        final index = _rowIndexForId(row['row_id'] as int);
-        if (index >= 0) {
-          row['has_user_automation'] = _automationTargetIdsForRowSync(index)
-              .any((target) => _hasUserAutomationDataForTarget(index, target));
-        }
-      }
+    if (name == 'project.snapshot' &&
+        answer is Map &&
+        answer['clips'] is List) {
       for (final item in (answer['clips'] as List).whereType<Map>()) {
         final index = _clipIndexForPersistentId(item['clip_id']?.toString() ?? '');
         if (index < 0 || item['kind'] != 'midi') continue;
