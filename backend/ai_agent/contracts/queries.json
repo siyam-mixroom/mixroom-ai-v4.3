@@ -24,6 +24,14 @@
       "backed_by": "AudioTrack.midiNotes"
     },
     {
+      "name": "clip.reference_notes",
+      "flutter_backend": true,
+      "description": "Read sounding MIDI notes in a half-open clip-local beat window, including notes held across its start. Bound to the expected project revision.",
+      "params": {"type":"object","properties":{"clip_id":{"type":"string","minLength":1},"start_beat":{"type":"number","minimum":0},"end_beat":{"type":"number","exclusiveMinimum":0},"revision":{"type":"string","minLength":1}},"required":["clip_id","start_beat","end_beat","revision"],"additionalProperties":false},
+      "returns": "The revision, requested window, full count and up to 512 note rows in projected clip-local beats.",
+      "backed_by": "Visible edited MIDI and source clock"
+    },
+    {
       "name": "analysis.clip",
       "flutter_backend": true,
       "flutter_measured": true,
@@ -87,6 +95,7 @@
         "properties": {
           "expected_state_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "gain_db": {"anyOf": [{"type": "number", "minimum": -60, "maximum": 6}, {"type": "null"}]},
+          "purpose": {"type": "string", "enum": ["production_loudness"]},
           "budget_ms": {"type": "integer", "minimum": 100, "maximum": 90000}
         },
         "required": ["expected_state_digest", "gain_db", "budget_ms"],

@@ -69,6 +69,8 @@
           "properties": { "bars": { "type": "integer", "minimum": 1, "maximum": 8 }, "function": { "enum": ["theme", "repeat", "response", "variation", "cadence", "rest"] } }
         } },
         "responsibility": { "type": "string", "maxLength": 160 },
+        "groove": { "type": "string", "maxLength": 160 },
+        "dynamics": { "type": "string", "maxLength": 160 },
         "theme_reference": { "type": "array", "maxItems": 8, "items": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } } }
       },
       "additionalProperties": false
