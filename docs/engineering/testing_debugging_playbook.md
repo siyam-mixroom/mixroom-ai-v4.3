@@ -32,11 +32,17 @@ Its deployed-source upgrade probe uses synthetic records and loopback storage;
 this is backend compatibility evidence, not released-client execution. Reuse
 unchanged native/Auto evidence while no production scheduling code changes.
 
-Use the native MIDI interchange fixture to verify a multipart file with exact glockenspiel and pizzicato patches and unambiguous starting mix. Verify both project export and saved lane values after undo and redo. The isolated macOS performance fixture also exercises source timing after a project BPM change and reads back the edited clip export with its source controls. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback) The bank provider tests exercise checksum and size rejection, concurrent installs, offline reads and recovery from interrupted streams.
+Use the native MIDI interchange fixture to verify a multipart file with exact glockenspiel and pizzicato patches and unambiguous starting mix. Verify both project export and saved lane values after undo and redo. The isolated macOS performance fixture also exercises source timing after a project BPM change and reads back the edited clip export with its source controls. [Standard MIDI verification](standard_midi_files.md#verification-and-rollback) The bank provider tests exercise checksum and size rejection, concurrent installs, offline reads and recovery from interrupted streams. The project-safety tests cover competing MIDI revisions, permission revocation before commit, interrupted primary replacement, compatible bundle import and undo payload bounds. Use the isolated General MIDI launcher for editor checks and the codec harness for mobile targets when an application dependency blocks the full app.
 
 Set `MIXROOM_MIDI_EXPORT_EVIDENCE` to a disposable directory when running `test/midi_performance_export_test.dart`, then pass the directory to `tool/test/verify_edited_midi_export.py`.
 
 The General MIDI runtime fixture exercises the native Flutter-to-JUCE load, audition and export path with a pinned local bank. See [runtime checks and launch instructions](midi-production/IMPLEMENTATION_STATUS.md).
+
+Use the `graph` variant of `tool/test/run_midi_native_codec_fixture.sh` on a
+target with audio output. It verifies playback, loop, seek, audition release and
+actual PCM in the exported WAV. The codec variant verifies file interchange.
+For Mac timing, run the isolated full-app workload and retain the peak
+callback, device xrun and source-edit timing data. [Reproduction commands](midi-production/IMPLEMENTATION_STATUS.md#reproduction)
 
 ## Fast Local Checks
 
@@ -45,6 +51,8 @@ Composer coverage includes the `segmented` macOS case in
 worker, PostgreSQL and Redis to verify same-row MIDI segments and atomic Undo.
 The separate native listening fixture builds disposable projects and exports
 blinded WAV pairs for producer review. [Composer test report](composer_v2/TEST_REPORT.md)
+
+For Direct MIDI acceptance, rerender the saved takes on the integrated macOS app, verify note events after project load, and match each pair's playback levels. Run the separate native V4 delivery fixture against the loopback gateway and worker. It checks applied editable notes, JUCE PCM, Undo and Redo. The local `composer.compose_applied` worker event identifies the provider after a verified receipt. [Direct MIDI steps and results](composer_v2/DIRECT_MIDI_COMPOSER.md)
 
 For the [comment-control corrections](evidence/pro11_comment_controls_20261018/README.md),
 run `test/project_comments_ui_test.dart` for username/fallback, header spacing,
@@ -3437,3 +3445,5 @@ Use the native V4 `vlog_pitch_range` scenario to reproduce a cold-session instru
 The Composer V2 native `phrase_refinement` fixture measures three real JUCE renders, exercises durable confirmation and verifies the single applied edit and Undo. The accompanying test report records the local meter prerequisites and optional WAV capture for listening. [Composer test report](composer_v2/TEST_REPORT.md)
 
 Run the V2.1 MIDI native fixture matrix serially with completely separate Flutter unit runs. The corpus builder uses the captured native PCM, exact approved edit receipt, editor snapshot and Undo readback. Preserve the per-scenario Flutter and pytest output when a native case fails, including teardown stalls. [Fixture commands and results](composer_v2/TEST_REPORT.md#music-intelligence-v21)
+
+The Direct MIDI Produce listening fixture compares hosted notation and Direct MIDI generation from the same approved plans. Its native renderer checks editable note events before writing a complete mix and track stems. Keep generation receipts, render hashes and unavailable takes together. The optional live V4 vlog test requires a loopback gateway, a worker and an explicitly authorized OpenAI budget. [Produce commands and listening results](composer_v2/DIRECT_MIDI_PRODUCE.md)

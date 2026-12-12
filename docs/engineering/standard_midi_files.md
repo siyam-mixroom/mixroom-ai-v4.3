@@ -46,7 +46,7 @@ flutter test -d macos \
   integration_test/general_midi_preview_macos_test.dart
 ```
 
-Use the same Dart define with `flutter run -d macos` to audition from the MIDI import dialog. App release builds continue to use the ordinary importer.
+Use the same Dart define with `flutter run -d macos` to audition from the MIDI import dialog. Production creation requires an approved bank and the live General MIDI flag. The current release bank list is empty.
 
 ### Isolated performance save fixture
 
@@ -76,9 +76,28 @@ This development build supports a single archived arrangement with up to eight s
 
 In the opted-in MIDI library, **Source controls**, **Track with source controls** and **Project with source controls** export current notes and supported channel events. Clip scope starts at beat zero. Track and project scopes use the arrangement position. A common source clock reconstructs the tempo and meter map through the exported window. Independent clocks use the project tempo and preserve elapsed timing.
 
+On macOS, the piano roll header for an archived clip shows General MIDI playback and the source program when the bank is active. If the clip plays its assigned Mixroom fallback, the header identifies that instrument. The instrument picker continues to manage the Mixroom assignment.
+
 Left trim restores the applicable source channel setup. Right trim ends the selected channel's voices. Splits and copies use a reference to the original immutable source lane and keep their own note identities. The exporter allocates independent output channels to prevent controls in one clip from cutting voices in another. The MIDI 1.0 channel budget, independent drum-channel collisions and ambiguous repeated-pitch release order can require a smaller selection. The original-file choice is available for captured inputs up to 64 KiB.
 
+Prepared playback and edited export share a frame-ordered lane projection.
+At the same frame, existing key releases precede source controls and new
+attacks. All Sound Off ends existing notes. All Notes Off releases the keys
+and keeps sounding pedal-held notes until the damper lifts. Subsequent notes
+of the same pitch retain their own releases. A trimmed export restores the
+program in use at each held note's original attack, then restores the current
+program. Percussion attacks before the trim are left out, as they are on a
+playback seek. The original-file choice preserves the original byte ordering
+when it is available. [Shared lane projection](../../lib/helpers/midi_performance_channel.dart)
+
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
+
+On macOS, **Project Settings → Export WAV stems** creates one 48 kHz, 24-bit WAV
+per populated track in a new folder. All files share the project start and
+full arrangement length. Stems follow the source track's mix state and
+bypass master processing. The renderer masks other tracks in the offline
+snapshot and keeps the live mixer state and undo history. The normal **Export**
+action saves the mix through the native format-specific panel.
 
 ```sh
 cd backend/ai_agent
@@ -101,3 +120,14 @@ For manual QA on a supported native build:
 5. Test picker cancellation, malformed input, an inaccessible export destination, a file with changing tempo or meter, and selecting the source tempo in a project with audio. Run the picker and export workflow on Windows, iOS, and Android and confirm the mobile save flow.
 
 Roll back by reverting the MIDI interchange commits in reverse order. Projects keep their imported MIDI clips as ordinary Mixroom tracks and notes. Builds predating this feature ignore the added note metadata and may discard it if they rewrite the project.
+
+
+### Real-time General MIDI rollout candidate
+
+Add `MIXROOM_TEST_GM_REALTIME=true` to the isolated test app to render MIDI in the native timeline and offline graphs. The native preparation worker verifies the bank, shares decoded samples and schedules the current notes and source controls. Playback instances keep independent voices and row mixing. Read the implementation status for platform evidence, acceptance gates, and the isolated launch command. [General MIDI implementation status](midi-production/IMPLEMENTATION_STATUS.md)
+
+Edited performance export can allocate up to 127 clips with one conductor
+track. A melodic or percussion channel can be reused after an idle MIDI tick.
+Concurrent use of the same percussion channel and more than 15 independent
+melodic channels get separate diagnostics. Keep the original-file export for
+source order or routing that an edited one-port file cannot express.

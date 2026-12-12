@@ -28,7 +28,8 @@ void delta(std::vector<std::uint8_t>& out, unsigned value)
     while (count != 0) out.push_back(bytes[--count]);
 }
 
-std::vector<std::uint8_t> sequence(int program, int channel, int key, bool longCase)
+std::vector<std::uint8_t> sequence(int program, int channel, int key, bool longCase,
+                                   int simultaneous = 1)
 {
     std::vector<std::uint8_t> midi{
         0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x5d, 0xc0,
@@ -50,15 +51,18 @@ std::vector<std::uint8_t> sequence(int program, int channel, int key, bool longC
         message(480, 0x90, key, 90);
         message(480, 0x80, key, 0);
         message(480, 0xe0, 0, 76);
-        message(480, 0x80, key, 0);
+        message(480, 0xb0, 123, 0); // Existing key releases still respect sustain.
+        message(0, 0x80, key, 0); // Keep the SMF's physical note pairing explicit.
         message(200 * 48000, 0xb0, 64, 0);
         message(1000, 0x90, key, 96);
         message(48000, 0x80, key, 0);
     }
     else
     {
-        message(128, 0x90, key, 100);
-        message(48000, 0x80, key, 0);
+        for (int i = 0; i < simultaneous; ++i)
+            message(i == 0 ? 128 : 0, 0x90, key, 100);
+        for (int i = 0; i < simultaneous; ++i)
+            message(i == 0 ? 48000 : 0, 0x80, key, 0);
     }
     midi.insert(midi.end(), {0, 0xff, 0x2f, 0});
     const auto size = midi.size() - 22;
@@ -90,7 +94,7 @@ Samples render(ClipSynth& synth, double seconds)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     try
     {
         const juce::File bank{juce::String(argv[1])};
@@ -109,7 +113,11 @@ int main(int argc, char** argv)
         for (int i = 0; i < 128; ++i) check(onset[i] == 0, "sound preceded the event frame");
         check(peak(onset) > .0001f, "first scheduled note was silent");
         check(render(second, 0) == onset, "independent schedule state diverged");
+        for (int i = 1; i < 12; ++i)
+            check(peak(render(first, i * block / rate)) > .0001f,
+                  "All Notes Off bypassed the sustain pedal");
         check(peak(render(first, 100)) > .0001f, "seek did not restore pedal-held notes");
+        check(peak(render(first, 200.05)) == 0, "seek restored notes after the pedal released");
         check(peak(render(first, 200.2)) > .0001f, "long arrangement lost its late note");
         first.reset();
         check(render(first, 0) == onset, "reset did not return to the same voice state");
@@ -135,6 +143,38 @@ int main(int argc, char** argv)
         };
         for (int program = 0; program < 128; ++program) verifyProgram(program, 0, 60);
         for (int pitch = 35; pitch <= 81; ++pitch) verifyProgram(0, 9, pitch);
+        auto full = sequence(16, 0, 60, false, 64);
+        ClipSynth fullPolyphony(prepareClipSchedule(full.data(), full.size(), bank,
+                                                   "synthetic-test-bank"));
+        check(peak(render(fullPolyphony, 0)) > .0001f,
+              "the admitted 64-voice schedule rendered silence");
+        auto crowded = sequence(16, 0, 60, false, 65);
+        bool rejected = false;
+        try
+        {
+            prepareClipSchedule(crowded.data(), crowded.size(), bank, "synthetic-test-bank");
+        }
+        catch (const std::runtime_error& error)
+        {
+            rejected = std::string(error.what()).find("polyphony") != std::string::npos;
+        }
+        check(rejected, "excessive polyphony was not rejected during preparation");
+
+        if (argc == 3)
+        {
+            const juce::File fixture{juce::String(argv[2])};
+            juce::MemoryBlock data;
+            check(fixture.loadFileAsData(data), "could not read the Dart controller fixture");
+            ClipSynth controller(prepareClipSchedule(data.getData(), data.getSize(), bank,
+                                                    "synthetic-test-bank"));
+            check(peak(render(controller, 0.04)) > .0001f, "the note before CC120 was silent");
+            check(peak(render(controller, 0.14)) == 0, "a seek resurrected a key silenced by CC120");
+            check(peak(render(controller, 0.50)) > .0001f, "CC123 discarded pedal-held notes");
+            check(peak(render(controller, 0.79)) == 0, "pedal release left a sounding key");
+            check(peak(render(controller, 0.93)) > .0001f, "another note was lost after the reset");
+            check(peak(render(controller, 1.25)) == 0, "the repeated key did not release");
+            std::cout << "Dart controller projection rendered correctly through native seeks\n";
+        }
 
         std::vector<std::unique_ptr<ClipSynth>> layers;
         for (int i = 0; i < 16; ++i)

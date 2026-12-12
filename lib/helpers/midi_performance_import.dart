@@ -30,7 +30,11 @@ class MidiPerformanceImport {
     required this.performance,
     this.originalSmfBase64,
     required List<MidiPerformanceClipBinding> clips,
-  }) : clips = List.unmodifiable([
+    Map<String, Object?>? persistedSource,
+  }) : _persistedSource = persistedSource == null
+           ? null
+           : Map.unmodifiable(persistedSource),
+       clips = List.unmodifiable([
          for (final clip in clips)
            (
              clipId: clip.clipId,
@@ -50,6 +54,7 @@ class MidiPerformanceImport {
   static const maxNotes = 50000;
   static final _bankDigestPattern = RegExp(r'^[a-f0-9]{64}$');
 
+  final Map<String, Object?>? _persistedSource;
   final String id;
   final String bankSha256;
   final String? bankId;
@@ -179,32 +184,35 @@ class MidiPerformanceImport {
       performance: performance,
       originalSmfBase64: original as String?,
       clips: clips,
+      persistedSource: Map<String, Object?>.from(raw),
     );
   }
 
-  Map<String, Object?> toJson() => {
-    'version': version,
-    'id': id,
-    'bankSha256': bankSha256,
-    if (bankId != null) 'bankId': bankId,
-    if (bankVersion != null) 'bankVersion': bankVersion,
-    'keepFileTiming': keepFileTiming,
-    'projectionBpm': projectionBpm,
-    'performance': performance.toJson(),
-    if (originalSmfBase64 != null) 'originalSmfBase64': originalSmfBase64,
-    'clips': [
-      for (final clip in clips)
-        {
-          'clipId': clip.clipId,
-          'track': clip.track,
-          'channel': clip.channel,
-          'program': clip.program,
-          'originalNoteIds': clip.originalNoteIds,
-          if (clip.fallbackInstrumentId != null)
-            'fallbackInstrumentId': clip.fallbackInstrumentId,
-          if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
-          if (clip.rowOwnsPan) 'rowOwnsPan': true,
-        },
-    ],
-  };
+  Map<String, Object?> toJson() =>
+      _persistedSource ??
+      {
+        'version': version,
+        'id': id,
+        'bankSha256': bankSha256,
+        if (bankId != null) 'bankId': bankId,
+        if (bankVersion != null) 'bankVersion': bankVersion,
+        'keepFileTiming': keepFileTiming,
+        'projectionBpm': projectionBpm,
+        'performance': performance.toJson(),
+        if (originalSmfBase64 != null) 'originalSmfBase64': originalSmfBase64,
+        'clips': [
+          for (final clip in clips)
+            {
+              'clipId': clip.clipId,
+              'track': clip.track,
+              'channel': clip.channel,
+              'program': clip.program,
+              'originalNoteIds': clip.originalNoteIds,
+              if (clip.fallbackInstrumentId != null)
+                'fallbackInstrumentId': clip.fallbackInstrumentId,
+              if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
+              if (clip.rowOwnsPan) 'rowOwnsPan': true,
+            },
+        ],
+      };
 }
