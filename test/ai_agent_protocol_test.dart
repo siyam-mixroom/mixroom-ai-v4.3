@@ -54,6 +54,23 @@ void main() {
     expect(note.containsKey('channel'), isFalse);
   });
 
+  test('dense replacements negotiate their own bound and reject oversized batches', () {
+    final limits = aiAgentManifest(appVersion: '1.0.0', platform: 'macos', canMutate: true,
+        instruments: [], effects: [])['limits'];
+    expect(limits['max_notes_per_command'], 256);
+    expect(limits['max_notes_per_replacement'], 2048);
+    final note = {'pitch': 42, 'start_beat': .123, 'length_beats': .018, 'velocity': .711};
+    AiV3Plan replacement(int count) => aiAgentPlan(label: 'Drum variation', commands: [
+      {'command_id': 'edit-drums', 'name': 'midi.replace_notes', 'args': {
+        'clip_id': 'drums', 'notes': List.filled(count, note),
+      }},
+    ]);
+    final notes = replacement(2048).commands.single.arguments['notes'] as List;
+    expect(notes, hasLength(2048));
+    expect(notes.last, note);
+    expect(() => replacement(2049), throwsA(isA<AiV3ContractException>()));
+  });
+
   test('snapshot maps the editor context into the agent shape', () {
     final snapshot = aiAgentSnapshot(<String, dynamic>{
       'state_digest': 'digest-1',

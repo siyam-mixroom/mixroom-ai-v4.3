@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     def default_to_direct_midi_locally(self) -> Self:
         if self.is_local and "composer_provider" not in self.model_fields_set:
             self.composer_provider = "direct_midi"
+        if self.is_local and "composer_whole_song_peak_enabled" not in self.model_fields_set:
+            self.composer_whole_song_peak_enabled = True
         return self
 
 

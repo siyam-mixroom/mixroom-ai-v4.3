@@ -1313,3 +1313,29 @@ async def test_unapplied_verified_refinement_cannot_fall_through_to_replacement(
     assert result.details["midi_refinement"]["decision"] == decision
     assert len(script.prompts) == 1 and not any(frame["type"] == "command.exec_batch" for frame in frames)
     assert daw.project.state_digest() == before and not daw.undo_stack
+
+
+async def test_unread_dense_clip_routes_to_single_approved_source_edit(world):
+    from fake_daw.model import MidiNote
+
+    daw, frames, open_bridge, _ = world
+    clip = daw.project.clips["clip_bass_1"]
+    clip.length_beats = 240
+    clip.notes = [MidiNote(48, i * .265, .03125, .73) for i in range(905)]
+    original = list(clip.notes)
+    model = Scripted([
+        tool_call("midi_replace_notes", {"clip_id": clip.clip_id, "notes": [
+            {"pitch": 48, "start_beat": 0, "length_beats": 1, "velocity": .7}]}, "guess"),
+        tool_call("compose", {"clip_id": clip.clip_id, "role": "bass", "operation": "variation"}, "from-source"),
+        AIMessage(content="Varied the selected clip."),
+    ])
+    ctx = make_ctx(await open_bridge("dense-source"), daw, model, "dense-source", MemorySaver(), text="Vary this clip.")
+    paused = await run_agent(ctx)
+    assert "use_source_composer" in str(tool_results(model.prompts[1])[-1].content)
+    assert paused.waiting_user and clip.notes == original and not daw.undo_stack
+    await resume_agent(answer(ctx, {"kind": "option", "option_id": "confirm"}))
+    edited = daw.project.clips[clip.clip_id].notes
+    assert len(edited) == 905 and edited != original
+    assert [(n.pitch, n.start_beat) for n in edited] == [(n.pitch, n.start_beat) for n in original]
+    batches = [frame for frame in frames if frame["type"] == "command.exec_batch"]
+    assert len(batches) == 1 and [cmd["name"] for cmd in batches[0]["commands"]] == ["midi.replace_notes"]

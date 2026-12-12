@@ -6463,7 +6463,8 @@ public:
                                   const juce::String &instrumentId,
                                   const juce::String &instrumentName,
                                   const juce::NamedValueSet &params,
-                                  const juce::String &pluginStateBase64);
+                                  const juce::String &pluginStateBase64,
+                                  const juce::String &generalMidiBankPath = {});
     bool disarmLiveMidiInstrumentRow();
     bool openLiveMidiInstrumentRowEditor(int rowId);
     std::vector<LiveMidiInputEvent> consumeLiveMidiInputEvents();

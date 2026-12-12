@@ -1,6 +1,7 @@
 """docs_search plus the device's read-only query tools. No command tools."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from langchain_core.tools import StructuredTool
@@ -28,6 +29,20 @@ def conversation_tools(manifest: dict[str, Any], contracts: Contracts, bridge: D
                       language: str | None, app_version: str | None) -> list[StructuredTool]:
     specs = build_tool_specs(contracts, manifest, include_queries=True, command_filter=set())
     tools = make_tools(specs, bridge)
+
+    instruments = manifest.get("instruments") or []
+    if len(instruments) > 24:
+        async def find_instrument(query: str) -> str:
+            words = query.casefold().split()
+            found = [{"instrument_id": item["instrument_id"], "name": item.get("name")}
+                     for item in instruments if item.get("instrument_id") and words
+                     and all(word in str(item.get("name") or "").casefold()
+                             or word in item["instrument_id"].casefold() for word in words)]
+            return json.dumps({"matches": found[:16], "total": len(found)})
+
+        tools.append(StructuredTool(name="find_instrument", description="Find exact available instrument IDs by name or family.",
+            args_schema={"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 120}},
+                         "required": ["query"], "additionalProperties": False}, coroutine=find_instrument, func=None))
 
     async def docs_search(query: str, audience: str = "user") -> str:
         import json

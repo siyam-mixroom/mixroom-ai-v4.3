@@ -4,6 +4,7 @@ import 'ai_agent_contract.g.dart';
 
 // V4 dispatch uses the shared prepared-action executor. This adapter is the
 // boundary for its legacy plan representation.
+const int aiAgentMaxReplacementNotes = 2048;
 const int aiAgentMaxBatchBytes = 512000;
 
 final List<String> aiAgentCommands = List.unmodifiable(
@@ -29,6 +30,10 @@ Map<String, dynamic> aiAgentAdaptCommand(Map<String, dynamic> command) {
     args.remove('candidate_fingerprint');
   }
   final notes = args['notes'];
+  if (command['name'] == 'midi.replace_notes' && notes is List &&
+      notes.length > aiAgentMaxReplacementNotes) {
+    throw const AiV3ContractException('agent_midi_replacement_too_large');
+  }
   if (notes is List) {
     args['notes'] = notes
         .whereType<Map>()

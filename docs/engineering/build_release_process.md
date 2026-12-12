@@ -538,3 +538,5 @@ The [companion TTS bridge](pro128_daw_pet.md) is part of MainFlutterWindow.swift
 validate it with a macOS build as well as Flutter tests. Existing signing,
 entitlement, dependency and release procedures still apply. Windows/Linux
 provide the visual companion; system voice reading is currently macOS-only.
+
+The bundled FFmpeg meter is available to the local debug macOS V4 editor on a loopback connection. The evaluation in `tool/v4_acceptance` checks saved projects and independently measures their exported WAVs.

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..composer.audio_evidence import MASTER_GAIN_COMMAND, MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY, WHOLE_SONG_PEAK_QUERY
+from ..composer.source import replacement_limit
 from ..contracts import Contracts
 
 INSTRUMENT_ID_FIELDS = {"instrument_id"}
@@ -95,9 +96,14 @@ def build_tool_specs(contracts: Contracts, manifest: dict[str, Any], *, include_
             desc += " This is destructive: the user is asked to confirm before it runs."
         if cmd.execution == "staged_job":
             desc += " Runs as a background job and may take a while."
+        parameters = _inject_enums(cmd.params, device)
+        if name == "midi.replace_notes":
+            field = parameters["properties"]["notes"]
+            field["maxItems"] = replacement_limit(manifest)
+            field["description"] = f"The complete new note set, up to {field['maxItems']} notes on this editor."
         specs.append(ToolSpec(
             name=tool_name_for(name, "command"), target=name, kind="command", description=desc,
-            parameters=_inject_enums(cmd.params, device), destructive=cmd.destructive, execution=cmd.execution, output=cmd.output,
+            parameters=parameters, destructive=cmd.destructive, execution=cmd.execution, output=cmd.output,
         ))
     if include_queries:
         measured = set(manifest.get("measured_queries") or [])

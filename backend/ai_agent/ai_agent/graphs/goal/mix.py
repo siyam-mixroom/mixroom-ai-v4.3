@@ -109,7 +109,9 @@ def song_faders(snapshot: dict[str, Any], verification: dict[str, Any], created:
         if row["row_id"] not in sounding:
             continue
         gain = _number(row.get("gain_db"))
-        if gain is None or not -60 <= gain <= 6 or row.get("muted") or row.get("soloed") or row.get("automation_targets"):
+        # Older clients list available automation controls without reporting which are used.
+        automated = row.get("has_user_automation", bool(row.get("automation_targets")))
+        if gain is None or not -60 <= gain <= 6 or row.get("muted") or row.get("soloed") or automated:
             return {}
         faders[row["row_id"]] = gain
     return faders if sounding == faders.keys() else {}
@@ -132,6 +134,40 @@ def background_gain_stage(wave: dict[str, Any], faders: dict[int, float], *, rev
         return []
     return [{"name": "row.adjust_gain_db", "args": {"row_id": row_id, "delta_db": math.floor(delta * 10) / 10}}
             for row_id in sorted(faders)]
+
+
+def background_limiter_stage(wave: dict[str, Any], faders: dict[int, float], *, revision: str, end: float,
+                             targets: dict[str, Any], manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """For a quiet new arrangement, supply common make-up gain ahead of its row faders."""
+    if (not faders or not wave.get("scope") or not wave.get("pcm_sha256")
+            or wave.get("project_revision") != revision or wave.get("range_beats") != [0, end]
+            or wave.get("render_config") != "juce_whole_song_master_pcm16_v1"
+            or wave.get("trial_gain_db") is not None or "effect.ensure_configured" not in manifest.get("commands", [])):
+        return []
+    limiter = next((fx for fx in manifest.get("effects", []) if fx.get("effect_id") == "Limiter"), {})
+    params = {p["parameter_id"].lower(): p["parameter_id"] for p in limiter.get("parameters", [])}
+    if not {"threshold", "ceiling"} <= params.keys():
+        return []
+    levels = wave.get("loudness") or {}
+    loudness, peak = _number(levels.get("integrated_lufs")), _number(levels.get("true_peak_dbtp"))
+    master = _number(wave.get("observed_gain_db"))
+    target, ceiling = _number(targets.get("integrated_lufs")), _number(targets.get("true_peak_dbtp"))
+    if loudness is None or peak is None or master is None or target is None or ceiling is None:
+        return []
+    boost = target - loudness
+    if boost < 6. or (boost <= 6. - max(faders.values()) and peak + boost < ceiling):
+        return []
+    commands = []
+    for row, gain in sorted(faders.items()):
+        # Leave intersample headroom even if every generated stem peaks together.
+        cap = min(0., ceiling - 1. - 20 * math.log10(len(faders)) - gain - master)
+        threshold = cap - boost
+        if threshold < -40. or cap < -40.:
+            return []
+        controls = [(params["threshold"], threshold), (params["ceiling"], cap)]
+        commands.append({"name": "effect.ensure_configured", "args": {"row_id": row, "effect_id": "Limiter",
+                         "parameters": [{"parameter_id": name, "value": round((40. + db) / 40., 5)} for name, db in controls]}})
+    return commands
 
 
 def master_commands(analysis: dict[str, Any], targets: dict[str, Any]) -> list[dict[str, Any]]:

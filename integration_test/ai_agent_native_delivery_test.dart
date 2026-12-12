@@ -184,15 +184,18 @@ void main() {
   }, skip: !enabled || liveDirectMidi);
 
   const source = String.fromEnvironment('MIXROOM_MAC_MIDI_V4_FIXTURE');
-  for (final scenario in ['create', 'edit', 'reference', 'reference-new-row', 'gm-glockenspiel']) {
+  for (final scenario in ['create', 'edit', 'reference', 'reference-new-row', 'gm-glockenspiel', 'dense-drums']) {
     final reference = scenario == 'reference';
     final newReferenceRow = scenario == 'reference-new-row';
-    final editImported = scenario == 'edit' || reference;
+    final denseDrums = scenario == 'dense-drums';
+    final editImported = scenario == 'edit' || reference || denseDrums;
     testWidgets(
       reference
           ? 'V4 rejects a mixed mutation batch for an imported reference'
           : newReferenceRow
           ? 'V4 creates a complementary part on a generated row for a MIDI reference'
+          : denseDrums
+          ? 'V4 rewrites 905 imported drum hits in place and restores them in one Undo'
           : editImported
           ? 'V4 edits imported MIDI notes while preserving the performance archive'
           : scenario == 'gm-glockenspiel'
@@ -263,9 +266,10 @@ void main() {
             await tester.pump(const Duration(milliseconds: 100));
           }
           await tester.runAsync(() async {
+            final midiPath = denseDrums ? await writeDenseEvaluationDrums(root) : source;
             await editor.midiFixture(
               'import_midi_for_verification',
-              path: source,
+              path: midiPath,
             );
             await editor.midiFixture('save');
           });
@@ -284,8 +288,9 @@ void main() {
               for (final old in (clips.first['midi_notes'] as List).cast<Map>())
                 Map<String, dynamic>.from(old),
             ];
-            final note = replacement.first;
-            note['pitch'] = (note['pitch'] as int) + 1;
+            if (denseDrums) expect(replacement, hasLength(905));
+            final note = denseDrums ? replacement.last : replacement.first;
+            if (!denseDrums) note['pitch'] = (note['pitch'] as int) + 1;
             note['velocity'] = .62;
             commands.add({
               'command_id': 'edit-imported',
@@ -426,6 +431,10 @@ void main() {
           });
           await editor.undo();
           expect(editor.snapshot()['clips'], before['clips']);
+          if (denseDrums) {
+            await editor.redo();
+            expect(editor.snapshot()['clips'], after['clips']);
+          }
           if (scenario == 'gm-glockenspiel') {
             await editor.redo();
             expect(editor.snapshot()['clips'], after['clips']);
@@ -453,7 +462,7 @@ void main() {
           await gateway.close();
         }
       },
-      skip: !enabled || liveDirectMidi || !Platform.isMacOS || source.isEmpty,
+      skip: !enabled || liveDirectMidi || !Platform.isMacOS || (!denseDrums && source.isEmpty),
     );
   }
 }
@@ -500,6 +509,12 @@ class _LoopbackGateway {
     if (request.uri.path == '/v1/ai/dev/token') {
       request.response.headers.contentType = ContentType.json;
       request.response.write(jsonEncode({'access_token': 'native-fixture'}));
+      await request.response.close();
+      return;
+    }
+    if (request.uri.path == '/v1/ai/me/quota') {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({'daily': {}, 'weekly': {}, 'can_submit': true}));
       await request.response.close();
       return;
     }

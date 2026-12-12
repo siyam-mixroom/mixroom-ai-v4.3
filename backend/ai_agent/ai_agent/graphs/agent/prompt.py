@@ -70,6 +70,8 @@ def system_prompt(manifest: dict[str, Any], *, locale: str | None = None, prefer
     platform = manifest.get("platform") if isinstance(manifest.get("platform"), str) else None
     modules = select("agent", SkillContext(agent="agent", platform=platform, language=locale))
     text = _RULES
+    text += ("\nFor in-place creative drum edits call compose with the selected clip_id. It reads the complete clip. "
+             "After a verified receipt reports changed hats, fill attacks and preserved hits, summarize those counts.")
     instruments = instrument_catalog_text(manifest)
     if instruments:
         text += "\nInstruments on this device:\n" + instruments

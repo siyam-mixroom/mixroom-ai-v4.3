@@ -5508,6 +5508,11 @@ void JuceEngine::enqueueLiveMidiInputOnProcessor(
     if (processor == nullptr)
         return;
 
+    if (auto* gm = dynamic_cast<mixroom::midi::GeneralMidiClipProcessor*>(processor))
+    {
+        gm->liveNote(event.noteOn, event.pitch, event.velocity);
+        return;
+    }
     if (auto *timelineProc = dynamic_cast<TimelineMidiClipProcessor *>(processor))
     {
         timelineProc->enqueueLiveMidiEvent(
@@ -5538,6 +5543,8 @@ bool JuceEngine::prepareLiveRowVoiceMidiInputEvent(LiveMidiInputEvent &event)
     event.targetsRowVoice = true;
     event.clipId = -1;
     event.routedProcessorIdentity = snapshot->processor.get();
+    if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor*>(snapshot->processor.get()))
+        return true;
     if (!event.noteOn || event.velocity <= 0.0f)
         return true;
 
@@ -5716,7 +5723,8 @@ bool JuceEngine::armLiveMidiInstrumentRow(
     const juce::String &instrumentId,
     const juce::String &instrumentName,
     const juce::NamedValueSet &params,
-    const juce::String &pluginStateBase64)
+    const juce::String &pluginStateBase64,
+    const juce::String &generalMidiBankPath)
 {
     if (isApplicationTerminating() || rowId < 0)
         return false;
@@ -5775,24 +5783,35 @@ bool JuceEngine::armLiveMidiInstrumentRow(
         return true;
     }
 
-    juce::String createError;
-    auto created = createRowMidiClipProcessor(
-        rowId,
-        trimmedId,
-        resolvedName,
-        {},
-        params,
-        120.0,
-        createError);
-    if (created == nullptr)
+    std::unique_ptr<juce::AudioProcessor> created;
+    if (trimmedId.startsWith("mixroom.gm."))
     {
-        juceLogToFlutter(
-            ("Live row instrument arm failed. instrumentId=" + trimmedId +
-             " error=" + createError)
-                .toRawUTF8());
-        return false;
+        if (!juce::File::isAbsolutePath(generalMidiBankPath)) return false;
+        auto schedule = mixroom::midi::prepareRowAudition(juce::File(generalMidiBankPath), trimmedId);
+        if (!schedule) return false;
+        created = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
+            schedule, &blockTransportStartSec, &hostSampleRateAtomic, &blockIsPlayingAtomic);
     }
-
+    else
+    {
+        juce::String createError;
+        created = createRowMidiClipProcessor(
+            rowId,
+            trimmedId,
+            resolvedName,
+            {},
+            params,
+            120.0,
+            createError);
+        if (created == nullptr)
+        {
+            juceLogToFlutter(
+                ("Live row instrument arm failed. instrumentId=" + trimmedId +
+                 " error=" + createError)
+                    .toRawUTF8());
+            return false;
+        }
+    }
     configureRowVoiceTimeline(*created);
     applyHostedMidiProcessorState(created.get(), pluginState);
     auto shared = std::shared_ptr<juce::AudioProcessor>(std::move(created));

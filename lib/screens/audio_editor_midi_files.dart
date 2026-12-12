@@ -68,8 +68,7 @@ class _GeneralMidiAudition {
 
   static bool get enabled =>
       kDebugMode &&
-      Platform.isMacOS &&
-      (_bankPath.isNotEmpty || _bundledReference);
+      (_bankPath.isNotEmpty || (Platform.isMacOS && _bundledReference));
 
   final String inputPath;
   final double projectBpm;
@@ -287,6 +286,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           'cloudPublicationId',
           'cloudWorkspaceId',
           'cloudOrganizationId',
+          'cloud_group_id',
+          'cloud_publication_id',
+          'cloud_workspace_id',
+          'cloud_organization_id',
         ].every((field) => (project[field]?.toString().trim() ?? '').isEmpty);
     _inMidiPerformanceTestLibrary =
         kDebugMode &&
@@ -372,9 +375,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   }, _midiPerformanceImports.remove);
 
   bool get _usesRealtimeMidiPerformance =>
-      Platform.isMacOS &&
+      _midiFilesSupported &&
       _localMidiPerformanceProject &&
-      ((_inMidiPerformanceTestLibrary &&
+      (_composerGmBank != null ||
+          (_inMidiPerformanceTestLibrary &&
               const bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME') &&
               _GeneralMidiAudition.enabled) ||
           _midiPerformanceImports.values.any(
@@ -413,13 +417,30 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
           ? null
           : clip.clipId);
 
-  String? _macMidiPlaybackLabel(AudioTrack clip) {
-    if (!Platform.isMacOS) return null;
-    final sourceId = clip.midiPerformanceSourceClipId ?? clip.clipId;
-    final binding = _archivedMidiPerformanceForClip(sourceId)?.clips
+  MidiPerformanceClipBinding? _matchingGmBinding(
+    String? sourceId,
+    String instrumentId,
+  ) {
+    if (sourceId == null) return null;
+    final archive = _archivedMidiPerformanceForClip(sourceId);
+    final binding = archive?.clips
         .where((entry) => entry.clipId == sourceId)
         .firstOrNull;
-    if (binding == null || binding.fallbackInstrumentId != clip.instrumentId) {
+    if (binding == null || binding.fallbackInstrumentId == null) return null;
+    if (binding.fallbackInstrumentId == instrumentId) return binding;
+    if (archive?.bankSha256 == GeneralMidiBankDescriptor.referenceDigest &&
+        ComposerGmPatch.forChannel(binding.channel, binding.program).id ==
+            instrumentId) {
+      return binding;
+    }
+    return null;
+  }
+
+  String? _gmPlaybackLabel(AudioTrack clip) {
+    if (!_midiFilesSupported) return null;
+    final sourceId = clip.midiPerformanceSourceClipId ?? clip.clipId;
+    final binding = _matchingGmBinding(sourceId, clip.instrumentId);
+    if (binding == null) {
       return null;
     }
     if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) {
@@ -437,7 +458,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     return L10n.translateWithParams(
       context,
       'Mixroom fallback · {instrument}',
-      {'instrument': _instrumentNameFromId(clip.instrumentId)},
+      {'instrument': _instrumentNameFromId(binding.fallbackInstrumentId!)},
     );
   }
 
@@ -450,7 +471,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
   MidiPerformanceImport? _timelineMidiPerformanceForClip(String? clipId) {
     if (clipId == null || !_localMidiPerformanceProject) return null;
     final archive = _archivedMidiPerformanceForClip(clipId);
-    if (Platform.isMacOS && archive != null) {
+    if (_midiFilesSupported && archive != null) {
       final approved = _GeneralMidiAudition.approvedBank(archive.bankSha256);
       if (approved != null &&
           (archive.bankId == null ||
@@ -459,7 +480,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         return archive;
       }
     }
-    if (!_midiTimelinePreparationEnabled || !_inMidiPerformanceTestLibrary) {
+    if (!_midiTimelinePreparationEnabled ||
+        !(_inMidiPerformanceTestLibrary || _localGmReady)) {
       return null;
     }
     if (!_usesRealtimeMidiPerformance) {
@@ -487,13 +509,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     install,
   }) async {
     final archive = _timelineMidiPerformanceForClip(clipId);
-    final binding = archive?.clips
-        .where((clip) => clip.clipId == clipId)
-        .firstOrNull;
-    if (archive == null ||
-        binding == null ||
-        instrumentId != binding.fallbackInstrumentId ||
-        notes.isEmpty) {
+    final binding = _matchingGmBinding(clipId, instrumentId);
+    if (archive == null || binding == null || notes.isEmpty) {
       return false;
     }
     final approved = _GeneralMidiAudition.approvedBank(archive.bankSha256);
@@ -745,14 +762,52 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       _aiAgentSession?.hasActiveTurn != true &&
       _chatTextController.text.trim().isEmpty;
 
-  bool get _canCreateLocalTestMidiPerformance =>
+  bool get _localGmRequested =>
+      _midiFilesSupported &&
+      const bool.fromEnvironment('MIXROOM_LOCAL_GM') &&
+      _localMidiPerformanceProject &&
+      _GeneralMidiAudition.enabled;
+
+  bool get _localGmReady => _localGmRequested && _composerGmBank != null;
+
+  bool get _testMidiCreationEnabled =>
       _inMidiPerformanceTestLibrary &&
       const bool.fromEnvironment('MIXROOM_TEST_MIDI_PERFORMANCE_SAVE') &&
       _GeneralMidiAudition.enabled;
 
+  bool get _canCreateReferenceMidiPerformance =>
+      _localGmReady || _testMidiCreationEnabled;
+
+  Future<void> _prepareLocalGmInstruments() async {
+    _composerGmBank = null;
+    if (!_midiFilesSupported || !_localMidiPerformanceProject) return;
+    try {
+      if (_localGmRequested ||
+          (_testMidiCreationEnabled && _usesRealtimeMidiPerformance)) {
+        _composerGmBank = await _GeneralMidiAudition.prepareBank();
+      } else {
+        final approved = _GeneralMidiAudition.approvedBank(
+          GeneralMidiBankDescriptor.referenceDigest,
+        );
+        if (approved != null) {
+          _composerGmBank =
+              await _GeneralMidiAudition.acquireApprovedBank(approved);
+        }
+      }
+    } on Exception catch (error) {
+      debugPrint('Local GM instruments unavailable: $error');
+    }
+  }
+
+  bool get _canPickGmInstrument =>
+      _composerGmBank != null &&
+      _usesRealtimeMidiPerformance &&
+      (_canCreateReferenceMidiPerformance ||
+          context.read<EntitlementService?>()?.canCreateGeneralMidi == true);
+
   Future<GeneralMidiBankDescriptor?> _refreshMidiCreationBank() async {
-    if (!Platform.isMacOS || !_localMidiPerformanceProject) return null;
-    if (_canCreateLocalTestMidiPerformance) {
+    if (!_midiFilesSupported || !_localMidiPerformanceProject) return null;
+    if (_canCreateReferenceMidiPerformance) {
       return GeneralMidiBankDescriptor.reference;
     }
     final approved = GeneralMidiBankDescriptor.approvedForRelease
@@ -761,7 +816,14 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     if (approved == null) return null;
     final entitlement = context.read<EntitlementService?>();
     await entitlement?.refreshFeatureFlags(force: true);
-    return entitlement?.canCreateGeneralMidi == true ? approved : null;
+    if (entitlement?.canCreateGeneralMidi != true) return null;
+    try {
+      await _GeneralMidiAudition.acquireApprovedBank(approved);
+      return approved;
+    } on Exception catch (error) {
+      debugPrint('Approved General MIDI bank unavailable: $error');
+      return null;
+    }
   }
 
   Future<void> _importMidiFile({
@@ -784,18 +846,17 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       if (path == null || !mounted || !_canImportMidiFile) return;
       final availableBank = await _refreshMidiCreationBank();
       if (!mounted || !_canImportMidiFile) return;
-      final previewBank = _GeneralMidiAudition.enabled
+      final previewBank = _GeneralMidiAudition.enabled && !_localGmRequested
           ? GeneralMidiBankDescriptor.reference
           : availableBank;
-      if (previewBank != null) {
+      if (previewBank != null && (Platform.isMacOS || Platform.isIOS)) {
         audition = _GeneralMidiAudition(path, _tempo, previewBank);
       }
       final preview = await readStandardMidiFile(
         path,
-        includePerformance: audition != null,
+        includePerformance: availableBank != null || audition != null,
         includeOriginal:
-            audition != null &&
-            (_inMidiPerformanceTestLibrary || availableBank != null),
+            availableBank != null || (audition != null && _inMidiPerformanceTestLibrary),
       );
       if (!mounted || !_canImportMidiFile) return;
       final projectBeat =
@@ -805,7 +866,11 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       final instruments = preview.parts.map(_midiImportInstrument).toList();
       final performance = preview.performance;
       String? generalMidiUnavailableReason;
-      if (availableBank != null) {
+      if (availableBank == null &&
+          !_localMidiPerformanceProject &&
+          (const bool.fromEnvironment('MIXROOM_LOCAL_GM') || GeneralMidiBankDescriptor.approvedForRelease.isNotEmpty)) {
+        generalMidiUnavailableReason = 'This project uses Mixroom instruments. Import into an on-device-only project for General MIDI playback.';
+      } else if (availableBank != null) {
         if (performance == null ||
             !_hasMidiPerformanceImportCapacity(performance)) {
           generalMidiUnavailableReason =
@@ -963,7 +1028,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     void validate() {
       if (mounted &&
           options.useGeneralMidiPlayback &&
-          !_canCreateLocalTestMidiPerformance &&
+          !_canCreateReferenceMidiPerformance &&
           context.read<EntitlementService?>()?.canCreateGeneralMidi != true) {
         throw const MidiFileException('General MIDI creation is unavailable.');
       }
@@ -1051,8 +1116,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                 final part = placedParts[index]!;
                 var rowId = targetId;
                 if (rowId == null) {
-                  final instrument =
-                      options.instrumentOverrides[index] ?? instruments[index];
+                  final instrument = recordPerformance && _canPickGmInstrument &&
+                          creationBank.sha256Digest == GeneralMidiBankDescriptor.referenceDigest
+                      ? ComposerGmPatch.forChannel(part.channel, part.program).id
+                      : options.instrumentOverrides[index] ?? instruments[index];
                   final name = part.name;
                   final initialGain = part.initialMix?.gainUi;
                   final initialPan = part.initialMix?.panUi;
@@ -1164,14 +1231,9 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
                         track: part.sourceTrack,
                         channel: part.channel,
                         program: part.program,
-                        fallbackInstrumentId:
-                            options.instrumentOverrides.containsKey(
-                              selected.firstWhere(
-                                (index) => identical(placedParts[index], part),
-                              ),
-                            )
-                            ? null
-                            : clip.instrumentId,
+                        fallbackInstrumentId: instruments[selected.firstWhere(
+                          (index) => identical(placedParts[index], part),
+                        )],
                         rowOwnsVolume: part.initialMix?.gainUi != null,
                         rowOwnsPan: part.initialMix?.panUi != null,
                         originalNoteIds: [
@@ -1275,8 +1337,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         });
       }
       _scheduleProjectAutosave();
-      if (Platform.isMacOS &&
-          archivedPerformance != null &&
+      if (archivedPerformance != null &&
           _usesRealtimeMidiPerformance) {
         final prepared = imported
             .where(
@@ -1408,8 +1469,10 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         name: clip.label,
         archive: archive,
         binding: binding,
-        notes: [for (final note in clip.midiNotes)
-          note.copy(programOverride: ComposerGmPatch.resolve(clip.instrumentId)?.program)],
+        notes: _matchingGmBinding(originalClipId, clip.instrumentId) != null
+            ? clip.midiNotes
+            : [for (final note in clip.midiNotes)
+                note.copy(programOverride: ComposerGmPatch.resolve(clip.instrumentId)?.program)],
         startSec: scope == _MidiExportScope.clipPerformance ? 0.0 : clip.offset,
         trimSec: clip.trimStart.inMicroseconds / 1000000 / ratio,
         lengthSec: _clipTimelineDurationSec(clip),
@@ -1589,7 +1652,9 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         final sourceBeatsPerSecond = _resolvedClipSourceTempoBpm(clip) / 60;
         clips.add(
           MidiExportClip(
-            program: ComposerGmPatch.resolve(clip.instrumentId)?.program,
+            program: _matchingGmBinding(
+              clip.midiPerformanceSourceClipId ?? clip.clipId, clip.instrumentId,
+            ) == null ? ComposerGmPatch.resolve(clip.instrumentId)?.program : null,
             offsetBeat: clip.offset * _tempo / 60,
             trimStartBeat:
                 clip.trimStart.inMicroseconds / 1e6 * sourceBeatsPerSecond,

@@ -70,8 +70,13 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "refinement_cycles": {"type": "integer", "minimum": 0, "maximum": 2,
                               "description": "Optional in-memory harmonic improvements for new parts, within n_candidates. Use only when the brief calls for refinement."},
         "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Optional reproducible generation seed."},
+        "hat_phrasing": {"type": "object", "additionalProperties": False,
+                         "description": "Existing drum clip only. Vary the hi-hat accents once per phrase, preserve existing non-hat notes, optionally add a final tom fill.",
+                         "properties": {"interval_bars": {"type": "integer", "minimum": 1, "maximum": 32},
+                                        "ending_fill": {"type": "boolean"}},
+                         "required": ["interval_bars", "ending_fill"]},
         "operation": {"type": "string", "enum": ["humanize", "variation", "harmonize", "reharmonize"],
-                      "description": "Humanize or vary a complete clip_id. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
+                      "description": "Use for deterministic transformations. For creative drum fills or variations throughout a clip, pass clip_id and describe the changes in brief. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
         "variation_kind": {"type": "string", "enum": list(KINDS),
                            "description": "Optional explicit motif change for variation. Choose a pitch-changing option only if requested."},
         "variation_amount": {"type": "integer", "minimum": -12, "maximum": 12,
@@ -106,7 +111,8 @@ _COMPOSE_DESCRIPTION = (
     "Have the composer write a musical part as MIDI: drums, bass, chords, pad, melody, lead or arp. It writes in the "
     "project key and meter, inside the instrument's range. With clip_id it rewrites that clip from its current notes "
     "(new rhythm, harmony, groove or register); without it, it writes a new clip on row_id or on a new row. Use it when "
-    "the part itself should change or exist. For exact notes you have decided yourself (fixing a few pitches, "
+    "the part itself should change or exist. For dense clip edits, use compose with clip_id even when the chat note "
+    "preview is truncated. Compose reads the full source. For exact notes you have decided yourself (fixing a few pitches, "
     "timing or velocities), midi_replace_notes writes them directly; midi_transpose shifts every note; the mix tools "
     "change how the part sounds without touching its notes. Writes MIDI clips only; for audio clips or library sounds, "
     "sample_place places sounds."
@@ -116,7 +122,7 @@ _COMPOSE_DESCRIPTION = (
 def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
     ids = sorted({str(i["instrument_id"]) for i in manifest.get("instruments") or [] if isinstance(i, dict) and i.get("instrument_id")})
     properties = dict(_COMPOSE_SCHEMA["properties"])
-    if ids:
+    if ids and len(ids) <= 24:
         properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
     settings = get_settings()
     choices = ["llm", "rules", "hybrid"]
@@ -265,6 +271,22 @@ def object_schema(schema: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def provider_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """A large device instrument list is available once through catalog lookup."""
+    def compact(node: Any) -> Any:
+        if isinstance(node, list):
+            return [compact(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        result = {key: compact(value) for key, value in node.items()}
+        field = (result.get("properties") or {}).get("instrument_id", {})
+        if len(field.get("enum", [])) > 24:
+            field.pop("enum")
+            field["description"] = "Exact device instrument ID from the project or instrument catalog."
+        return result
+    return compact(schema)
+
+
 def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridge, store: DocStore | None, *,
                 language: str | None, app_version: str | None) -> AgentTools:
     readers = conversation_tools(manifest, contracts, bridge, store, language=language, app_version=app_version)
@@ -274,7 +296,7 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
         for spec in build_tool_specs(contracts, manifest, include_queries=False)
         if mutable or not contracts.commands[spec.target].mutating
     ]
-    tools = list(readers) + make_tools(specs, bridge)
+    tools = list(readers) + make_tools([replace(s, parameters=provider_schema(s.parameters)) for s in specs], bridge)
     tools.extend([
         StructuredTool(name=PLAN_READ, description="Read the current task plan and its revision.",
                        args_schema={"type": "object", "properties": {}, "additionalProperties": False}, coroutine=_not_called, func=None),

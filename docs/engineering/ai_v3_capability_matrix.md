@@ -463,3 +463,5 @@ The V4 Composer selects and evaluates candidates before invoking supported MIDI 
 The V4 command adapter supports bounded mixing from playable native MIDI render evidence. V3 commands retain the documented imported-audio prerequisites. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
 
 V4 refinement uses the existing MIDI replacement action only after audition approval and requires decoded PCM verification after Apply. Its experimental instrument, processor and time limits are defined in the [V4 provider capability matrix](composer_v2/PROVIDER_CAPABILITY_MATRIX.md#existing-midi-refinement-in-v21).
+
+V4 uses the existing row-scoped `effect.ensure_configured` capability for Limiter threshold and ceiling. Native whole-song measurements are advertised separately by the V4 editor.

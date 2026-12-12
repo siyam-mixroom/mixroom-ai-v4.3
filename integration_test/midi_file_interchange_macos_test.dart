@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_v3_eval_fixture.dart';
+import 'support/midi_test_picker.dart';
 import 'test_harness.dart';
 
 Uint8List _withStartingMix(
@@ -98,56 +99,6 @@ bool _wavHasSignal(Uint8List bytes) {
     offset = end + (size.isOdd ? 1 : 0);
   }
   return false;
-}
-
-class _MidiTestPicker extends FilePicker {
-  String? input;
-  String? output;
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = false,
-    int compressionQuality = 0,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    if (!listEquals(allowedExtensions, midiFileExtensions)) {
-      throw StateError('The import picker must use the MIDI extensions.');
-    }
-    final path = input;
-    if (path == null) return null;
-    return FilePickerResult([
-      PlatformFile(
-        name: p.basename(path),
-        path: path,
-        size: await File(path).length(),
-      ),
-    ]);
-  }
-
-  @override
-  Future<String?> saveFile({
-    String? dialogTitle,
-    String? fileName,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
-  }) async {
-    if (!listEquals(allowedExtensions, midiFileExtensions)) {
-      throw StateError('The export picker must use the MIDI extensions.');
-    }
-    return output;
-  }
 }
 
 Future<void> _waitFor(
@@ -248,7 +199,7 @@ void main() {
         };
         await ProjectManager.writeProjectJson(fixture.directory, sourceProject);
         final previousPicker = FilePicker.platform;
-        final picker = _MidiTestPicker();
+        final picker = MidiTestPicker();
         FilePicker.platform = picker;
         addTearDown(() => FilePicker.platform = previousPicker);
 
@@ -320,25 +271,13 @@ void main() {
           bool ready() =>
               controller.isAttached &&
               controller.snapshot()['project_ready'] == true;
-          if (directEditor) {
-            await tester.runAsync(() async {
-              final deadline = DateTime.now().add(preparationTimeout);
-              while (!ready() && DateTime.now().isBefore(deadline)) {
-                await Future<void>.delayed(const Duration(milliseconds: 80));
-              }
-              expect(ready(), isTrue);
-            });
-          } else {
-            await _waitFor(
-              tester,
-              () =>
-                  controller.isAttached &&
-                  controller.snapshot()['project_ready'] == true,
-              timeout: testTimeline
-                  ? preparationTimeout
-                  : const Duration(seconds: 40),
-            );
-          }
+          await _waitFor(
+            tester,
+            ready,
+            timeout: testTimeline
+                ? preparationTimeout
+                : const Duration(seconds: 40),
+          );
           return controller;
         }
 
@@ -812,11 +751,11 @@ void main() {
             'Use General MIDI instruments',
           );
           await tester.ensureVisible(generalMidi);
-          expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
-          if (selectGeneralMidi) {
+          expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+          if (!selectGeneralMidi) {
             await tester.tap(generalMidi);
             await tester.pump();
-            expect(tester.widget<CheckboxListTile>(generalMidi).value, isTrue);
+            expect(tester.widget<CheckboxListTile>(generalMidi).value, isFalse);
           }
         }
         if (privateSource) {
@@ -828,18 +767,11 @@ void main() {
           );
           expect(sourceNoteCount, 2407);
           await tester.tap(find.text('Import').last);
-          await tester.runAsync(() async {
-            final deadline = DateTime.now().add(preparationTimeout);
-            while (DateTime.now().isBefore(deadline)) {
-              final state = controller.snapshot();
-              if (state['midi_file_import_running'] == false &&
-                  (state['clips'] as List).length == 7) {
-                return;
-              }
-              await Future<void>.delayed(const Duration(milliseconds: 150));
-            }
-            fail('The private file import did not finish.');
-          });
+          await _waitFor(tester, () {
+            final state = controller.snapshot();
+            return state['midi_file_import_running'] == false &&
+                (state['clips'] as List).length == source.parts.length;
+          }, timeout: preparationTimeout);
           final ready = controller.snapshot();
           expect(ready['undo_depth'], (baseline['undo_depth'] as int) + 1);
           final prepared = ready['prepared_midi_clips'] as Map;
@@ -867,6 +799,7 @@ void main() {
           );
           expect(rendered, wav.path);
           expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          expect(_wavHasSignal(await wav.readAsBytes()), isTrue);
           await keepPrivateWav(wav);
           debugPrint('Exported the full private timeline to a WAV.');
           await tester.pumpWidget(const SizedBox.shrink());

@@ -17,7 +17,7 @@ from .context import brief_length, harmony_spans
 from .models import Candidate, MidiNote, MidiTrack
 from .providers import ProviderError
 from .render import drum_lane_pitches
-from .source import note_limit
+from .source import MAX_REPLACEMENT_NOTES, note_limit, parse_notes, replacement_limit
 from .theory import chord_classes
 from .validate import validate_notes
 
@@ -28,11 +28,20 @@ class DirectMidiDraft(BaseModel):
     instrument_id: str
     length_beats: float = Field(gt=0)
     musical_plan: str = Field(description="A short musical plan describing the phrasing, voicing or groove.", max_length=240)
-    notes: list[MidiNote] = Field(min_length=1, max_length=512)
+    notes: list[MidiNote] = Field(min_length=1, max_length=MAX_REPLACEMENT_NOTES)
+
+
+class DenseMidiEdits(BaseModel):
+    """Edit indices refer to the complete ordered source supplied in the request."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    musical_plan: str = Field(max_length=240)
+    remove_indices: list[int] = Field(max_length=MAX_REPLACEMENT_NOTES)
+    add_notes: list[MidiNote] = Field(max_length=MAX_REPLACEMENT_NOTES)
 
 
 class EnsemblePart(DirectMidiDraft):
     row_name: str
+    notes: list[MidiNote] = Field(min_length=1, max_length=512)
 
 
 class EnsembleDraft(BaseModel):
@@ -78,7 +87,8 @@ async def generate_direct_midi(
     if not instruments or (brief["target"]["destination"].get("row_id") is not None and not wanted):
         raise ProviderError("instrument_unavailable", "The target instrument is unavailable for direct MIDI.")
     length = brief_length(brief)
-    max_notes = min(constraints["max_notes"], note_limit(manifest)) if brief["target"]["destination"].get("clip_id") else constraints["max_notes"]
+    command_limit = replacement_limit(manifest) if brief.get("source") else note_limit(manifest)
+    max_notes = min(constraints["max_notes"], command_limit if brief.get("source") else 512)
     context = brief["musical_context"]
     musical_context = {**context, "parts": [{key: value for key, value in part.items() if key != "occupancy"}
                                              for part in context["parts"]]}
@@ -88,7 +98,7 @@ async def generate_direct_midi(
     request.update(
         user_request=user_request[:4000], part_brief=brief["user_text"], length_beats=length,
         duration_seconds=round(length * 60 / brief["project"]["tempo_bpm"], 6),
-        musical_context=musical_context, max_notes=max_notes, notes_per_command=note_limit(manifest),
+        musical_context=musical_context, max_notes=max_notes, notes_per_command=command_limit,
         instruments=[{"instrument_id": item["instrument_id"], "name": item.get("name"),
                       "playable_pitch_ranges": item.get("playable_pitch_ranges") or [],
                       "drum_pitches": drum_lane_pitches(item) if brief["role"] == "drums" else {}}
@@ -204,10 +214,36 @@ async def write_ensemble(request: dict[str, Any], usage: UsageCallback | None) -
 
 
 async def _write(request: dict[str, Any], feedback: str, usage: UsageCallback | None) -> DraftResult:
-    return await _structured(request, feedback, usage, DirectMidiDraft, _SYSTEM)
+    source = (request.get("source") or {}).get("notes") or []
+    if len(source) <= 256:
+        return await _structured(request, feedback, usage, DirectMidiDraft, _SYSTEM)
+    indexed = {**request, "source": {**request["source"], "notes": [[i, *row] for i, row in enumerate(source)]}}
+    edits, model, tokens = await _structured(indexed, feedback, usage, DenseMidiEdits,
+        "Revise the complete source MIDI according to the user's request. Keep the source groove where appropriate. "
+        "The source.notes array contains [index, pitch, start_beat, length_beats, velocity] in clip-local beats. "
+        "Return only the zero-based source indices to remove and the new note events to add. "
+        "To change one event remove its index and add its replacement. Every unmentioned note is retained exactly. "
+        "Use the supplied instrument range and drum mapping. Place variations, accents and fills intentionally across "
+        "the requested span. Preserve fields or pitches the user asks to retain. Do not re-emit unchanged notes.")
+    indices = set(edits.remove_indices)
+    if len(indices) != len(edits.remove_indices) or any(i < 0 or i >= len(source) for i in indices):
+        raise ProviderError("candidate_rejected", "Use unique, in-range source note indices.")
+    count = len(source) - len(indices) + len(edits.add_notes)
+    if not 1 <= count <= request["max_notes"]:
+        raise ProviderError("candidate_rejected", "The edited note count is outside the allowed range.")
+    original = parse_notes(source, request["length_beats"])
+    notes = [note for i, note in enumerate(original) if i not in indices] + edits.add_notes
+
+    def signature(events: list[MidiNote]) -> list[tuple[float, int, float, float]]:
+        return sorted((n.start_beat, n.pitch, n.length_beats, n.velocity) for n in events)
+
+    if signature(original) == signature(notes):
+        raise ProviderError("candidate_rejected", "The edits made no change to this clip.")
+    return DirectMidiDraft(instrument_id=request["constraints"]["instrument_id"], length_beats=request["length_beats"],
+                           musical_plan=edits.musical_plan, notes=notes), model, tokens
 
 
-async def _structured[DraftT: (DirectMidiDraft, EnsembleDraft)](request: dict[str, Any], feedback: str, usage: UsageCallback | None,
+async def _structured[DraftT: (DirectMidiDraft, EnsembleDraft, DenseMidiEdits)](request: dict[str, Any], feedback: str, usage: UsageCallback | None,
                       schema: type[DraftT], instructions: str) -> tuple[DraftT, str, dict[str, int | float]]:
     registry = get_registry()
     prompt = "Musical request and project data:\n" + json.dumps(request, ensure_ascii=False, allow_nan=False)

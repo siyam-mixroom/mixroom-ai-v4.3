@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...composer.source import replacement_limit
 from ...composer.theory import project_key, scale_classes
 from ...tools.specs import tool_name_for
 
@@ -56,8 +57,9 @@ def note_problems(commands: list[dict[str, Any]], snapshot: dict[str, Any], mani
         if name == "midi.chop_notes":
             continue
         notes = [n for n in args.get("notes") or [] if isinstance(n, dict)]
-        if len(notes) > limit:
-            errors.append(f"{tool}: {len(notes)} notes; this device takes at most {limit} per call. Split the part across clips.")
+        command_limit = replacement_limit(manifest) if name == "midi.replace_notes" else limit
+        if len(notes) > command_limit:
+            errors.append(f"{tool}: {len(notes)} notes; this device takes at most {command_limit} per call.")
         errors.extend(_range(tool, notes, instrument))
         if name in ("midi.create_clip", "midi.replace_notes") and isinstance(length, (int, float)):
             errors.extend(_bounds(tool, notes, float(length)))

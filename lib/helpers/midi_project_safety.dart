@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
+import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
 
 enum MidiProjectBundleMode { preserve, compatibleCopy }
@@ -13,7 +14,16 @@ class MidiProjectSafety {
 
   static bool protects(Map project) =>
       project[MidiPerformanceImport.projectKey] != null ||
-      project.containsKey(revisionKey);
+      project.containsKey(revisionKey) ||
+      _hasGmInstruments(project['rows']) ||
+      _hasGmInstruments(project['tracks']);
+
+  static bool _hasGmInstruments(Object? entries) =>
+      entries is List &&
+      entries.whereType<Map>().any((entry) => _isGmId(entry['instrumentId']));
+
+  static bool _isGmId(Object? id) =>
+      id is String && id.startsWith('mixroom.gm.');
 
   /// Commits made through the editor compare the loaded revision under the
   /// existing project lock. The revision survives undoing the last import.
@@ -41,7 +51,9 @@ class MidiProjectSafety {
           current[MidiPerformanceImport.projectKey],
         ) ||
         !equality.equals(state['undoHistory'], current['undoHistory']) ||
-        !equality.equals(state['tracks'], current['tracks'])) {
+        !equality.equals(state['tracks'], current['tracks']) ||
+        (_hasGmInstruments(current['rows']) &&
+            !equality.equals(state['rows'], current['rows']))) {
       throw StateError('This write would discard a MIDI performance revision.');
     }
   }
@@ -51,16 +63,42 @@ class MidiProjectSafety {
     project.remove(MidiPerformanceImport.projectKey);
     project.remove(revisionKey);
     project.remove('undoHistory');
-    final tracks = project['tracks'];
-    if (tracks is List) {
-      project['tracks'] = [
-        for (final track in tracks)
-          if (track is Map)
-            Map<String, dynamic>.from(track)..remove(sourceClipKey)
+    for (final key in ['rows', 'tracks']) {
+      final entries = project[key];
+      if (entries is! List) continue;
+      project[key] = [
+        for (final entry in entries)
+          if (entry is Map)
+            _compatibleInstrument(entry, removeSource: key == 'tracks')
           else
-            track,
+            entry,
       ];
     }
+  }
+
+  static Map<String, dynamic> _compatibleInstrument(
+    Map entry, {
+    required bool removeSource,
+  }) {
+    final copy = Map<String, dynamic>.from(entry);
+    if (removeSource) copy.remove(sourceClipKey);
+    final id = copy['instrumentId'];
+    if (!_isGmId(id)) return copy;
+    final patch = ComposerGmPatch.resolve(id as String);
+    if (patch == null) {
+      throw StateError('This General MIDI sound needs a performance copy.');
+    }
+    final (stockId, name) = switch (patch.category) {
+      'drum' => ('sfz.virtuosity.mixroom_drum_kit', 'Mixroom Drum Kit'),
+      'guitar' => ('sfz.guitar.steel_acoustic', 'Steel Acoustic Guitar'),
+      'bass' => ('mixroom.mellow_sub', 'Mellow Sub'),
+      'strings' || 'pad' => ('mixroom.soft_pad', 'Soft Pad'),
+      _ => ('sfz.vsco.upright_piano', 'Upright Piano'),
+    };
+    copy['instrumentId'] = stockId;
+    copy['instrumentName'] = name;
+    copy['instrumentParams'] = <String, double>{};
+    return copy;
   }
 }
 

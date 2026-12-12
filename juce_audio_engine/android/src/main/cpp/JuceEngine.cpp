@@ -3044,6 +3044,8 @@ bool JuceEngine::prepareLiveRowVoiceMidiInputEvent(LiveMidiInputEvent &event)
     event.targetsRowVoice = true;
     event.clipId = -1;
     event.routedProcessorIdentity = snapshot->processor.get();
+    if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor*>(snapshot->processor.get()))
+        return true;
     if (!event.noteOn || event.velocity <= 0.0f)
         return true;
 
@@ -3215,7 +3217,8 @@ bool JuceEngine::armLiveMidiInstrumentRow(
     const juce::String &instrumentId,
     const juce::String &instrumentName,
     const juce::NamedValueSet &params,
-    const juce::String &pluginStateBase64)
+    const juce::String &pluginStateBase64,
+    const juce::String &generalMidiBankPath)
 {
     juce::ignoreUnused(pluginStateBase64);
     if (rowId < 0)
@@ -3228,7 +3231,7 @@ bool JuceEngine::armLiveMidiInstrumentRow(
     const auto resolvedName = instrumentName.trim().isNotEmpty()
                                   ? instrumentName.trim()
                                   : trimmedId;
-    if (!TimelineMidiClipProcessor::canResolveSampledInstrument(
+    if (!trimmedId.startsWith("mixroom.gm.") && !TimelineMidiClipProcessor::canResolveSampledInstrument(
             trimmedId, resolvedName))
         return false;
 
@@ -3272,15 +3275,28 @@ bool JuceEngine::armLiveMidiInstrumentRow(
         return true;
     }
 
-    const juce::Array<TimelineMidiNote> notes;
-    if (!prepareMidiClipSampleAssets(trimmedId, resolvedName, notes))
-        return false;
+    std::unique_ptr<juce::AudioProcessor> created;
+    if (trimmedId.startsWith("mixroom.gm."))
+    {
+        if (!juce::File::isAbsolutePath(generalMidiBankPath)) return false;
+        auto schedule = mixroom::midi::prepareRowAudition(juce::File(generalMidiBankPath), trimmedId);
+        if (!schedule) return false;
+        created = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
+            schedule, &blockTransportStartSec, &hostSampleRateAtomic, &blockIsPlayingAtomic);
+    }
+    else
+    {
+        const juce::Array<TimelineMidiNote> notes;
+        if (!prepareMidiClipSampleAssets(trimmedId, resolvedName, notes))
+            return false;
 
-    auto created = std::make_unique<TimelineMidiClipProcessor>(
-        &blockTransportStartSec,
-        &hostSampleRateAtomic,
-        &blockIsPlayingAtomic);
-    created->setMidiData(notes, trimmedId, resolvedName, params, 120.0);
+        auto instrument = std::make_unique<TimelineMidiClipProcessor>(
+            &blockTransportStartSec,
+            &hostSampleRateAtomic,
+            &blockIsPlayingAtomic);
+        instrument->setMidiData(notes, trimmedId, resolvedName, params, 120.0);
+        created = std::move(instrument);
+    }
     configureRowVoiceTimeline(*created);
     auto shared = std::shared_ptr<juce::AudioProcessor>(std::move(created));
     prepareLiveClipProcessor(*shared);

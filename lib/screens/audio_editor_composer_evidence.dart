@@ -1,11 +1,13 @@
 part of 'audio_editor.dart';
 
-// This export is reachable only from the disposable-project evaluation bridge.
-// The existing live audio-query and isolated MIDI trial limits still apply.
+// Meter the complete native export for editable projects on the local Mac gateway.
 extension on _AudioEditorScreenState2 {
-  bool get _wholeSongPeakTrialEnabled =>
-      const bool.fromEnvironment('AI_AGENT_WHOLE_SONG_PEAK') &&
-      AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim());
+  bool get _wholeSongPeakTrialEnabled {
+    final uri = Uri.tryParse(LlmConfig.aiAgentBaseUrl.trim());
+    return kDebugMode && Platform.isMacOS && uri?.scheme == 'ws' &&
+        (uri?.host == '127.0.0.1' || uri?.host == '::1') &&
+        const bool.fromEnvironment('AI_AGENT_WHOLE_SONG_PEAK', defaultValue: true);
+  }
 
   Future<Object> _measureAiAgentWholeSongPeak(Map<String, dynamic> args) async {
     final milliseconds = args['budget_ms'];
@@ -105,6 +107,7 @@ extension on _AudioEditorScreenState2 {
         endBeat,
         masterGainOverride: override,
         bindProtectedContent: true,
+        allowProductionLimiter: true,
       );
       final initialCaptureMs = clock.elapsedMilliseconds - captureStarted;
       check();
@@ -163,6 +166,7 @@ extension on _AudioEditorScreenState2 {
         endBeat,
         masterGainOverride: override,
         bindProtectedContent: true,
+        allowProductionLimiter: true,
       );
       check();
       if (after.source != original.source ||
@@ -248,6 +252,7 @@ extension on _AudioEditorScreenState2 {
         0.0,
         candidate.endBeat,
         masterGainOverride: rowGainDbToUi(candidate.gain),
+        allowProductionLimiter: true,
       );
       return mounted &&
           _canMutateProject &&

@@ -1448,3 +1448,5 @@ Generated MIDI reaches saved projects through verified create or replacement com
 V4 mix eligibility is derived from the active editor and its bounded render. Imported media and editable MIDI retain their existing project representation. The production checkpoint references only verified project revisions and placement receipts. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
 
 MIDI audition grants live in memory and reference disposable WAV files. Approval requires the grant to remain active when the editor writes the notes. Measured row results depend on source content identity, so replacing audio under its existing project path triggers a fresh check. [V2.1.1 render identity](composer_v2/MUSIC_INTELLIGENCE_V2.md#v21-existing-midi-refinement)
+
+A V4 background arrangement stores its gain staging as ordinary row Limiter settings. The temporary whole-song WAV used for metering is removed after the query. Opening the saved project uses the existing row effects and master fader.

@@ -213,6 +213,7 @@ import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/ai_agent/ai_agent_waveform_evaluator.dart';
+import 'package:mixroom/ai_agent/ai_agent_master_meter.dart';
 import 'package:mixroom/ai_agent/ai_agent_midi_render_state.dart';
 import 'package:mixroom/ai_agent/ai_agent_midi_preview.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
@@ -12778,6 +12779,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } else if (action == 'change_midi_fixture_tempo' &&
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
+        } else if (action == 'select_clip_for_evaluation' &&
+            _inMidiPerformanceTestLibrary && path != null) {
+          final clip = _audioTracks.singleWhere((clip) => clip.clipId == path);
+          _restoreAiV3ClipSelection(
+            selectedClipIds: [clip.clipId],
+            primaryClipId: clip.clipId,
+            selectedRowId: clip.rowId,
+          );
         } else if (action == 'stage_reference_for_verification' &&
             _inMidiPerformanceTestLibrary &&
             _canPrepareMidiReference) {
@@ -19199,6 +19208,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .isNotEmpty;
       _usingCompatibilityAudio = compatibilityOpen.usingCompatibleAudio;
       _restoreMidiPerformanceImports(json);
+      await _prepareLocalGmInstruments();
       _compatibilityAudioRequired =
           !_usingCompatibilityAudio && sourceInspect.needsPluginAudio;
       _compatibilityAudioCurrent =
@@ -32633,7 +32643,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final lower = trimmed.toLowerCase();
 
     final gm = ComposerGmPatch.resolve(trimmed);
-    if (gm != null && _canCreateLocalTestMidiPerformance) return gm.spec;
+    if (gm != null && _composerGmBank != null) return gm.spec;
     final aliasId = kLegacySfzInstrumentAliases[lower];
     if (aliasId != null && aliasId.isNotEmpty) {
       for (final spec in _instrumentCatalog) {
@@ -35349,7 +35359,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (engineClipId < 0 || rowId < 0) return false;
-    final liveInstrumentId = _liveMidiEngineInstrumentId(instrumentId);
+    final performanceSource = midiPerformanceSourceClipId ?? persistentClipId;
+    final binding = _matchingGmBinding(performanceSource, instrumentId);
+    final liveInstrumentId = _liveMidiEngineInstrumentId(binding?.fallbackInstrumentId ?? instrumentId);
     if (_instrumentIdUsesExternalPlugin(instrumentId) &&
         _pluginUnavailable(instrumentId))
       return false;
@@ -35450,7 +35462,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       return true;
     }
-    final performanceSource = midiPerformanceSourceClipId ?? persistentClipId;
     if (persistentClipId == null ||
         !_trackBelongsToTimelineMidiImport(performanceSource)) {
       final loaded = await load();
@@ -37173,6 +37184,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _clipFadeRowIdByEngineId.remove(clip.engineClipId);
   }
 
+  String _midiEngineInstrumentForExport(AudioTrack clip) {
+    final binding = _matchingGmBinding(
+      clip.midiPerformanceSourceClipId ?? clip.clipId, clip.instrumentId,
+    );
+    return _liveMidiEngineInstrumentId(binding?.fallbackInstrumentId ?? clip.instrumentId);
+  }
+
   String _buildNativeExportClipSnapshotJson({
     Set<int>? audibleClipIds,
     ({int clipId, List<MidiNote> notes})? midiOverride,
@@ -37231,9 +37249,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       };
 
       if (exportUsesLiveMidiPath) {
-        snapshot['midiInstrumentId'] = _liveMidiEngineInstrumentId(
-          clip.instrumentId,
-        );
+        snapshot['midiInstrumentId'] = _midiEngineInstrumentForExport(clip);
         snapshot['midiInstrumentName'] = clip.instrumentName;
         snapshot['midiNotes'] = _midiNotesToEnginePayload(
           midiOverride?.clipId == engineClipId
@@ -37317,9 +37333,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       };
 
       if (exportUsesLiveMidiPath) {
-        snapshot['midiInstrumentId'] = _liveMidiEngineInstrumentId(
-          clip.instrumentId,
-        );
+        snapshot['midiInstrumentId'] = _midiEngineInstrumentForExport(clip);
         snapshot['midiInstrumentName'] = clip.instrumentName;
         snapshot['midiNotes'] = _midiNotesToEnginePayload(clip.midiNotes);
         snapshot['midiParams'] = _normalizedInstrumentParamsForPlayback(
@@ -40683,13 +40697,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       dropTimeMs: placement?.startMs,
       skipAudio: placement?.allowed == false,
     );
-    if (midiPlacement == null || !midiPlacement.allowed) return;
+    if (location != null && midiPlacement?.allowed != true) return;
     for (final item in midiItems) {
       if (!mounted || !_canImportMidiFile) return;
       await _importMidiFile(
         droppedPath: item.path,
         droppedRowId: midiRowId,
-        droppedTimeMs: midiPlacement.startMs,
+        droppedTimeMs: midiPlacement?.startMs,
       );
     }
   }
@@ -42123,13 +42137,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         .compareTo(shortPluginFormatLabel(b['format'] as String?));
   }
 
-  List<String> _instrumentPickerCategories() {
-    final available = _uiInstrumentCatalog()
+  List<String> _instrumentPickerCategories(List<Map<String, dynamic>> catalog) {
+    final available = catalog
         .map(_instrumentPickerCategory)
         .toSet()
         .toList(growable: false);
     return <String>[
       'All',
+      if (catalog.any((spec) => spec.containsKey('gmFamily'))) 'General MIDI',
       ...kInstrumentPickerOrderedCategories.where(
         (category) => available.contains(category),
       ),
@@ -42237,11 +42252,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         .where((spec) => allowsInstrument?.call(spec) ?? true)
         .toList(growable: false);
     if (catalog.isEmpty) return null;
-    final categories = _instrumentPickerCategories();
+    final categories = _instrumentPickerCategories(catalog);
     final searchController = TextEditingController();
     final searchFocusNode = FocusNode(debugLabel: 'Instrument picker search');
     final isDesktop = PlatformCapabilities.current.isDesktop;
     var selectedCategory = categories.first;
+    var gmFamily = 'All families';
     var searchQuery = '';
     var searchFocusRequested = false;
 
@@ -42275,9 +42291,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               final filtered =
                   catalog
                       .where((spec) {
-                        if (selectedCategory != 'All' &&
-                            _instrumentPickerCategory(spec) !=
-                                selectedCategory) {
+                        if (selectedCategory == 'General MIDI') {
+                          final family = spec['gmFamily'];
+                          if (family == null || (gmFamily != 'All families' && gmFamily != family)) {
+                            return false;
+                          }
+                        } else if (selectedCategory != 'All' &&
+                            _instrumentPickerCategory(spec) != selectedCategory) {
                           return false;
                         }
                         return _instrumentSpecMatchesPickerSearch(
@@ -42332,7 +42352,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 ],
                               ),
                               const SizedBox(height: 10),
-                              if (isDesktop) ...[
+                              if (isDesktop || selectedCategory == 'General MIDI') ...[
                                 _buildInstrumentPickerSearchField(
                                   controller: searchController,
                                   focusNode: searchFocusNode,
@@ -42383,6 +42403,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                   },
                                 ),
                               ),
+                              if (selectedCategory == 'General MIDI')
+                                DropdownButton<String>(
+                                  value: gmFamily,
+                                  isExpanded: true,
+                                  items: [
+                                    for (final family in ['All families', ...ComposerGmPatch.families, 'Drum Kits'])
+                                      DropdownMenuItem(value: family, child: Text(L10n.translate(ctx, family))),
+                                  ],
+                                  onChanged: (value) {
+                                    if (value != null) setModalState(() => gmFamily = value);
+                                  },
+                                ),
                               const SizedBox(height: 10),
                               Expanded(
                                 child: filtered.isEmpty
@@ -43038,6 +43070,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : lane.instrumentName;
       final armed = await JuceAudioEngine.armLiveMidiInstrumentRow(
         rowId: rowId,
+        generalMidiBankPath: ComposerGmPatch.resolve(lane.instrumentId) == null ? null : _composerGmBank?.path,
         instrumentId: lane.instrumentId,
         instrumentName: instrumentName,
         instrumentParams: Map<String, double>.from(lane.instrumentParams),
@@ -49657,7 +49690,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         clip.engineClipId >= 0 ? clip.engineClipId : idx,
                       ),
                       clip: clip,
-                      playbackInstrumentLabel: _macMidiPlaybackLabel(clip),
+                      playbackInstrumentLabel: _gmPlaybackLabel(clip),
                       initialTab: _pianoRollRequestedTab,
                       tabRequestRevision: _pianoRollTabRequestRevision,
                       availableInstruments: _instrumentCatalogForCurrentPlan(
@@ -72422,7 +72455,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return out;
   }
 
-  List<MidiNote> _midiNotesFromActionData(Map<String, dynamic> data) {
+  List<MidiNote> _midiNotesFromActionData(Map<String, dynamic> data, {bool exact = false}) {
     final rawNotes = (data['notes'] as List?) ?? const [];
     final out = <MidiNote>[];
     int i = 0;
@@ -72461,7 +72494,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             id: 'ai_note_${DateTime.now().microsecondsSinceEpoch}_${i++}',
             pitch: pitch,
             startBeat: math.max(0.0, startBeat),
-            lengthBeats: math.max(0.0625, lengthBeats),
+            lengthBeats: exact ? lengthBeats : math.max(0.0625, lengthBeats),
             velocity: velocity.clamp(0.0, 1.0).toDouble(),
           ),
         );
@@ -72929,7 +72962,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       target,
       operation,
     );
-    var notes = _midiNotesFromActionData(data);
+    final exactNotes = _toActionBool(data['exact_notes'], fallback: false);
+    var notes = _midiNotesFromActionData(data, exact: exactNotes);
     if (notes.isEmpty) {
       notes = _fallbackMidiNotesFromProgression(data);
     }
@@ -73066,7 +73100,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    final exactNotes = _toActionBool(data['exact_notes'], fallback: false);
     if (!exactNotes &&
         (clipIndex == null ||
             clipIndex < 0 ||
@@ -73266,7 +73299,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           )
         : null;
 
-    List<MidiNote> nextNotes = notes.map((n) => n.copy()).toList();
+    List<MidiNote> nextNotes = exactNotes && operation == 'replace_notes' && !append
+        ? reconcileMidiReplacement(oldNotes, notes)
+        : copyMidiNotesForEditing(notes);
     if (append) {
       final explicitAppendStartBeat = _toActionDouble(
         data['append_start_beat'],
@@ -84188,6 +84223,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<MidiNote>? notes,
     double? masterGainOverride,
     bool bindProtectedContent = false,
+    bool allowProductionLimiter = false,
   }) async {
     final processing = [
       ..._masterEffectSnapshot.effects,
@@ -87198,13 +87234,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<AiAgentSession> _ensureAiAgentSession() async {
     final existing = _aiAgentSession;
     if (existing != null) return existing;
-    if (_canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance) {
-      try {
-        _composerGmBank = await _GeneralMidiAudition.prepareBank();
-      } on Exception {
-        _composerGmBank = null;
-      }
-    }
     final facts = await _loadAiAgentFacts(force: true);
     final catalog = facts.context.data['instrument_catalog'];
     // A V4 session can start before V3 has indexed the sample library. Resolve
@@ -100143,7 +100172,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 ),
                                                 clip: clip,
                                                 playbackInstrumentLabel:
-                                                    _macMidiPlaybackLabel(clip),
+                                                    _gmPlaybackLabel(clip),
                                                 initialTab:
                                                     _pianoRollRequestedTab,
                                                 tabRequestRevision:

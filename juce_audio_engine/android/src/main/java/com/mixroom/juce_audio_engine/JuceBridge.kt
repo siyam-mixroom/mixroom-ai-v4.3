@@ -159,6 +159,7 @@ object JuceBridge {
         instrumentName: String,
         params: Map<String, Double>,
         pluginStateBase64: String,
+        generalMidiBank: String,
     ): Boolean
     @JvmStatic external fun disarmLiveMidiInstrumentRowJNI(): Boolean
     @JvmStatic external fun openLiveMidiInstrumentRowEditorJNI(rowId: Int): Boolean

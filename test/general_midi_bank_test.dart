@@ -60,6 +60,25 @@ void main() {
 
   tearDown(() => directory.delete(recursive: true));
 
+  test('all 128 standard programs and the drum kit have unique stable picker identities', () {
+    final patches = ComposerGmPatch.palette;
+    expect(
+      patches.take(128).map((p) => p.program),
+      List.generate(128, (i) => i),
+    );
+    expect(patches.map((p) => p.id).toSet(), hasLength(129));
+    expect(patches.take(128).map((p) => p.family).toSet(), hasLength(16));
+    expect(patches.last.drums, isTrue);
+    expect(patches.last.family, 'Drum Kits');
+    expect(patches[40].name, 'Violin');
+    for (final patch in patches) {
+      expect(ComposerGmPatch.resolve(patch.id), same(patch));
+      expect(patch.lowKey, inInclusiveRange(0, patch.highKey));
+      expect(patch.highKey, lessThanOrEqualTo(127));
+    }
+    expect(ComposerGmPatch.resolve('mixroom.gm.unknown.40'), isNull);
+  });
+
   test(
     'release packaging requires the authorized bank and exact notice',
     () async {

@@ -2139,13 +2139,14 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_armLiveMidiInstrumentRowJNI(JNIE
                                                                              jstring instrumentId,
                                                                              jstring instrumentName,
                                                                              jobject paramsMap,
-                                                                             jstring pluginStateBase64)
+                                                                             jstring pluginStateBase64, jstring generalMidiBank)
 {
     const int safeRowId = (int)rowId;
     const juce::String safeInstrumentId = juceStringFromJString(env, instrumentId);
     const juce::String safeInstrumentName = juceStringFromJString(env, instrumentName);
     const auto safeParams = parseNamedValueSet(env, paramsMap);
     const juce::String safePluginState = juceStringFromJString(env, pluginStateBase64);
+    const auto bankPath = juceStringFromJString(env, generalMidiBank);
     std::atomic<bool> ok{false};
     juce::MessageManager::getInstance()->callSync([&]
                                                   {
@@ -2154,7 +2155,7 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_armLiveMidiInstrumentRowJNI(JNIE
             safeInstrumentId,
             safeInstrumentName,
             safeParams,
-            safePluginState);
+            safePluginState, bankPath);
     });
     return ok.load() ? JNI_TRUE : JNI_FALSE;
 }

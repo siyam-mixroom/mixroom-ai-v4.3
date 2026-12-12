@@ -210,3 +210,43 @@ async def test_direct_midi_is_unavailable_outside_local_compose(monkeypatch):
     commands, error = await _compose()
     assert commands == []
     assert error == "Direct MIDI is available only in local development."
+
+
+@pytest.mark.parametrize("count", [905, 2048])
+async def test_dense_clip_rewrite_retains_entire_performance(monkeypatch, count):
+    hits = [_note(36 if i % 2 else 42, i * .125 + .0013, .0245, .43 + (i % 5) / 10) for i in range(count)]
+    clip = {**_clip(hits[0], length=256.), "midi_notes": [n.model_dump() for n in hits], "note_count": count}
+    updated = hits[-1].model_copy(update={"velocity": .55})
+    edits = direct_midi.DenseMidiEdits(musical_plan="Soften the last hit", remove_indices=[count - 1], add_notes=[updated])
+    model = AsyncMock(return_value=(edits, "fixture", {}))
+    monkeypatch.setattr(direct_midi, "_structured", model)
+    commands, error = await _compose(args={"clip_id": "original", "role": "drums"}, clips=[clip],
+                                     limits={"max_notes_per_replacement": 2048})
+    assert error is None
+    assert model.await_args.args[3] is direct_midi.DenseMidiEdits
+    assert len(model.await_args.args[0]["source"]["notes"]) == count
+    assert commands == [{"name": "midi.replace_notes", "args": {
+        "clip_id": "original", "notes": [n.model_dump() for n in [*hits[:-1], updated]]}}]
+
+
+@pytest.mark.parametrize(("count", "limits"), [(905, {}), (905, {"max_notes_per_replacement": 900}),
+                                                (2049, {"max_notes_per_replacement": 9999})])
+async def test_replacement_bounds_are_negotiated_before_writing(monkeypatch, count, limits):
+    note = _note()
+    clip = {**_clip(note), "midi_notes": [note.model_dump()] * count, "note_count": count}
+    model = AsyncMock()
+    monkeypatch.setattr(direct_midi, "_structured", model)
+    commands, error = await _compose(args={"clip_id": "original"}, clips=[clip], limits=limits)
+    assert not commands and error and error.startswith("unsupported_replacement:")
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize("indices", [[], [-1], [905], [0, 0]])
+async def test_invalid_dense_edits_never_replace_source(monkeypatch, indices):
+    note = _note()
+    clip = {**_clip(note), "midi_notes": [note.model_dump()] * 905, "note_count": 905}
+    edits = direct_midi.DenseMidiEdits(musical_plan="Invalid edit", remove_indices=indices, add_notes=[])
+    monkeypatch.setattr(direct_midi, "_structured", AsyncMock(return_value=(edits, "fixture", {})))
+    commands, error = await _compose(args={"clip_id": "original"}, clips=[clip], limits={"max_notes_per_replacement": 2048})
+    assert not commands and error
+    assert ("no change" if not indices else "source note indices") in error

@@ -495,10 +495,37 @@ public:
     int auditionPreset = 0;
 };
 
+ClipSchedulePtr prepareRowAudition(const juce::File& verifiedBank, const juce::String& instrumentId)
+{
+    const auto fields = juce::StringArray::fromTokens(instrumentId, ".", "");
+    if (fields.size() != 4 || fields[0] != "mixroom" || fields[1] != "gm" ||
+        fields[2].length() != 64 || !fields[2].containsOnly("0123456789abcdef"))
+        return {};
+    const bool drums = fields[3] == "kit";
+    const int program = drums ? 0 : fields[3].getIntValue();
+    if (!drums && (program < 0 || program > 127 || fields[3] != juce::String(program)))
+        return {};
+    try
+    {
+        auto schedule = std::make_shared<ClipSchedule>();
+        schedule->bank = verifiedRuntimeBank(verifiedBank, fields[2]);
+        schedule->channel = drums ? 9 : 0;
+        schedule->auditionPreset = tsf_get_presetindex(schedule->bank->samples.get(), drums ? 128 : 0, program);
+        if (schedule->auditionPreset < 0) return {};
+        schedule->checkpoints.emplace_back();
+        schedule->checkpoints.back().controls.presetIndex = schedule->auditionPreset;
+        return schedule;
+    }
+    catch (const std::exception&)
+    {
+        return {};
+    }
+}
+
 ClipSchedulePtr prepareClipSchedule(const void* bytes, size_t size,
                                    const juce::File& bank, const juce::String& contentKey)
 {
-    const auto decoded = smf::decode(bytes, size, true);
+    const auto decoded = smf::decode(bytes, size, true, true);
     const auto perf = decoded["performance"];
     smf::require(perf.isObject() && !static_cast<bool>(perf["limited"]) &&
                  !static_cast<bool>(perf["conflictingMetadata"]) &&
@@ -538,7 +565,12 @@ ClipSchedulePtr prepareClipSchedule(const void* bytes, size_t size,
              static_cast<std::uint8_t>(static_cast<int>(event[4])),
              static_cast<std::uint8_t>(static_cast<int>(event[5]))});
     }
-    smf::require(channel >= 0 && hasNotes, "The timeline MIDI schedule has no audible notes.");
+    // A newly added instrument has just its initial program. It must accept
+    // live keyboard input before the user writes the first timeline note.
+    const bool programOnly = schedule->events.size() == 1 &&
+        schedule->events.front().frame == 0 && (schedule->events.front().status & 0xf0) == 0xc0;
+    smf::require(channel >= 0 && (hasNotes || programOnly),
+                 "The timeline MIDI schedule has no playable instrument.");
     schedule->bank = verifiedRuntimeBank(bank, contentKey);
     schedule->channel = channel;
     RuntimeVoicePool preparation(*schedule->bank, 1);
@@ -567,6 +599,7 @@ ClipSchedulePtr prepareClipSchedule(const void* bytes, size_t size,
         smf::require(applyArrangedEvent(preparation, state, channel, event),
                      "The timeline MIDI schedule contains unsupported controls or excessive polyphony.");
     }
+    if (programOnly) schedule->auditionPreset = state.controls.presetIndex;
     if (schedule->events.size() % checkpointStride == 0)
         schedule->checkpoints.push_back(state);
     return schedule;

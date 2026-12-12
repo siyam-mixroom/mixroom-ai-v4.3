@@ -124,7 +124,7 @@ class FakeDaw:
             "effects": catalog.EFFECTS,
             "hosted_plugins": [],
             "limits": {
-                "max_rows": 64, "max_notes_per_command": 256, "max_commands_per_batch": 16,
+                "max_rows": 64, "max_notes_per_command": 256, "max_notes_per_replacement": 2048, "max_commands_per_batch": 16,
                 "max_batch_bytes": self.batch_byte_cap,
             },
             "access": {"can_mutate": True, "can_export": True, "role": "owner"},
