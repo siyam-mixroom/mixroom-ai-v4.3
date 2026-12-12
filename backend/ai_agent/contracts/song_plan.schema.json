@@ -29,8 +29,10 @@
               "instrument_hint": { "type": "string" },
               "density": { "type": "string", "enum": ["low", "med", "high"] },
               "notes_for_composer": { "type": "string", "maxLength": 300 },
+              "register": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0, "maximum": 127 } },
+              "exact_harmony": { "type": "boolean" },
               "reuse_from_section": { "type": "string", "description": "Copy this role's material from another section (e.g. chorus 2 = chorus 1) instead of composing anew." },
-              "reuse_variation": { "type": "string", "enum": ["phrase"], "description": "With reuse_from_section, vary the last phrase and preserve source pitches." }
+              "reuse_variation": { "type": "string", "enum": ["phrase"], "description": "With reuse_from_section, develop a phrase using the source part. The original clip is preserved." }
             }
           }
         },
@@ -78,6 +80,11 @@
           }
         },
         "blueprint": { "$ref": "composition.schema.json#/$defs/SongBlueprint" },
+        "composer_provider": { "type": "string" },
+        "composer_workflow": { "const": "direct_song_v1" },
+        "planned_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "user_request": { "type": "string", "maxLength": 4000 },
+        "reference_clip_ids": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
         "style_tags": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
         "mood_tags": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
         "sections": { "type": "array", "minItems": 1, "maxItems": 24, "items": { "$ref": "#/$defs/Section" } },

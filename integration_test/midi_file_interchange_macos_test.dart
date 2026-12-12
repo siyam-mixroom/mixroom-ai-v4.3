@@ -174,6 +174,7 @@ void main() {
     'MIXROOM_TEST_GM_EXPECT_FALLBACK',
   );
   const privateMidi = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_MIDI');
+  const privateWav = String.fromEnvironment('MIXROOM_TEST_GM_PRIVATE_WAV');
   const testPerformance = bool.fromEnvironment(
     'MIXROOM_TEST_MIDI_PERFORMANCE_SAVE',
   );
@@ -193,6 +194,13 @@ void main() {
     final reference = fixtureName == 'reference_import';
     final sourceClock = fixtureName == 'performance_source_clock';
     final privateSource = fixtureName == 'private_general_midi';
+    Future<void> keepPrivateWav(File wav) async {
+      if (privateSource && privateWav.isNotEmpty) {
+        expect(await File(privateWav).exists(), isFalse);
+        await wav.copy(privateWav);
+      }
+    }
+
     final selectGeneralMidi =
         testPerformance &&
         (sourceClock ||
@@ -549,6 +557,7 @@ void main() {
             );
             final output = await wav.readAsBytes();
             expect(_wavHasSignal(output), isTrue);
+            await keepPrivateWav(wav);
             debugPrint(
               'General MIDI editor exported its mix and saved the archive.',
             );
@@ -821,6 +830,7 @@ void main() {
           );
           expect(rendered, wav.path);
           expect(await wav.length(), greaterThan(24 * 1024 * 1024));
+          await keepPrivateWav(wav);
           debugPrint('Exported the full private timeline to a WAV.');
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(() => controller.waitForEditorShutdown());

@@ -54,7 +54,7 @@ class ResolvedModel:
         return self.runnable()
 
     def runnable(self, *, tools: list | None = None, structured_output: Any = None, callbacks: list | None = None,
-                 tool_choice: Any = None, attempt: str = "initial") -> Any:
+                 tool_choice: Any = None, attempt: str = "initial", include_raw: bool = False) -> Any:
         """Build the retry + fallback chain after binding tools / structured output to every candidate."""
         bound = []
         for m in self.models:
@@ -62,7 +62,7 @@ class ResolvedModel:
             if tools:
                 b = b.bind_tools(tools, tool_choice=tool_choice) if tool_choice is not None else b.bind_tools(tools)
             if structured_output is not None:
-                b = b.with_structured_output(structured_output)
+                b = b.with_structured_output(structured_output, include_raw=True) if include_raw else b.with_structured_output(structured_output)
             bound.append(b)
         chain = bound[0].with_retry(stop_after_attempt=2)
         if len(bound) > 1:

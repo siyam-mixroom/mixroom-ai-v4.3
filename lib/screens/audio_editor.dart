@@ -7075,6 +7075,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   };
 
   bool _canUseInstrumentForCurrentPlan(String instrumentId) {
+    if (ComposerGmPatch.resolve(instrumentId) != null) return _canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance;
     if (!_isSubscriptionEnforcementEnabled) return true;
     final normalizedId = instrumentId.trim().toLowerCase();
     if (normalizedId.isNotEmpty &&
@@ -9085,6 +9086,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final _midiPerformanceImports = <String, MidiPerformanceImport>{};
   final _preparedMidiTimelineRequests = <int, Object>{};
   final _preparedMidiTimelineClips = <int, String>{};
+  File? _composerGmBank;
   final _realtimeMidiTimelineClips = <int, String>{};
   Object? _unrecognizedMidiPerformanceImports;
   bool _inMidiPerformanceTestLibrary = false;
@@ -11201,7 +11203,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final merged = hosted.isEmpty
         ? base
         : _mergeInstrumentCatalogs([base, hosted]);
-    return merged
+    return [...merged, if (_composerGmBank != null && _canCreateLocalTestMidiPerformance)
+      ...ComposerGmPatch.palette.map((patch) => patch.spec)]
         .where((spec) => !_isPitchLabToolSpec(spec))
         .map((spec) => Map<String, dynamic>.from(spec))
         .toList(growable: false);
@@ -12886,6 +12889,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             'trimStartUs': clip.trimStart.inMicroseconds,
             'duplicated': duplicated,
           };
+        } else if (action == 'verify_generated_gm' && _inMidiPerformanceTestLibrary && path != null) {
+          final clip = _audioTracks.singleWhere((clip) => clip.clipId == path);
+          final bytes = await _buildMidiNoteExport(_MidiExportScope.clip, clip, clip.rowId);
+          final scratch = await Directory.systemTemp.createTemp('gm-export-check-');
+          try {
+            final file = await File(p.join(scratch.path, 'clip.mid')).writeAsBytes(bytes);
+            final preview = await readStandardMidiFile(file.path);
+            return {'program': preview.parts.single.program, 'notes': preview.parts.single.notes.length,
+                    'audition': await _playPianoRollPreviewForClip(clip, 76, .8)};
+          } finally {
+            await scratch.delete(recursive: true);
+          }
         } else if (action == 'export_general_midi' &&
             _inMidiPerformanceTestLibrary) {
           unawaited(_exportMidiFile());
@@ -32516,6 +32531,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (trimmed.isEmpty) return null;
     final lower = trimmed.toLowerCase();
 
+    final gm = ComposerGmPatch.resolve(trimmed);
+    if (gm != null && _canCreateLocalTestMidiPerformance) return gm.spec;
     final aliasId = kLegacySfzInstrumentAliases[lower];
     if (aliasId != null && aliasId.isNotEmpty) {
       for (final spec in _instrumentCatalog) {
@@ -35299,6 +35316,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return loaded ?? false;
     }
 
+    final patch = ComposerGmPatch.resolve(instrumentId);
+    if (patch != null) {
+      if (!_canCreateLocalTestMidiPerformance || !_usesRealtimeMidiPerformance) {
+        throw const MidiFileException('This project needs its saved General MIDI bank.');
+      }
+      final bank = await _GeneralMidiAudition.prepareBank();
+      final events = buildComposerGmSchedule(midiNotes, sourceTempoBpm, patch.program, patch.drums);
+      if (events == null || !await load(generalMidi: (events: events, bankPath: bank.path,
+          bankKey: GeneralMidiBankDescriptor.referenceDigest))) {
+        throw const MidiFileException('Could not install the saved General MIDI program.');
+      }
+      if (persistentClipId != null) {
+        _preparedMidiTimelineClips[engineClipId] = persistentClipId;
+        _realtimeMidiTimelineClips[engineClipId] = persistentClipId;
+      }
+      return true;
+    }
     final performanceSource = midiPerformanceSourceClipId ?? persistentClipId;
     if (persistentClipId == null ||
         !_trackBelongsToTimelineMidiImport(performanceSource)) {
@@ -35379,7 +35413,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _updateMidiClipEventsLive(AudioTrack clip) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
-    if (_trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(clip))) {
+    if (ComposerGmPatch.resolve(clip.instrumentId) != null || _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(clip))) {
       return _reloadMidiTrackLive(clip, resetSourceClock: false);
     }
     final unavailable =
@@ -36008,7 +36042,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? midiPerformanceSourceClipId,
     ProjectCommentClipSource? commentSource,
   }) async {
-    if (clipId == null && midiPerformanceSourceClipId != null) {
+    if (clipId == null && (midiPerformanceSourceClipId != null || ComposerGmPatch.resolve(instrumentId) != null)) {
       clipId = const Uuid().v4();
     }
     if (instrumentId.trim().isEmpty) {
@@ -36231,6 +36265,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         loadedLiveMidi = false;
       }
       admittedToEngine = loadedLiveMidi;
+      if (!loadedLiveMidi && ComposerGmPatch.resolve(instrumentId) != null) {
+        if (_isProjectLoading) {
+          unavailableInstrument = true;
+          await retainHostedInstrumentClip();
+          return;
+        }
+        throw const MidiFileException('The selected General MIDI sound could not be loaded.');
+      }
       if (!loadedLiveMidi && _instrumentIdUsesExternalPlugin(instrumentId)) {
         unavailableInstrument = true;
         _failedHostedInstrumentIds.add(instrumentId);
@@ -78225,6 +78267,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
+    'has_verified_master_trial': _verifiedMasterGainCandidate != null &&
+        _verifiedMasterGainCandidate!.revision == _freshAiV3StateFingerprint(),
     'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
       for (var index = 0; index < _rows.length; index++)
@@ -86880,6 +86924,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<AiAgentSession> _ensureAiAgentSession() async {
     final existing = _aiAgentSession;
     if (existing != null) return existing;
+    if (_canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance) {
+      try {
+        _composerGmBank = await _GeneralMidiAudition.prepareBank();
+      } on Exception {
+        _composerGmBank = null;
+      }
+    }
     final facts = await _loadAiAgentFacts(force: true);
     final catalog = facts.context.data['instrument_catalog'];
     // A V4 session can start before V3 has indexed the sample library. Resolve
@@ -86956,6 +87007,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final instrumentId = item['instrument_id'] as String;
     final spec = _findInstrumentSpecById(instrumentId);
     if (spec == null) return null;
+    final patch = ComposerGmPatch.resolve(instrumentId);
+    if (patch != null) {
+      return {...item, 'playable_pitch_ranges': compactMidiPitchRanges(
+        {for (var i = patch.lowKey; i <= patch.highKey; i++) i}),
+        if (patch.drums) 'note_names': {'36':'Kick','38':'Snare','42':'Closed Hi-Hat','46':'Open Hi-Hat','49':'Crash','45':'Tom'}};
+    }
     final pitches = await _playableMidiPitchesForInstrument(
       instrumentId,
       _instrumentParamsFromSpec(spec),
@@ -87026,6 +87083,32 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String name,
     Map<String, dynamic> args,
   ) async {
+    if (name == 'clip.reference_notes') {
+      final revision = _freshAiV3StateFingerprint();
+      final clip = _audioTracks.where((c) => c.clipId == args['clip_id'] && c.isMidi).firstOrNull;
+      final left = args['start_beat'], right = args['end_beat'];
+      if (clip == null || revision != args['revision'] || left is! num || right is! num || left < 0 || right <= left) {
+        throw const AiAgentQueryException('The requested MIDI reference changed or is unavailable.');
+      }
+      if (clip.isReversed || _effectiveClipPitchSemitones(clip).abs() > .0001) {
+        throw const AiAgentQueryException('Exact MIDI reference playback is unavailable for this clip transform.');
+      }
+      final bpm = _resolvedClipSourceTempoBpm(clip);
+      final scale = _midiClipKeepsFileTiming(clip) ? _tempo / bpm : 1.0;
+      final trim = clip.trimStart.inMicroseconds / 1e6 * bpm / 60;
+      final length = _clipTimelineDurationSec(clip) * _tempo / 60;
+      final notes = <List<num>>[];
+      var count = 0;
+      for (final n in clip.midiNotes) {
+        final start = math.max(0.0, (n.startBeat - trim) * scale);
+        final end = math.min(length, (n.startBeat + n.lengthBeats - trim) * scale);
+        if (end <= start || end <= left || start >= right) continue;
+        count++;
+        if (count <= 512) notes.add([n.pitch, start, end - start, n.velocity]);
+      }
+      return {'clip_id': clip.clipId, 'revision': revision, 'window': [left, right],
+        'length_beats': length, 'note_count': count, 'truncated': count > notes.length, 'notes': notes};
+    }
     if (name == 'analysis.midi_trial') {
       return _measureAiAgentMidiTrial(args);
     }
@@ -95004,7 +95087,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               target.hostedInstrumentStateBase64 = hostedInstrumentStateBase64
                   .trim();
               Future<void> refresh;
-              if (applyingInstrumentChange ||
+              if (applyingInstrumentChange || ComposerGmPatch.resolve(target.instrumentId) != null ||
                   _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(target))) {
                 refresh = _refreshMidiClipEngineNow(
                   target,
