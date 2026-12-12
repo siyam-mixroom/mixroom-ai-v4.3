@@ -122,12 +122,22 @@ async def choose_whole_song_peak(bridge: DawBridge, revision: str, seen_steering
         delta = max(-6., min(6., target_lufs - loudness, -1.35 - peak))
         chosen = round(max(-60., min(6., gain + delta)), 3)
         if abs(chosen - gain) >= .5 and not await bridge.steering(seen_steering):
-            trial = await render_whole_song_peak(bridge, revision, chosen, deadline=deadline, production=True)
+            slot = _render_slot(original["round_trip_ms"])
+            candidate_deadline = deadline - WHOLE_SONG_COMMIT_SECONDS - slot
+            if candidate_deadline - monotonic() < slot:
+                return {"decision": "budget_exhausted", "reason": "verification_reserve", "baseline": original}
+            trial = await render_whole_song_peak(bridge, revision, chosen,
+                                                deadline=min(candidate_deadline, monotonic() + slot), production=True)
+            if not trial or trial.get("protected_fingerprint") != original.get("protected_fingerprint"):
+                return {"decision": "render_unavailable", "baseline": original}
             verdict = compare_peak_safety(original, trial, expected_revisions=(revision, revision), target_lufs=target_lufs)
-            if (verdict["choose"] == "trial" and trial["protected_fingerprint"] == original["protected_fingerprint"]
-                    and trial["pcm_sha256"] != original["pcm_sha256"]):
+            if verdict["choose"] == "trial" and trial["pcm_sha256"] != original["pcm_sha256"]:
+                verification = _render_slot(original["round_trip_ms"], trial["round_trip_ms"])
+                if deadline - monotonic() < WHOLE_SONG_COMMIT_SECONDS + verification:
+                    return {"decision": "budget_exhausted", "reason": "verification_reserve", "baseline": original}
                 return {"decision": "approval_required", "baseline": original, "candidate": trial,
                         "target_lufs": target_lufs, "revision_before": revision,
+                        "verification_seconds": verification,
                         "proposal": {"gain_db": chosen, "candidate_fingerprint": trial["render_fingerprint"]}}
         return {"decision": "loudness_target_unmet", "baseline": original}
     if peak <= -1.:

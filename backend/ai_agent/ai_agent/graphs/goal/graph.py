@@ -401,7 +401,7 @@ async def mix(state: GoalState) -> dict[str, Any]:
 
 
 async def master(state: GoalState) -> dict[str, Any]:
-    return await _phase(state, "master", _master_batch)
+    return await _phase(state, "master", _master_with_musical_review)
 
 
 async def review(state: GoalState) -> dict[str, Any]:
@@ -1169,7 +1169,7 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
                     or not supports_whole_song_peak(ctx.manifest)):
                 break
             # Always leave time for an independent final render, trial and readback.
-            deadline = ctx.meta.get("production_deadline", 0.) - 3 * get_settings().composer_whole_song_render_seconds
+            deadline = ctx.meta.get("production_turn_deadline", 0.) - 3 * get_settings().composer_whole_song_render_seconds
             if deadline <= time.monotonic() + 1:
                 break
             try:
@@ -1219,6 +1219,73 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
             return {"receipts": receipts, "error": error, "mix_next_pass": next_pass, "background_trims_db": trims}
         next_pass = index + 1
     return {"receipts": receipts, "mix_next_pass": MAX_MIX_PASSES, "background_trims_db": trims}
+
+
+async def _master_with_musical_review(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
+    result = await _master_batch(state, ctx)
+    audio = result.get("audio_verification") or {}
+    if (not get_settings().composer_harmonic_refinement_enabled or audio.get("decision") != "already_meets_ceiling"
+            or not state.get("approved") or (state.get("plan") or {}).get("kind") != "song"):
+        return result
+    from ...composer.audio_evidence import MIDI_TRIAL_QUERY
+    from ...composer.harmonic_repair import production_repairs
+    from ...composer.midi_refinement import choose_refinement
+
+    if ("midi.replace_notes" not in ctx.manifest.get("commands", [])
+            or not {MIDI_TRIAL_QUERY, "project.snapshot", "clip.notes"} <= set(ctx.manifest.get("queries", []))):
+        return result
+    deadline = min(ctx.meta.get("production_turn_deadline", 0.) - 40., time.monotonic() + 85.)
+    findings: list[dict[str, Any]] = []
+    audition: dict[str, Any] = {"decision": "no_supported_repair", "coverage": "bounded", "findings": findings}
+    audio = {**audio, "harmonic_review": audition}
+    result["audio_verification"] = audio
+    active_clip = None
+    selected = False
+    try:
+        if deadline - time.monotonic() < 5.:
+            audition.update(decision="budget_exhausted", coverage="unavailable")
+            return result
+        async with asyncio.timeout_at(deadline):
+            snapshot = await ctx.bridge.snapshot("essential")
+            if snapshot.get("state_digest") != audio["baseline"].get("project_revision"):
+                audition.update(decision="stale", coverage="unavailable")
+                return result
+            plan = state.get("plan") or {}
+            requests = production_repairs(plan, state.get("arrangement_verification") or {}, snapshot)
+            audible_limit = (25.9 - .75) * plan["project"]["tempo_bpm"] / 60.
+            audition.update(eligible_clips=sum(request.phrase_range.end_beat <= audible_limit for request in requests),
+                            arrangement_candidates=len(requests))
+            seen = ctx.meta.get("steering_seen") or []
+            # Late clips can yield bounded symbolic findings even when they
+            # cannot be auditioned and must stay unchanged.
+            for request in requests[:8]:
+                active_clip = request.clip_id
+                comparison = await choose_refinement(ctx.bridge, ctx.manifest, request, seen, deadline=deadline)
+                if diagnosis := comparison.get("diagnosis"):
+                    findings.append(diagnosis)
+                if comparison.get("proposal") and not await ctx.bridge.steering(seen):
+                    selected = True
+                    audition["decision"] = "approval_required"
+                    audio["pending_native_midi"] = comparison
+                    break
+                if comparison.get("search") or comparison["decision"] in {"stale", "budget_exhausted"}:
+                    audition.update(decision=comparison["decision"], reason=comparison["reason"])
+                    break
+                active_clip = None
+    except TimeoutError:
+        audition["decision"] = "budget_exhausted"
+    except BridgeError as exc:
+        if await _cancelled(ctx):
+            raise
+        audition.update(decision="comparison_unavailable", reason=exc.code)
+    finally:
+        if active_clip is not None and not selected:
+            try:
+                await ctx.bridge.query(MIDI_TRIAL_QUERY, {"clip_id": active_clip, "expected_state_digest": "discard",
+                                       "end_beat": 1, "notes": None, "operation": "discard"}, timeout_s=2.)
+            except BridgeError:
+                pass
+    return result
 
 
 async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:

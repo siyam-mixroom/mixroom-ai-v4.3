@@ -22,7 +22,8 @@ void main() {
       editor,
       isNot(contains('readOnly: _dawTutorialChatPromptLocked || _isThinking')),
     );
-    expect(editor, contains('readOnly: readOnly,'));
+    // Recording owns the input; thinking alone still permits a typed draft.
+    expect(editor, contains('readOnly: readOnly || recording,'));
     expect(
       editor,
       isNot(
@@ -59,7 +60,7 @@ void main() {
     expect(
       editor,
       matches(
-        r'canSubmit:\s*\(!isThinking \|\| sendsFollowUps\)\s*&&\s*!readOnly\s*&&\s*hasText,',
+        r'canSubmit:\s*\(!isThinking \|\| sendsFollowUps\)\s*&&\s*!readOnly\s*&&\s*!dictating\s*&&\s*hasText,',
       ),
     );
     expect(
@@ -70,7 +71,9 @@ void main() {
     );
     expect(
       editor,
-      contains('final stops = isThinking && !(sendsFollowUps && hasText);'),
+      contains(
+        'final stops = isThinking && (dictating || !(sendsFollowUps && hasText));',
+      ),
     );
     expect(editor, contains('onTap: enabled ? (stops ? onStop : onSubmit)'));
 
@@ -89,7 +92,7 @@ void main() {
     expect(followUp, contains('_aiAgentSession?.steer(text)'));
     expect(
       followUp,
-      contains('_queueAiAgentFollowUp(text, midiReference: midiReference)'),
+      contains('_queueAiAgentFollowUp(text)'),
     );
   });
 

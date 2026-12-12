@@ -652,6 +652,11 @@ async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any
         await _discard_midi_auditions(ctx, clip_id)
         refused = {"ok": False, "decision": "budget_exhausted", "reason": "verification_reserve"}
         return _finish_unapplied_refinement(call, refused)
+    return {"pending": _midi_approval(ctx, call, round_no, result)}
+
+
+def _midi_approval(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int,
+                  result: dict[str, Any], *, production: bool = False) -> dict[str, Any]:
     label, prompt = _midi_refinement_prompt(result)
     left, right = result.get("render_window", (0., result["length_beats"]))
     preview = result["candidate"]["preview_ref"]
@@ -661,8 +666,9 @@ async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any
     ]
     # Preserve the existing durable approval for full MIDI-note replacement.
     # Only the already compared candidate and its exact revision can be applied.
-    return {"pending": {
+    return {
         "kind": "confirm", "question_id": stable_id(ctx.run_id, f"midi-refine:{round_no}"),
+        "production_midi": production,
         "prompt": prompt, "options": options,
         "preview_expiry_ms": min(result[name]["preview_expires_at_ms"] for name in ("baseline", "candidate")),
         "commands": [{"name": "midi.replace_notes", "args": result["proposal"]}], "digest": result["revision_before"],
@@ -673,7 +679,7 @@ async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any
             "start_beat": left, "end_beat": right,
             "preview_ref": preview,
         },
-    }}
+    }
 
 
 def _finish_unapplied_refinement(call: dict[str, Any], outcome: dict[str, Any]) -> dict[str, Any]:
@@ -712,6 +718,7 @@ def _midi_refinement_prompt(result: dict[str, Any]) -> tuple[str, str]:
     title, preservation = {
         "phrase_development": ("Develop the phrase", "Pitches and note count stay the same."),
         "bass_kick": ("Refine bass against the kick", "Bass pitches, note count and the kick reference stay the same."),
+        "harmonic_repair": ("Repair a sustained harmonic conflict", "Only the indicated pitch changes. The other notes and tracks stay the same."),
         "chord_voicing": ("Refine the chord voicing", "Chord pitch classes, attacks, durations and velocities stay the same."),
     }[objective]
     if result["musical_evidence"].get("criterion") == "simultaneous_register_overlap_semitone_beats":
@@ -955,6 +962,8 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         text = "The MIDI audition expired. The original is unchanged." if expired else CANCELLED
         if pending.get("whole_song_trial"):
             text = "The master trim was not applied. The current arrangement remains in the project."
+        elif pending.get("production_midi"):
+            text = "The arrangement is saved. I kept the original notes."
         declined = {"ok": False, "declined": True, "decision": "stale" if expired else "cancelled", "message": text}
         messages = _answer_calls(pending.get("calls") or [], declined) + [AIMessage(content=text)]
         return {"messages": messages, "pending": None, "stop": True, "result_text": text, "phase": "confirm",
@@ -993,6 +1002,22 @@ async def confirm(state: AgentState) -> dict[str, Any]:
             **outcome, "audio_verification": verification, "status": "completed" if complete else "partial",
             **({"verified_revision": applied["revision_after"]} if verification["verified"] else {}),
         }
+    if pending.get("production_midi") and (verification := applied.get("midi_refinement_outcome")):
+        production = dict(state.get("production_outcome") or {})
+        if verification.get("applied"):
+            production["audio_verification"] = {**(production.get("audio_verification") or {}), "stage": "before_midi_repair"}
+        production["musical_refinement"] = verification
+        if verification.get("verified"):
+            production["verified_revision"] = applied["revision_after"]
+            update["result_text"] = (
+                "I built the arrangement and verified the approved pitch repair in its rendered window. "
+                "The pitch edit is available in Undo."
+            )
+        elif verification.get("applied"):
+            production["status"] = "partial"
+            production.pop("verified_revision", None)
+        update.update(production_outcome=production, stop=True, result_text=update.get(
+            "result_text", "The arrangement is saved. I couldn't verify the proposed pitch repair."))
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
@@ -1027,7 +1052,7 @@ async def produce(state: AgentState) -> dict[str, Any]:
 
 
 def route_after_goal(state: AgentState) -> str:
-    if (state.get("pending") or {}).get("whole_song_trial"):
+    if (state.get("pending") or {}).get("kind") == "confirm":
         return "confirm"
     return "done" if state.get("stop") else "agent"
 
@@ -1100,6 +1125,14 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
     text = (outcome.text or "").strip() or "Done."
     details = dict(outcome.details or {})
     audio = dict(details.get("audio_verification") or {})
+    if midi := audio.pop("pending_native_midi", None):
+        details["audio_verification"] = audio
+        if ((details.get("arrangement_verification") or {}).get("complete")
+                and not await ctx.bridge.steering(ctx.meta.get("steering_seen") or [])):
+            return {"pending": _midi_approval(ctx, call, int(state.get("tool_rounds") or 0), midi, production=True),
+                    "plan_pending": None, "production_record": None, "phase": "produce", "midi_refinement_attempted": True,
+                    "receipts": list(state.get("receipts") or []) + list(outcome.receipts), "production_outcome": details}
+        await _discard_midi_auditions(ctx, midi["proposal"]["clip_id"])
     if (candidate := audio.pop("pending_native_peak", None)) and (details.get("arrangement_verification") or {}).get("complete"):
         details["audio_verification"] = audio
         if not await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):

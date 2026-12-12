@@ -129,6 +129,31 @@ async def test_context_finds_a_sustained_inverted_seventh_in_an_explicit_referen
     assert context["coverage"] == "bounded" and context["harmony_coverage"] == .985
 
 
+@pytest.mark.parametrize("origin", [0., 8.])
+async def test_direct_context_reads_the_attached_span_outside_the_generation_window(origin):
+    from unittest.mock import AsyncMock
+
+    from ai_agent.composer.context import build_context
+
+    snapshot, manifest = world()
+    snapshot["clips"] = [{"clip_id": "reference", "kind": "midi", "row_id": 3,
+                          "start_beat": origin, "length_beats": 16., "note_count": 200}]
+    snapshot["selection"] = {"clip_ids": ["reference"], "references": [
+        {"clip_id": "reference", "role": "melody", "range": {"start_beat": origin + 8., "end_beat": origin + 12.}}]}
+    brief = build_brief({"role": "melody", "start_beat": 0., "length_bars": 1,
+                         "relationships": [{"target": {"clip_id": "reference"}, "relation": "complement"}]},
+                        snapshot, manifest, user_text="Answer the attached phrase", digest=None, run_id="attached-span")
+    reader = AsyncMock(return_value={"clip_id": "reference", "length_beats": 16.,
+                                    "revision": snapshot["state_digest"], "window": [8., 12.],
+                                    "truncated": False, "note_count": 1, "notes": [[64, 7., 3., .7]]})
+    context = await build_context(brief, snapshot, None, include_note_events=True, read_window=reader)
+    reader.assert_awaited_once_with({"clip_id": "reference", "start_beat": 8., "end_beat": 12.,
+                                     "revision": snapshot["state_digest"]})
+    assert not context["missing_references"] and context["unavailable_clips"] == 0
+    assert context["parts"][0]["note_events"] == [
+        {"pitch": 64, "start_beat": 8., "length_beats": 2., "velocity": .7}]
+
+
 async def test_curated_drum_genres_have_distinct_accents_and_repeatable_seeded_fills():
     from ai_agent.evals.composer.benchmarks import GENRES, _fixture, corpus
 
