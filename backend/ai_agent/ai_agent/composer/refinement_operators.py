@@ -17,7 +17,7 @@ from .refine import repeated_phrase_pairs
 Dimension = Literal["onset", "velocity", "octave"]
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Beat = Annotated[float, Field(ge=0, le=100_000)]
-ReferenceNote = tuple[int, float, float]
+ReferenceNote = tuple[int, float, float] | tuple[int, float, float, float]
 
 
 class BeatRange(BaseModel):
@@ -231,8 +231,10 @@ def _voicing(request, notes, movable, pitches, references: tuple[ReferenceNote, 
     for i, note in enumerate(notes):
         groups.setdefault(note.start_beat, []).append(i)
     chords = list(groups.values())
-    if len(chords) < 2 or any(len(indices) != 3 or len({notes[i].pitch % 12 for i in indices}) != 3
-                              or len({notes[i].length_beats for i in indices}) != 1 for indices in chords):
+    sizes = {len(group) for group in chords}
+    if (len(chords) < 2 or len(sizes) != 1 or not sizes <= ({3, 4} if goal == "reference_register" else {3})
+            or any(len({notes[i].pitch % 12 for i in indices}) != len(indices)
+                   or len({notes[i].length_beats for i in indices}) != 1 for indices in chords)):
         return [], "uncertain_chord_context"
     if any(notes[left[0]].end_beat > notes[right[0]].start_beat + 1e-6 for left, right in pairwise(chords)):
         return [], "uncertain_overlapping_chords"
@@ -241,8 +243,9 @@ def _voicing(request, notes, movable, pitches, references: tuple[ReferenceNote, 
         if goal == "reference_register":
             # Simultaneous pitch pairs contribute only inside three semitones.
             # Score the entire chord so a shifted voice cannot hide new clashes.
-            return sum(max(0, 3 - abs(pitch - other)) * max(0., min(end, right) - max(start, left))
-                       for pitch in pitch_set for other, left, right in references)
+            return sum(max(0, 3 - abs(pitch - note[0])) * max(0., min(end, note[2]) - max(start, note[1]))
+                       * (note[3] if len(note) == 4 else 1.)
+                       for pitch in pitch_set for note in references)
         if goal == "low_spacing":
             return sum(max(0, 5 - (b - a)) for a, b in pairwise(pitch_set) if a < 48 and b < 55)
         return sum(abs(a - b) for neighbor in (previous, following) if neighbor
@@ -258,12 +261,12 @@ def _voicing(request, notes, movable, pitches, references: tuple[ReferenceNote, 
         start, end = notes[group[0]].start_beat, notes[group[0]].end_beat
         before = cost(pitches_before, previous, following, start, end)
         for voice, i in enumerate(group):
-            if i not in movable or (voice == 0 and request.preservation.lock_bass_voice) or (voice == 2 and request.preservation.lock_top_voice):
+            if i not in movable or (voice == 0 and request.preservation.lock_bass_voice) or (voice == len(group) - 1 and request.preservation.lock_top_voice):
                 continue
             for shift in (-12, 12):
                 pitch = notes[i].pitch + shift
                 revised = sorted(pitch if index == voice else note_pitch for index, note_pitch in enumerate(pitches_before))
-                if (pitch not in pitches or revised[-1] - revised[0] > 24 or len(set(revised)) != 3
+                if (pitch not in pitches or revised[-1] - revised[0] > 24 or len(set(revised)) != len(group)
                         or (request.preservation.lock_bass_voice and revised[0] != pitches_before[0])
                         or (request.preservation.lock_top_voice and revised[-1] != pitches_before[-1])):
                     continue

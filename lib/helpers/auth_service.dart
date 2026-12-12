@@ -112,6 +112,27 @@ class AuthService extends ChangeNotifier {
     return idToken.isEmpty ? null : idToken;
   }
 
+  Future<String?> getAccessTokenOrNull() => _appAccessToken();
+
+  Future<String?> refreshAccessTokenOrNull() => _appAccessToken(force: true);
+
+  Future<String?> _appAccessToken({bool force = false}) async {
+    final user = _sessionUserOrNull();
+    if (user == null) return null;
+    try {
+      await _refreshSessionIfNeeded(
+        provider: user.provider,
+        forceRefresh: force,
+      );
+    } catch (_) {
+      return null;
+    }
+    final tokens = _tokens;
+    if (tokens == null || !_hasUsableAccessTokens(tokens)) return null;
+    final token = tokens.accessToken.trim();
+    return token.isEmpty ? null : token;
+  }
+
   Future<List<String>> getRequestTokenCandidates({
     bool forceRefresh = false,
   }) {

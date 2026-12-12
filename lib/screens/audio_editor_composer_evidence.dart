@@ -80,6 +80,7 @@ extension on _AudioEditorScreenState2 {
       }
     }
 
+    final clock = Stopwatch()..start();
     _wholeSongPeakMetering = true;
     Directory? directory;
     Timer? watcher;
@@ -97,6 +98,7 @@ extension on _AudioEditorScreenState2 {
       final endBeat = seconds * _tempo / 60;
       final clipId = _audioTracks.first.clipId;
       final override = gain is num ? rowGainDbToUi(gain.toDouble()) : null;
+      final captureStarted = clock.elapsedMilliseconds;
       final original = await _captureAiMidiRenderState(
         clipId,
         0.0,
@@ -104,6 +106,7 @@ extension on _AudioEditorScreenState2 {
         masterGainOverride: override,
         bindProtectedContent: true,
       );
+      final initialCaptureMs = clock.elapsedMilliseconds - captureStarted;
       check();
       directory = await AiAgentWaveformEvaluator.createRenderDirectory(
         widget.evaluationController?.waveformTemporaryDirectory ??
@@ -112,6 +115,7 @@ extension on _AudioEditorScreenState2 {
       check();
       final output = File(p.join(directory.path, 'whole-song.wav'));
       watcher = budget.watchNative(output);
+      final nativeStarted = clock.elapsedMilliseconds;
       final rendered = await JuceAudioEngine.exportMix(
         output.path,
         sampleRate: 48000,
@@ -123,6 +127,7 @@ extension on _AudioEditorScreenState2 {
         isolatedMasterGainUi: override,
         renderBudgetMs: budget.remaining.inMilliseconds,
       );
+      final nativeMs = clock.elapsedMilliseconds - nativeStarted;
       watcher.cancel();
       check();
       if (rendered != output.path) {
@@ -131,6 +136,7 @@ extension on _AudioEditorScreenState2 {
           code: 'render_unavailable',
         );
       }
+      final meterStarted = clock.elapsedMilliseconds;
       final waveform = await AiAgentWaveformEvaluator.measure(
         output,
         gateway: LlmConfig.aiAgentBaseUrl.trim(),
@@ -150,6 +156,7 @@ extension on _AudioEditorScreenState2 {
           code: 'render_unavailable',
         );
       }
+      final finalCaptureStarted = clock.elapsedMilliseconds;
       final after = await _captureAiMidiRenderState(
         clipId,
         0.0,
@@ -182,6 +189,14 @@ extension on _AudioEditorScreenState2 {
           'pcm_duration_seconds': (waveform['frames'] as int) / 48000,
           'pcm_sample_rate': 48000,
           'pcm_channels': 2,
+          'timings_ms': {
+            'native_export': nativeMs,
+            'meter': finalCaptureStarted - meterStarted,
+            'input_capture':
+                initialCaptureMs +
+                clock.elapsedMilliseconds -
+                finalCaptureStarted,
+          },
           'waveform': {
             ...waveform,
             'trial_gain_db': gain,

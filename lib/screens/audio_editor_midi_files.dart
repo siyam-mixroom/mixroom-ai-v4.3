@@ -1262,16 +1262,16 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
       }
       if (!mounted) return;
       _updateOverallDurationIfNeeded();
-      if (options.prepareAiReference && imported.length == 1) {
-        final reference = imported.single.$1;
+      if (options.prepareAiReference && imported.length <= 4) {
+        final references = imported.map((item) => item.$1).toList();
         // Let the timeline reconcile the inserted clip before selecting it.
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted ||
               !_canPrepareMidiReference ||
-              !_audioTracks.contains(reference)) {
+              !references.every(_audioTracks.contains)) {
             return;
           }
-          _prepareImportedMidiReference(reference);
+          _prepareImportedMidiReference(references);
         });
       }
       _scheduleProjectAutosave();
@@ -1305,23 +1305,70 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
     }
   }
 
-  void _prepareImportedMidiReference(AudioTrack clip) {
+  AiAgentMidiReference _bindMidiReference(AudioTrack clip) {
+    final start = clip.offset * _tempo / 60;
+    final end = start + _clipTimelineDurationSec(clip) * _tempo / 60;
+    return AiAgentMidiReference(
+      projectId: _projectId.trim(),
+      clipId: clip.clipId,
+      fingerprint: aiRenderFingerprint({
+        'notes': clip.midiNotes.map((note) => note.toJson()).toList(),
+        'placement': [start, end, clip.rowId, clip.sourceTempoBpm],
+        'instrument': [clip.instrumentId, clip.instrumentParams],
+        'transform': [
+          clip.trimStart.inMicroseconds,
+          clip.trimEnd.inMicroseconds,
+          clip.pitchSemitones,
+          clip.isReversed,
+          clip.stretchToProjectTempo,
+        ],
+      }),
+      startBeat: start,
+      endBeat: end,
+    );
+  }
+
+  bool _midiReferenceDraftIsCurrent(List<AiAgentMidiReference> references) {
+    if (references.isEmpty) return true;
+    final expires = _midiReferenceDraftExpires;
+    if (expires == null || !DateTime.now().isBefore(expires)) return false;
+    return references.every((reference) {
+      final index = _clipIndexForPersistentId(reference.clipId);
+      return reference.projectId == _projectId.trim() &&
+          index >= 0 &&
+          _audioTracks[index].isMidi &&
+          _bindMidiReference(_audioTracks[index]).fingerprint ==
+              reference.fingerprint;
+    });
+  }
+
+  void _removeMidiReferenceDraft() {
+    setState(() {
+      _midiReferenceDraft = const [];
+      _midiReferenceDraftExpires = null;
+    });
+  }
+
+  void _prepareImportedMidiReference(List<AudioTrack> clips) {
     final prompt = L10n.translate(
       context,
-      'Use the selected imported MIDI clip as a read-only reference. Create '
+      'Use the attached imported MIDI as read-only references. Create '
       'one complementary instrument clip on a new track at the same position. '
-      'Keep the imported clip and its notes unchanged.',
+      'Keep the imported clips and their notes unchanged.',
     );
-    _midiReferenceDraft = true;
     _chatTextController.value = TextEditingValue(
       text: prompt,
       selection: TextSelection.collapsed(offset: prompt.length),
     );
     _safeAudioEditorStateSetter(() {
+      _midiReferenceDraft = List.unmodifiable(clips.map(_bindMidiReference));
+      _midiReferenceDraftExpires = DateTime.now().add(
+        const Duration(minutes: 15),
+      );
       _restoreAiV3ClipSelection(
-        selectedClipIds: [clip.clipId],
-        primaryClipId: clip.clipId,
-        selectedRowId: clip.rowId,
+        selectedClipIds: clips.map((clip) => clip.clipId).toList(),
+        primaryClipId: clips.first.clipId,
+        selectedRowId: clips.first.rowId,
       );
       _chatExpanded = true;
       _chatInputActive = true;

@@ -76,3 +76,7 @@ The packet verifies the captured master fingerprints, matches playback levels an
 Production enablement remains gated on a controlled hosted V3/V4 comparison and independent listening of the level-matched mixes. The native results cover the restricted macOS profile. The current MIDI workflow supports bounded accent, bass timing and voicing edits. Density reduction, harmonic repair, transitions, per-track gain balancing and EQ need their own isolated candidate criteria and protected-content regressions. Audio, MIDI and hosted model artifacts stay local. The first MIDI import and reference-composition workflow is tracked in [draft #11](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/11).
 
 Disable either flag to remove the experimental path. The branch adds no database migration and leaves the default V3 and V4 behavior in place. Use the normal editor Undo command to reverse a committed trim, or revert this stacked branch to remove the native experimental profile.
+
+## Production integration follow-up
+
+The next increment records phase-specific render budgets, current draft dependencies and the five-case hosted pilot in [Composer V4 runtime and hosted pilot](COMPOSER_V4_RUNTIME_AND_PILOT.md). See the draft runtime, pitch repair, later-section register and explicit reference changes on GitHub. The historical verification above describes its original commits.

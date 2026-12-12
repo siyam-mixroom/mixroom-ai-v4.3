@@ -1228,13 +1228,10 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
         return {"receipts": [], "audio_verification": {"coverage": "unavailable", "reason": "preserve_reference_mix"}}
     targets = plan.get("mix", {}).get("targets") or {}
     end = (state.get("arrangement_verification") or {}).get("end_beat")
-    from ...composer.peak_refinement import choose_whole_song_peak, supports_whole_song_peak
+    from ...composer.peak_refinement import choose_whole_song_peak, supports_whole_song_peak, whole_song_phase_deadline
 
     if end and targets.get("true_peak_dbtp") == -1. and ctx.payload.get("ask_via_agent") and supports_whole_song_peak(ctx.manifest):
-        settings = get_settings()
-        # Start the render allowance at mastering, while reserving one final readback.
-        deadline = min(ctx.meta.get("production_deadline", 0.), time.monotonic() + settings.composer_whole_song_refinement_seconds)
-        deadline -= settings.composer_whole_song_render_seconds
+        deadline = whole_song_phase_deadline(ctx.meta.get("production_turn_deadline", 0.))
         if deadline - time.monotonic() <= 1.:
             return {"error": "The arrangement is saved. The whole-song render budget was exhausted.", "hold_cleanup": True}
         await ctx.bridge.status("running", mode="goal", phase="master", progress=0.95, message="Rendering the whole master")
@@ -1254,6 +1251,9 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
         original = result.get("baseline") or {}
         bounds = original.get("range_beats") or []
         report = {"scope": "whole_song", "baseline": original or None, "decision": result.get("decision", "render_unavailable")}
+        if result.get("decision") == "budget_exhausted" or result.get("decision") == "render_stopped":
+            return {"error": "The arrangement is saved. I ran out of time to verify the whole master.",
+                    "audio_verification": {**report, "reason": result.get("reason")}, "hold_cleanup": True}
         if len(bounds) != 2 or abs(bounds[-1] - end) > .008:
             return {"error": "The arrangement is saved. I couldn't verify the complete native master.",
                     "audio_verification": report, "hold_cleanup": True}

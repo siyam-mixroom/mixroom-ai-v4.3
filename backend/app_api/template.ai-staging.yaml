@@ -1,0 +1,387 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Optional isolated App API auth and entitlements for Mixroom AI staging
+Parameters:
+  TesterCidr:
+    Type: String
+    AllowedPattern: '[0-9]{1,3}(\.[0-9]{1,3}){3}/(2[4-9]|3[0-2])'
+  GatewayCidr:
+    Type: String
+    AllowedPattern: '[0-9]{1,3}(\.[0-9]{1,3}){3}/32'
+    Description: Staging EC2 Elastic IP as a /32. Initially use an approved tester /32 and update after EC2 creation.
+  AppAuthSecretArn:
+    Type: String
+    AllowedPattern: 'arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+'
+  PostmarkSecretArn:
+    Type: String
+    AllowedPattern: 'arn:aws:secretsmanager:ap-northeast-2:[0-9]{12}:secret:mixroom/ai-staging/[a-zA-Z0-9/_+=.@-]+'
+    Description: Staging-only email credentials for approved tester signup
+  EmailFrom:
+    Type: String
+    AllowedPattern: '[^ @]+@[^ @]+\.[^ @]+'
+Rules:
+  SeoulOnly:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', ap-northeast-2]
+        AssertDescription: Use Seoul for the dev App API.
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 512
+    Environment:
+      Variables:
+        ENVIRONMENT: dev-ai-staging
+        # Required to import the shared App API module. These unused billing
+        # names are deliberately unprovisioned and outside both roles.
+        BILLING_EVENTS_TABLE: unused-dev-ai-staging-events
+        SUBSCRIPTIONS_TABLE: unused-dev-ai-staging-subscriptions
+        CUSTOMER_LINKS_TABLE: unused-dev-ai-staging-customer-links
+        PURCHASE_TOKENS_TABLE: unused-dev-ai-staging-purchase-tokens
+        RECONCILIATION_JOBS_TABLE: unused-dev-ai-staging-reconciliation
+        PROJECTION_QUEUE_URL: ''
+        APP_AUTH_SECRET_ARN: !Ref AppAuthSecretArn
+        APP_AUTH_ISSUER: mixroom-native-auth-dev-ai
+        APP_AUTH_AUDIENCE: mixroom-app-dev-ai
+        AUTH_ACCOUNTS_TABLE: !Ref AuthAccountsTable
+        AUTH_SESSIONS_TABLE: !Ref AuthSessionsTable
+        AUTH_RATE_LIMITS_TABLE: !Ref AuthRateLimitsTable
+        ENTITLEMENTS_TABLE: !Ref EntitlementsCurrentTable
+        USERS_TABLE: !Ref UsersTable
+        USERNAME_CLAIMS_TABLE: !Ref UsernameClaimsTable
+        CATALOG_MAPPINGS_TABLE: !Ref CatalogMappingsTable
+        COLLABORATION_TABLE: !Ref CollaborationTable
+Resources:
+  AppApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: mixroom-app-api-dev-ai-staging
+      StageName: dev-ai-staging
+      EndpointConfiguration: REGIONAL
+      Auth:
+        ResourcePolicy:
+          IpRangeWhitelist: [!Ref TesterCidr, !Ref GatewayCidr]
+  Authentication:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_auth.handler
+      Environment:
+        Variables:
+          POSTMARK_SERVER_TOKEN_SECRET_ARN: !Ref PostmarkSecretArn
+          APP_AUTH_EMAIL_FROM_ADDRESS: !Ref EmailFrom
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref UsernameClaimsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref EntitlementsCurrentTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref AuthAccountsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref AuthSessionsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref AuthRateLimitsTable}
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: [!Ref AppAuthSecretArn, !Ref PostmarkSecretArn]
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals: {dynamodb:EnclosingOperation: TransactWriteItems}
+                ForAllValues:StringLike: {dynamodb:LeadingKeys: ['cloud_project_quota#*']}
+      Events:
+        SignUp:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/auth/sign-up, Method: post}
+        ConfirmSignUp:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/auth/confirm-sign-up, Method: post}
+        ResendSignUp:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/auth/resend-sign-up-code, Method: post}
+        SignIn:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/auth/sign-in, Method: post}
+        Refresh:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/auth/refresh, Method: post}
+        SignOut:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/auth/sign-out, Method: post}
+  Entitlements:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_entitlements.handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref EntitlementsCurrentTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CatalogMappingsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CollaborationTable}
+        - DynamoDBReadPolicy: {TableName: !Ref AuthAccountsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref AuthSessionsTable}
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref AppAuthSecretArn
+      Events:
+        Me:
+          Type: Api
+          Properties: {RestApiId: !Ref AppApi, Path: /v1/entitlements/me, Method: get}
+  EntitlementsCurrentTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-entitlements-current-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: status_key
+          AttributeType: S
+        - AttributeName: tier_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: status_idx
+          KeySchema:
+            - AttributeName: status_key
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: tier_status_idx
+          KeySchema:
+            - AttributeName: tier_key
+              KeyType: HASH
+            - AttributeName: status_key
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-users-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: email_lc
+          AttributeType: S
+        - AttributeName: profile_status
+          AttributeType: S
+        - AttributeName: last_seen_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: email_idx
+          KeySchema:
+            - AttributeName: email_lc
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: status_last_seen_idx
+          KeySchema:
+            - AttributeName: profile_status
+              KeyType: HASH
+            - AttributeName: last_seen_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  UsernameClaimsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-user-username-claims-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: username_lc
+          AttributeType: S
+      KeySchema:
+        - AttributeName: username_lc
+          KeyType: HASH
+
+  AuthAccountsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-auth-accounts-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: email_lc
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: email_idx
+          KeySchema:
+            - AttributeName: email_lc
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  AuthSessionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-auth-sessions-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at_ttl
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: session_id
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: session_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: user_idx
+          KeySchema:
+            - AttributeName: user_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  AuthRateLimitsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-auth-rate-limits-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at_ttl
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: scope_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: scope_key
+          KeyType: HASH
+
+  CatalogMappingsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-catalog-mappings-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: provider_product_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: provider_product_key
+          KeyType: HASH
+
+  CollaborationTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: mixroom-collaboration-dev-ai-staging
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: entity_id
+          AttributeType: S
+        - AttributeName: entity_type
+          AttributeType: S
+        - AttributeName: updated_at
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: organization_id
+          AttributeType: S
+        - AttributeName: workspace_id
+          AttributeType: S
+        - AttributeName: group_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: entity_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: type_updated_idx
+          KeySchema:
+            - AttributeName: entity_type
+              KeyType: HASH
+            - AttributeName: updated_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: user_updated_idx
+          KeySchema:
+            - AttributeName: user_id
+              KeyType: HASH
+            - AttributeName: updated_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: organization_updated_idx
+          KeySchema:
+            - AttributeName: organization_id
+              KeyType: HASH
+            - AttributeName: updated_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: workspace_updated_idx
+          KeySchema:
+            - AttributeName: workspace_id
+              KeyType: HASH
+            - AttributeName: updated_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: group_entity_idx
+          KeySchema:
+            - AttributeName: group_id
+              KeyType: HASH
+            - AttributeName: entity_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+
+Outputs:
+  AppApiBaseUrl:
+    Value: !Sub 'https://${AppApi}.execute-api.${AWS::Region}.amazonaws.com/dev-ai-staging'
+  AuthAccountsTableName:
+    Value: !Ref AuthAccountsTable
+  AuthSessionsTableName:
+    Value: !Ref AuthSessionsTable

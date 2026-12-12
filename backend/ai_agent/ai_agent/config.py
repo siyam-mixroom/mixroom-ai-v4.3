@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
 
+    # Shared host fence used by the staging deployment before replacing services.
+    staging_admission_lock: str = ""
+    worker_heartbeat_file: str = ""
+    apigw_management_url: str = ""
+    apigw_bridge_secret: SecretStr = SecretStr("")
+
     # protocol / limits
     ws_token_recheck_seconds: int = 300
     command_timeout_seconds: float = 30.0

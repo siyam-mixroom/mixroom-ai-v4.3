@@ -8959,7 +8959,9 @@ juce::String renderOfflineSnapshotToFile(
         ? (int64)std::llround(options.timelineStartSeconds * sampleRate) : 0;
     const int64 firstWrittenSample = prerollSamples + projectPrefixSamples;
     const int64 totalRenderSamples = firstWrittenSample + totalSamples;
-    if (options.analysisWithProjectHistory && totalRenderSamples > (int64)(30.0 * sampleRate))
+    // An extended prefix requires a cancellable native deadline.
+    const auto maxHistorySamples = (int64)((bounded ? 61.0 : 30.0) * sampleRate);
+    if (options.analysisWithProjectHistory && totalRenderSamples > maxHistorySamples)
     {
         releaseContext();
         return {};
@@ -9259,7 +9261,8 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         return {};
     if (options.analysisWithProjectHistory && (!isolated || !analysis ||
             !std::isfinite(options.timelineStartSeconds) ||
-            options.timelineStartSeconds + options.analysisDurationSeconds > 26.0))
+            options.timelineStartSeconds + options.analysisDurationSeconds >
+                (options.renderBudgetMs > 0 ? 57.0 : 26.0)))
         return {};
     if (rowTrial && (!options.preserveRealtimePlayback || options.bypassMasterProcessing ||
                      options.bypassGroupProcessing || options.dryClipRender ||

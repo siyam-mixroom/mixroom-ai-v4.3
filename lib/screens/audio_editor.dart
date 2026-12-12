@@ -4289,9 +4289,9 @@ class AudioEditorEvaluationController {
   final Future<void> Function()? duringMidiApprovalValidation;
   final Future<void> Function()? beforeVerifyAiBatch;
   final Future<void> Function(File wav, Map<String, dynamic> measurements)?
-      onIsolatedMidiRender;
+  onIsolatedMidiRender;
   final Future<void> Function(File wav, Map<String, dynamic> measurements)?
-      onWaveformCapture;
+  onWaveformCapture;
   final Directory? waveformTemporaryDirectory;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
@@ -4326,7 +4326,6 @@ class AudioEditorEvaluationController {
     await shutdown;
   }
 
-
   Future<void> captureComposerEvidence(
     Directory output, {
     required bool Function() cancelled,
@@ -4345,7 +4344,10 @@ class AudioEditorEvaluationController {
   }
 
   Future<Map<String, Object?>?> Function(String, {String? path})? _midiFixture;
-  Future<Map<String, Object?>?> midiFixture(String action, {String? path}) async {
+  Future<Map<String, Object?>?> midiFixture(
+    String action, {
+    String? path,
+  }) async {
     final callback = _midiFixture;
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
     return callback(action, path: path);
@@ -4381,6 +4383,7 @@ class AudioEditorEvaluationController {
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
     return callback();
   }
+
   Future<void> Function(String, int, String?, DawPerformanceSpan)?
   _performanceAction;
 
@@ -4411,6 +4414,7 @@ class AudioEditorEvaluationController {
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
     await callback(prompt);
   }
+
   Future<void> sendChatInput(String prompt) async {
     final callback = _sendChatInput;
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
@@ -4481,7 +4485,8 @@ class AudioEditorEvaluationController {
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
-    required Future<Map<String, Object?>?> Function(String, {String? path}) midiFixture,
+    required Future<Map<String, Object?>?> Function(String, {String? path})
+    midiFixture,
     required Future<void> Function(String prompt) sendChatInput,
     required VoidCallback stopChat,
     required VoidCallback freezeSourceWrites,
@@ -7081,7 +7086,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   };
 
   bool _canUseInstrumentForCurrentPlan(String instrumentId) {
-    if (ComposerGmPatch.resolve(instrumentId) != null) return _canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance;
+    if (ComposerGmPatch.resolve(instrumentId) != null)
+      return _canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance;
     if (!_isSubscriptionEnforcementEnabled) return true;
     final normalizedId = instrumentId.trim().toLowerCase();
     if (normalizedId.isNotEmpty &&
@@ -8870,6 +8876,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   int? _dictationAccount;
   AuthService? _dictationOwner;
   bool _dictationPlayThrough = false;
+  List<AiAgentMidiReference> _midiReferenceDraft = const [];
+  DateTime? _midiReferenceDraftExpires;
   late final InstrumentClassifier _classifier;
   late final SpleeterStemSeparator _spleeterStemSeparator;
   final FocusNode _chatFocusNode = FocusNode();
@@ -8882,7 +8890,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   late final ChatPipeline _chatPipeline;
   AiAgentSession? _aiAgentSession;
   AiAgentJournal? _aiAgentJournal;
-  bool _midiReferenceDraft = false;
   final AiAgentFollowUps _aiAgentFollowUps = AiAgentFollowUps();
   bool _aiAgentTurnRunning = false;
   Completer<AiAgentUserReply>? _aiAgentChoice;
@@ -9294,7 +9301,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _handleChatTextChanged() {
     final hasText = _chatTextController.text.trim().isNotEmpty;
-    if (!hasText) _midiReferenceDraft = false;
     if (_chatHasText == hasText || !mounted) return;
     setState(() {
       _chatHasText = hasText;
@@ -11221,8 +11227,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final merged = hosted.isEmpty
         ? base
         : _mergeInstrumentCatalogs([base, hosted]);
-    return [...merged, if (_composerGmBank != null && _canCreateLocalTestMidiPerformance)
-      ...ComposerGmPatch.palette.map((patch) => patch.spec)]
+    return [
+          ...merged,
+          if (_composerGmBank != null && _canCreateLocalTestMidiPerformance)
+            ...ComposerGmPatch.palette.map((patch) => patch.spec),
+        ]
         .where((spec) => !_isPitchLabToolSpec(spec))
         .map((spec) => Map<String, dynamic>.from(spec))
         .toList(growable: false);
@@ -12210,7 +12219,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!isKeyDown && !isKeyRepeat && !isKeyUp) return false;
 
     final key = event.logicalKey;
-    if (_dictationHeldKey == key && isKeyUp && _dictationKey(event)) return true;
+    if (_dictationHeldKey == key && isKeyUp && _dictationKey(event))
+      return true;
     if (isKeyDown && key == LogicalKeyboardKey.escape && _aiUiGuide != null) {
       _endAiUiGuide();
       return true;
@@ -12769,13 +12779,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             _inMidiPerformanceTestLibrary) {
           await _applyProjectTempoChange(90, recordUndo: true);
         } else if (action == 'stage_reference_for_verification' &&
-            _inMidiPerformanceTestLibrary && _canPrepareMidiReference) {
+            _inMidiPerformanceTestLibrary &&
+            _canPrepareMidiReference) {
           final clip = _audioTracks.firstWhere((clip) => clip.clipId == path);
-          _prepareImportedMidiReference(clip);
+          _prepareImportedMidiReference([clip]);
         } else if (action == 'configure_mac_midi_fixture_buffer' &&
-            _inMidiPerformanceTestLibrary && Platform.isMacOS) {
+            _inMidiPerformanceTestLibrary &&
+            Platform.isMacOS) {
           final frames = int.tryParse(path ?? '');
-          if (frames == null || !_dawBufferSizeOptions.contains(frames)) return null;
+          if (frames == null || !_dawBufferSizeOptions.contains(frames))
+            return null;
           _safeAudioEditorStateSetter(() => _preferredDawBufferSize = frames);
           final applied = await _applyAudioEngineSettingsToNative(
             reason: 'midi_mac_fixture',
@@ -12783,7 +12796,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           );
           return {'applied': applied};
         } else if (action == 'add_mac_midi_fixture_synth' &&
-            _inMidiPerformanceTestLibrary && Platform.isMacOS) {
+            _inMidiPerformanceTestLibrary &&
+            Platform.isMacOS) {
           const instrument = 'mixroom.basic_synth';
           final rowId = await _createAiRow(
             name: 'QA Basic Synth',
@@ -12892,8 +12906,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               newRowIndex: clip.rowIndex,
             ),
           ]);
-          final oldStartMs = clipTrimMilliseconds(clip.trimStart, isMidi: true).toDouble();
-          final oldEndMs = clipTrimMilliseconds(clip.trimEnd, isMidi: true).toDouble();
+          final oldStartMs = clipTrimMilliseconds(
+            clip.trimStart,
+            isMidi: true,
+          ).toDouble();
+          final oldEndMs = clipTrimMilliseconds(
+            clip.trimEnd,
+            isMidi: true,
+          ).toDouble();
           await _commitTimelineClipTrim(
             index,
             oldStartMs + 25.125,
@@ -12902,24 +12922,39 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             oldEndMs,
             startMs,
           );
-          await _handleCutClipAt(index, startMs + _clipTimelineDurationMs(clip) / 2);
-          final duplicated = await _handleStepDuplicateClips(
-            [index], startMs + oldEndMs + 200,
+          await _handleCutClipAt(
+            index,
+            startMs + _clipTimelineDurationMs(clip) / 2,
           );
+          final duplicated = await _handleStepDuplicateClips([
+            index,
+          ], startMs + oldEndMs + 200);
           return {
             'startMs': clip.offset * 1000,
             'trimStartUs': clip.trimStart.inMicroseconds,
             'duplicated': duplicated,
           };
-        } else if (action == 'verify_generated_gm' && _inMidiPerformanceTestLibrary && path != null) {
+        } else if (action == 'verify_generated_gm' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null) {
           final clip = _audioTracks.singleWhere((clip) => clip.clipId == path);
-          final bytes = await _buildMidiNoteExport(_MidiExportScope.clip, clip, clip.rowId);
-          final scratch = await Directory.systemTemp.createTemp('gm-export-check-');
+          final bytes = await _buildMidiNoteExport(
+            _MidiExportScope.clip,
+            clip,
+            clip.rowId,
+          );
+          final scratch = await Directory.systemTemp.createTemp(
+            'gm-export-check-',
+          );
           try {
-            final file = await File(p.join(scratch.path, 'clip.mid')).writeAsBytes(bytes);
+            final file = await File(p.join(scratch.path, 'clip.mid'))
+                .writeAsBytes(bytes);
             final preview = await readStandardMidiFile(file.path);
-            return {'program': preview.parts.single.program, 'notes': preview.parts.single.notes.length,
-                    'audition': await _playPianoRollPreviewForClip(clip, 76, .8)};
+            return {
+              'program': preview.parts.single.program,
+              'notes': preview.parts.single.notes.length,
+              'audition': await _playPianoRollPreviewForClip(clip, 76, .8),
+            };
           } finally {
             await scratch.delete(recursive: true);
           }
@@ -12933,20 +12968,29 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return {'played': await _playPianoRollPreviewForClip(clip, 76, .8)};
         } else if (action == 'normalize') {
           await _handleToggleClipNormalize(
-            _clipIndexForPersistentId('unrelated_reference'), false,
+            _clipIndexForPersistentId('unrelated_reference'),
+            false,
           );
         } else if (action == 'crossfade') {
-          _setStateAndRefreshProjectSettings(() => _projectCrossfadeMode = 'linear');
+          _setStateAndRefreshProjectSettings(
+            () => _projectCrossfadeMode = 'linear',
+          );
           await _syncAllClipFadesToEngine();
           _scheduleProjectAutosave();
         } else if (action == 'expire') {
           _aiMidiPreviews.clear();
         } else if (action == 'row_evidence') {
-          final rowId = _audioTracks[_clipIndexForPersistentId('unrelated_reference')].rowId;
-          final response = await _answerAiAgentQuery('analysis.rows', {'row_ids': [rowId]});
+          final rowId =
+              _audioTracks[_clipIndexForPersistentId('unrelated_reference')]
+                  .rowId;
+          final response = await _answerAiAgentQuery('analysis.rows', {
+            'row_ids': [rowId],
+          });
           return response is Map<String, Object?> ? response : null;
         } else if (action == 'row_curve') {
-          final row = _audioTracks[_clipIndexForPersistentId('unrelated_reference')].rowIndex;
+          final row =
+              _audioTracks[_clipIndexForPersistentId('unrelated_reference')]
+                  .rowIndex;
           final target = _rowMixAutomationTargetId('gain');
           (_rowPluginAutomation[row] ??= {})[target] = [
             AutomationPoint(x: 0, volume: .10),
@@ -12970,7 +13014,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return {
             'original': pair.$1.sha,
             'candidate': pair.$2.sha,
-            'valid': await pair.$1.matchesArtifact() && await pair.$2.matchesArtifact(),
+            'valid':
+                await pair.$1.matchesArtifact() &&
+                await pair.$2.matchesArtifact(),
             'run_id': pair.$1.run,
           };
         }
@@ -13984,8 +14030,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       case _kDesktopShortcutToggleMuteSelectedRow:
         return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyM.keyId);
       case _kDesktopShortcutDictate:
-        return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyM.keyId,
-          meta: Platform.isMacOS, control: !Platform.isMacOS, shift: true);
+        return DesktopShortcutBinding(
+          keyId: LogicalKeyboardKey.keyM.keyId,
+          meta: Platform.isMacOS,
+          control: !Platform.isMacOS,
+          shift: true,
+        );
       case _kDesktopShortcutOpenChat:
         return DesktopShortcutBinding(keyId: LogicalKeyboardKey.keyC.keyId);
       case _kDesktopShortcutCloseChat:
@@ -14042,7 +14092,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     MapEntry(_kDesktopShortcutCutTool, 'Cut Tool'),
     MapEntry(_kDesktopShortcutDeleteTool, 'Delete Tool'),
     MapEntry(_kDesktopShortcutOpenChat, 'Open / Focus Chat'),
-    if (chatDictationEnabled) const MapEntry(_kDesktopShortcutDictate, 'Hold to dictate in chat'),
+    if (chatDictationEnabled)
+      const MapEntry(_kDesktopShortcutDictate, 'Hold to dictate in chat'),
     MapEntry(_kDesktopShortcutUndo, 'Undo'),
     MapEntry(_kDesktopShortcutRedo, 'Redo'),
     MapEntry(_kDesktopShortcutCopyClips, 'Copy Selected Clips'),
@@ -18262,7 +18313,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleAudioRouteIntentInvalidatedV2(AudioRouteChangeEventV2 event) {
-    if (_dictation?.phase == DictationPhase.recording) unawaited(_cancelDictation());
+    if (_dictation?.phase == DictationPhase.recording)
+      unawaited(_cancelDictation());
     unawaited(_invalidateRecordingReadiness());
     if (Platform.isAndroid && mounted) {
       ++_androidInputRefreshRevision;
@@ -19556,11 +19608,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             if (sourceTempoBpm <= 0.0) {
               sourceTempoBpm = _tempo;
             }
-            final archivedPerformance =
-                _archivedMidiPerformanceForClip(
-                  midiPerformanceSourceId ?? savedClipId,
-                );
-            stretchToProjectTempo = archivedPerformance == null ||
+            final archivedPerformance = _archivedMidiPerformanceForClip(
+              midiPerformanceSourceId ?? savedClipId,
+            );
+            stretchToProjectTempo =
+                archivedPerformance == null ||
                 !archivedPerformance.keepFileTiming;
             if (archivedPerformance == null) {
               tempoStretchPreservePitch = true;
@@ -24924,8 +24976,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         hostedInstrumentStateBase64: (payload['hostedInstrumentStateB64'] ?? '')
             .toString(),
         clipId: clipId,
-        midiPerformanceSourceClipId:
-            _readMidiPerformanceSourceId(payload['midiPerformanceSourceClipId']),
+        midiPerformanceSourceClipId: _readMidiPerformanceSourceId(
+          payload['midiPerformanceSourceClipId'],
+        ),
         commentSource: ProjectCommentClipSource.tryParse(
           payload['commentSource'],
         ),
@@ -26375,8 +26428,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _togglePlayPauseAudio(StateSetter setLocalState) async {
     final dictationPhase = _dictation?.phase;
-    if (!_isPlaying && !_dictationPlayThrough &&
-        (dictationPhase == DictationPhase.preparing || dictationPhase == DictationPhase.recording)) {
+    if (!_isPlaying &&
+        !_dictationPlayThrough &&
+        (dictationPhase == DictationPhase.preparing ||
+            dictationPhase == DictationPhase.recording)) {
       await _cancelDictation();
       if (!mounted) return;
     }
@@ -35364,14 +35419,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     final patch = ComposerGmPatch.resolve(instrumentId);
     if (patch != null) {
-      if (!_canCreateLocalTestMidiPerformance || !_usesRealtimeMidiPerformance) {
-        throw const MidiFileException('This project needs its saved General MIDI bank.');
+      if (!_canCreateLocalTestMidiPerformance ||
+          !_usesRealtimeMidiPerformance) {
+        throw const MidiFileException(
+          'This project needs its saved General MIDI bank.',
+        );
       }
       final bank = await _GeneralMidiAudition.prepareBank();
-      final events = buildComposerGmSchedule(midiNotes, sourceTempoBpm, patch.program, patch.drums);
-      if (events == null || !await load(generalMidi: (events: events, bankPath: bank.path,
-          bankKey: GeneralMidiBankDescriptor.referenceDigest))) {
-        throw const MidiFileException('Could not install the saved General MIDI program.');
+      final events = buildComposerGmSchedule(
+        midiNotes,
+        sourceTempoBpm,
+        patch.program,
+        patch.drums,
+      );
+      if (events == null ||
+          !await load(
+            generalMidi: (
+              events: events,
+              bankPath: bank.path,
+              bankKey: GeneralMidiBankDescriptor.referenceDigest,
+            ),
+          )) {
+        throw const MidiFileException(
+          'Could not install the saved General MIDI program.',
+        );
       }
       if (persistentClipId != null) {
         _preparedMidiTimelineClips[engineClipId] = persistentClipId;
@@ -35408,10 +35479,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           instrumentId: instrumentId,
           notes: preparedNotes,
           sourceTempoBpm: sourceTempoBpm,
-          install: (sequence) async => current() && await load(
-            generalMidi: sequence,
-            preparedNotes: preparedNotes,
-          ),
+          install: (sequence) async =>
+              current() &&
+              await load(generalMidi: sequence, preparedNotes: preparedNotes),
         );
         if (!current()) return false;
         if (installed) {
@@ -35420,12 +35490,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return true;
         }
       }
-      final scratch = _usesRealtimeMidiPerformance ? null : await _prepareMidiPerformanceTimelineAudio(
-        clipId: performanceSource,
-        instrumentId: instrumentId,
-        notes: preparedNotes,
-        sourceTempoBpm: sourceTempoBpm,
-      );
+      final scratch = _usesRealtimeMidiPerformance
+          ? null
+          : await _prepareMidiPerformanceTimelineAudio(
+              clipId: performanceSource,
+              instrumentId: instrumentId,
+              notes: preparedNotes,
+              sourceTempoBpm: sourceTempoBpm,
+            );
       if (scratch != null) {
         try {
           if (!current()) return false;
@@ -35459,7 +35531,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _updateMidiClipEventsLive(AudioTrack clip) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
-    if (ComposerGmPatch.resolve(clip.instrumentId) != null || _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(clip))) {
+    if (ComposerGmPatch.resolve(clip.instrumentId) != null ||
+        _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(clip))) {
       return _reloadMidiTrackLive(clip, resetSourceClock: false);
     }
     final unavailable =
@@ -36088,7 +36161,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? midiPerformanceSourceClipId,
     ProjectCommentClipSource? commentSource,
   }) async {
-    if (clipId == null && (midiPerformanceSourceClipId != null || ComposerGmPatch.resolve(instrumentId) != null)) {
+    if (clipId == null &&
+        (midiPerformanceSourceClipId != null ||
+            ComposerGmPatch.resolve(instrumentId) != null)) {
       clipId = const Uuid().v4();
     }
     if (instrumentId.trim().isEmpty) {
@@ -36317,7 +36392,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           await retainHostedInstrumentClip();
           return;
         }
-        throw const MidiFileException('The selected General MIDI sound could not be loaded.');
+        throw const MidiFileException(
+          'The selected General MIDI sound could not be loaded.',
+        );
       }
       if (!loadedLiveMidi && _instrumentIdUsesExternalPlugin(instrumentId)) {
         unavailableInstrument = true;
@@ -38091,8 +38168,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) async {
     if (!clip.isMidi || clip.engineClipId < 0) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
-    if (resetSourceClock &&
-        _midiPerformanceSourceId(clip) == null) {
+    if (resetSourceClock && _midiPerformanceSourceId(clip) == null) {
       clip.sourceTempoBpm = _clampTempo(_tempo);
       clip.stretchToProjectTempo = true;
       clip.tempoStretchPreservePitch = true;
@@ -38102,7 +38178,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (rowId < 0) return false;
     final startSec = clip.offset;
     final lengthSec = _clipTimelineDurationSec(clip);
-    final inFileOffsetSec = clip.trimStart.inMicroseconds / Duration.microsecondsPerSecond;
+    final inFileOffsetSec =
+        clip.trimStart.inMicroseconds / Duration.microsecondsPerSecond;
 
     final reloaded = await _loadMidiClipIntoEngineLive(
       engineClipId: clip.engineClipId,
@@ -47742,8 +47819,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                                           height:
                                                                               12,
                                                                         ),
-                                                                        if (metadata?['midi_audition_ref'] is String)
-                                                                          _buildAiMidiAudition(metadata!['midi_audition_ref'] as String),
+                                                                        if (metadata?['midi_audition_ref']
+                                                                            is String)
+                                                                          _buildAiMidiAudition(
+                                                                            metadata!['midi_audition_ref']
+                                                                                as String,
+                                                                          ),
                                                                         AiV3ClarificationOptions(
                                                                           key: ValueKey<String>(
                                                                             clarificationId,
@@ -50256,21 +50337,35 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     onPressed: _canExportMidiFile
                                         ? () async {
                                             await _closeProjectSettings();
-                                            if (mounted) await _exportMidiFile();
+                                            if (mounted)
+                                              await _exportMidiFile();
                                           }
                                         : null,
-                                    child: Text(L10n.translate(context, 'Export MIDI file')),
+                                    child: Text(
+                                      L10n.translate(
+                                        context,
+                                        'Export MIDI file',
+                                      ),
+                                    ),
                                   ),
                                 if (!kIsWeb && Platform.isMacOS)
                                   EditorPopupButton(
-                                    key: const ValueKey('editor_export_mac_wav_stems'),
+                                    key: const ValueKey(
+                                      'editor_export_mac_wav_stems',
+                                    ),
                                     onPressed: _canExportMacWavStems
                                         ? () async {
                                             await _closeProjectSettings();
-                                            if (mounted) await _exportMacWavStems();
+                                            if (mounted)
+                                              await _exportMacWavStems();
                                           }
                                         : null,
-                                    child: Text(L10n.translate(context, 'Export WAV stems')),
+                                    child: Text(
+                                      L10n.translate(
+                                        context,
+                                        'Export WAV stems',
+                                      ),
+                                    ),
                                   ),
                                 const SizedBox(height: 10),
                               ],
@@ -58182,7 +58277,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Set<String>? v3RuntimeAlreadySatisfiedCommandIds,
     AiV3WorkflowRuntime? v3WorkflowRuntime,
     void Function()? requireCurrent,
-    ({Future<void> Function() prepare, void Function() requireActive})? midiApproval,
+    ({Future<void> Function() prepare, void Function() requireActive})?
+    midiApproval,
   }) async {
     _assistantActionNoticeCaptureDepth += 1;
     final batchExecutionNotices =
@@ -59729,9 +59825,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     data: data,
                     project: project,
                     roleOverrides: aiV3CurrentRoleOverrides(project),
-                    bypassLearnedMagnitudes: nativeAgentMix && project.rows.any(
-                      (row) => row.hasMixSignal != row.hasAudio,
-                    ),
+                    bypassLearnedMagnitudes:
+                        nativeAgentMix &&
+                        project.rows.any(
+                          (row) => row.hasMixSignal != row.hasAudio,
+                        ),
                     allowedEffectIds: _allowedBuiltInEffectIdsForCurrentPlan(),
                     effectConstraints: orderedEffectConstraints,
                     projectId: _projectId,
@@ -59873,7 +59971,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         .map((clip) => clip.clipId)
                         .toSet()
                   : const <String>{};
-              await _applyMidiComposeAction(data, chatFlowId: chatFlowId, midiApproval: midiApproval);
+              await _applyMidiComposeAction(
+                data,
+                chatFlowId: chatFlowId,
+                midiApproval: midiApproval,
+              );
               // Unreferenced outputs still need exact identity for readback.
               // Matching by row/instrument/duration is ambiguous when a plan
               // creates multiple same-length sections on the same instrument.
@@ -72553,7 +72655,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _applyMidiComposeAction(
     Map<String, dynamic> data, {
     int? chatFlowId,
-    ({Future<void> Function() prepare, void Function() requireActive})? midiApproval,
+    ({Future<void> Function() prepare, void Function() requireActive})?
+    midiApproval,
   }) async {
     final operation = _normalizeMidiComposeOperation(
       (data['operation'] ?? '').toString().trim().toLowerCase(),
@@ -78312,8 +78415,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     },
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
-    'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
-    'has_verified_master_trial': _verifiedMasterGainCandidate != null &&
+    'waiting_for_ai_choice':
+        _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
+    'has_verified_master_trial':
+        _verifiedMasterGainCandidate != null &&
         _verifiedMasterGainCandidate!.revision == _freshAiV3StateFingerprint(),
     'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
@@ -78712,7 +78817,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool announce = true,
     bool nativeAgentMix = false,
     Future<void> Function()? checkMasterCandidate,
-    ({Future<void> Function() prepare, void Function() requireActive})? midiApproval,
+    ({Future<void> Function() prepare, void Function() requireActive})?
+    midiApproval,
   }) async {
     Map<String, dynamic>? executionReport;
     void fail(String message, {String code = 'apply_failed'}) {
@@ -78840,7 +78946,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   if (!applied) throw StateError('v3_action_not_fully_applied');
                 }),
                 verify: () async {
-                  final beforeVerify = widget.evaluationController?.beforeVerifyAiBatch;
+                  final beforeVerify =
+                      widget.evaluationController?.beforeVerifyAiBatch;
                   if (beforeVerify != null) await beforeVerify();
                   if (chatFlowId != null) _throwIfChatFlowStopped(chatFlowId);
                   await _awaitChatAudioReady(chatFlowId);
@@ -84001,7 +84108,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               'gain': entry.value.gain,
               'normalization_gain': _clipNormalizeGainLinear(entry.value),
               'source_tempo_bpm': _resolvedClipSourceTempoBpm(entry.value),
-              'preserve_tempo_pitch': _clipPreserveTempoPitchInEngine(entry.value),
+              'preserve_tempo_pitch': _clipPreserveTempoPitchInEngine(
+                entry.value,
+              ),
               if (!entry.value.isMidi) 'source_file': entry.value.file.path,
               'pitch_semitones': entry.value.pitchSemitones,
               'reversed': entry.value.isReversed,
@@ -84034,13 +84143,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .map(effect)
           .toList(growable: false),
       'automation_clips': stableValue(_aiValidationAutomationClips()),
-      if (renderAutomation) 'render_automation': [
-        for (var row = 0; row < _rowCount; row++)
-          {
-            for (final id in _automationTargetIdsForRowSync(row).toList()..sort())
-              id: _toMaps(_resolvedAutomationPointsForTarget(row, id)),
-          },
-      ],
+      if (renderAutomation)
+        'render_automation': [
+          for (var row = 0; row < _rowCount; row++)
+            {
+              for (final id in _automationTargetIdsForRowSync(
+                row,
+              ).toList()..sort())
+                id: _toMaps(_resolvedAutomationPointsForTarget(row, id)),
+            },
+        ],
       'selection': <String, dynamic>{
         'selected_row_index': _selectedRow,
         'selected_clip_indices': List<int>.from(_timelineSelectedClipIndices),
@@ -84066,8 +84178,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             clip['sourceFilePath'] as String,
       ]);
 
-  Future<({String source, String candidate, String snapshot, String? protected})>
-      _captureAiMidiRenderState(
+  Future<
+    ({String source, String candidate, String snapshot, String? protected})
+  >
+  _captureAiMidiRenderState(
     String clipId,
     double startBeat,
     double endBeat, {
@@ -84080,30 +84194,41 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       for (final row in _rowEffectSnapshotsByRowId.values) ...row.effects,
       for (final group in _trackGroups) ...group.effects,
     ];
-    if (processing.any((effect) => !{'EQ 3-Band', 'Gain'}.contains(effect.effectId))) {
-      throw const AiAgentQueryException('Deterministic MIDI comparison supports native Gain and EQ 3-Band processing.', code: 'unsupported_midi_profile');
+    if (processing.any(
+      (effect) => !{'EQ 3-Band', 'Gain'}.contains(effect.effectId),
+    )) {
+      throw const AiAgentQueryException(
+        'Deterministic MIDI comparison supports native Gain and EQ 3-Band processing.',
+        code: 'unsupported_midi_profile',
+      );
     }
     final before = _freshAiV3StateFingerprint();
     final account = context.read<AuthService>().signedInUser?.userId ?? '';
     final sourceJson = _buildNativeExportClipSnapshotJson();
-    final source = (jsonDecode(sourceJson) as List).cast<Map<String, dynamic>>();
+    final source = (jsonDecode(sourceJson) as List)
+        .cast<Map<String, dynamic>>();
     final index = _clipIndexForPersistentId(clipId);
     if (index < 0 || source.length != _audioTracks.length) {
-      throw const AiAgentQueryException('The native clip roster is incomplete.');
+      throw const AiAgentQueryException(
+        'The native clip roster is incomplete.',
+      );
     }
     final engineId = _audioTracks[index].engineClipId;
     final routing = _aiRenderRoutingState();
     final files = await _aiRenderAudioFiles(sourceJson);
     final bundles = <String, String>{};
-    for (final instrumentId in _audioTracks
-        .where((clip) => clip.isMidi)
-        .map((clip) => clip.instrumentId)
-        .toSet()) {
+    for (final instrumentId
+        in _audioTracks
+            .where((clip) => clip.isMidi)
+            .map((clip) => clip.instrumentId)
+            .toSet()) {
       final engineInstrument = _liveMidiEngineInstrumentId(instrumentId);
       if (!engineInstrument.startsWith('sfz_asset:')) continue;
       final definition = await _sfzDefinitionForInstrument(instrumentId);
       if (definition == null || definition.regions.isEmpty) {
-        throw const AiAgentQueryException('A sampled instrument is unavailable.');
+        throw const AiAgentQueryException(
+          'A sampled instrument is unavailable.',
+        );
       }
       // Include all layers so changing a chord's octave does not change the
       // asset roster between its virtual and committed state.
@@ -84114,11 +84239,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         bundles[path] ??= (await _aiBundledRenderAssetHash(path));
       }
     }
-    if (!mounted || before != _freshAiV3StateFingerprint() ||
+    if (!mounted ||
+        before != _freshAiV3StateFingerprint() ||
         account != (context.read<AuthService>().signedInUser?.userId ?? '') ||
         sourceJson != _buildNativeExportClipSnapshotJson() ||
-        aiRenderFingerprint(routing) != aiRenderFingerprint(_aiRenderRoutingState())) {
-      throw const AiAgentQueryException('The project changed during render capture.');
+        aiRenderFingerprint(routing) !=
+            aiRenderFingerprint(_aiRenderRoutingState())) {
+      throw const AiAgentQueryException(
+        'The project changed during render capture.',
+      );
     }
     String fingerprint(String snapshot, {double? masterGain}) {
       final clips = (jsonDecode(snapshot) as List).cast<Map<String, dynamic>>();
@@ -84138,15 +84267,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'window': [startBeat, endBeat],
         'sample_rate': _preferredDawSampleRate,
         'layout': 'stereo_lr',
-        'routing': masterGain == null ? routing : {
-          ...routing,
-          'project': {...(routing['project'] as Map<String, dynamic>), 'master_gain': masterGain},
-        },
+        'routing': masterGain == null
+            ? routing
+            : {
+                ...routing,
+                'project': {
+                  ...(routing['project'] as Map<String, dynamic>),
+                  'master_gain': masterGain,
+                },
+              },
         'clips': clips,
         'files': files,
         'bundled_assets': bundles,
       });
     }
+
     final candidateJson = notes == null
         ? sourceJson
         : _buildNativeExportClipSnapshotJson(
@@ -84156,9 +84291,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return (
       source: sourceFingerprint,
       candidate: notes == null && masterGainOverride == null
-          ? sourceFingerprint : fingerprint(candidateJson, masterGain: masterGainOverride),
+          ? sourceFingerprint
+          : fingerprint(candidateJson, masterGain: masterGainOverride),
       snapshot: candidateJson,
-      protected: bindProtectedContent ? fingerprint(sourceJson, masterGain: -1.0) : null,
+      protected: bindProtectedContent
+          ? fingerprint(sourceJson, masterGain: -1.0)
+          : null,
     );
   }
 
@@ -84170,14 +84308,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final existing = _aiBundledRenderAssetHashes[path];
     if (existing != null) return existing;
     if (!path.startsWith('assets/')) {
-      throw const AiAgentQueryException('The sampled instrument is not bundled.');
+      throw const AiAgentQueryException(
+        'The sampled instrument is not bundled.',
+      );
     }
     final data = await rootBundle.load(path);
     if (data.lengthInBytes == 0) {
       throw const AiAgentQueryException('A sampled instrument asset is empty.');
     }
     return _aiBundledRenderAssetHashes[path] = crypto.sha256
-        .convert(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes))
+        .convert(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        )
         .toString();
   }
 
@@ -84241,8 +84383,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           onStop: _stopActiveChatFlow,
         )
       : switch (_aiAgentTaskPlan) {
-          final plan? => AiAgentTaskProgress(plan: plan, onStop: _stopActiveChatFlow),
-          null => _ChatThinkingBubble(working: _chatWaitWorking, label: _aiAgentLivePhase),
+          final plan? => AiAgentTaskProgress(
+            plan: plan,
+            onStop: _stopActiveChatFlow,
+          ),
+          null => _ChatThinkingBubble(
+            working: _chatWaitWorking,
+            label: _aiAgentLivePhase,
+          ),
         };
 
   void _showCopiedChatMessageFeedback(String messageId) {
@@ -84596,7 +84744,212 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       builder: (context) => ValueListenableBuilder<AiPromptRateLimitStatus?>(
         valueListenable: _promptUsage,
         builder: (dialogContext, status, _) {
-        if (status == null) {
+          if (status == null) {
+            return SafeArea(
+              top: false,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.of(dialogContext).pop(),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 430),
+                        child: MixroomFeedbackSurface(
+                          radius: 24,
+                          color: const Color.fromRGBO(244, 244, 244, 0.14),
+                          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                L10n.translate(dialogContext, 'Prompt usage'),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                L10n.translate(
+                                  dialogContext,
+                                  'Usage unavailable',
+                                ),
+                                style: TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Colors.white.withValues(alpha: 0.82),
+                                  fontSize: 14,
+                                  height: 1.35,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  const Spacer(),
+                                  TextButton(
+                                    onPressed: () => unawaited(
+                                      _refreshPromptRateLimitStatus(),
+                                    ),
+                                    child: Text(
+                                      L10n.translate(dialogContext, 'Refresh'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(dialogContext).pop(),
+                                    child: Text(
+                                      L10n.translate(dialogContext, 'Close'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final blockedWait = _formatPromptWaitDuration(status.blockedResetAt);
+          final daily = status.daily;
+          final weekly = status.weekly;
+          final extraPromptBank = status.extraPromptBank;
+          final leftLabel = L10n.translate(dialogContext, 'left');
+          String formatPercentLeft(AiPromptRateLimitWindow window) {
+            if (window.unlimited)
+              return ChatUsageRing.windowText(dialogContext, window);
+            return '${window.remainingPercent}% $leftLabel';
+          }
+
+          Widget buildLimitRow({
+            required String label,
+            required AiPromptRateLimitWindow window,
+            required DateTime? resetsAt,
+            required bool preferDateWhenFar,
+          }) {
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color.fromRGBO(244, 244, 244, 0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 56,
+                    child: Text(
+                      label,
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      formatPercentLeft(window),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 88,
+                    child: Text(
+                      resetsAt == null
+                          ? '—'
+                          : _formatPromptResetShort(
+                              resetsAt,
+                              preferDateWhenFar: preferDateWhenFar,
+                            ),
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          Widget buildFooterUpgradeCta() {
+            return Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  L10n.translate(dialogContext, 'Need more AI?'),
+                  style: TextStyle(
+                    fontFamily: 'Pretendard',
+                    color: Colors.white.withValues(alpha: 0.64),
+                    fontSize: 12.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    Navigator.of(dialogContext).pop();
+                    widget.onUpgradeRequested?.call();
+                  },
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0095FF).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: const Color(0xFF78C9FF).withValues(alpha: 0.34),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        L10n.translate(dialogContext, 'View Plans'),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: Color(0xFFD8F0FF),
+                          fontSize: 12.5,
+                          height: 1.1,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
+
           return SafeArea(
             top: false,
             child: Stack(
@@ -84624,7 +84977,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           children: [
                             Text(
                               L10n.translate(dialogContext, 'Prompt usage'),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: 'Pretendard',
                                 color: Colors.white,
                                 fontSize: 18,
@@ -84635,7 +84988,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             Text(
                               L10n.translate(
                                 dialogContext,
-                                'Usage unavailable',
+                                extraPromptBank.available &&
+                                        extraPromptBank.consumedFirst
+                                    ? 'Extra prompt credits are used first, before daily and weekly limits.'
+                                    : 'Daily and weekly prompt usage limits.',
                               ),
                               style: TextStyle(
                                 fontFamily: 'Pretendard',
@@ -84645,16 +85001,142 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               ),
                             ),
                             const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                const Spacer(),
-                                TextButton(
-                                  onPressed: () => unawaited(_refreshPromptRateLimitStatus()),
-                                  child: Text(
-                                    L10n.translate(dialogContext, 'Refresh'),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 56,
+                                    child: Text(
+                                      L10n.translate(dialogContext, 'Window'),
+                                      style: TextStyle(
+                                        fontFamily: 'Pretendard',
+                                        color: Colors.white.withValues(
+                                          alpha: 0.62,
+                                        ),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      L10n.translate(
+                                        dialogContext,
+                                        'Remaining',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontFamily: 'Pretendard',
+                                        color: Colors.white70,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 88,
+                                    child: Text(
+                                      L10n.translate(dialogContext, 'Reset'),
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontFamily: 'Pretendard',
+                                        color: Colors.white.withValues(
+                                          alpha: 0.62,
+                                        ),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            buildLimitRow(
+                              label: L10n.translate(dialogContext, 'Daily'),
+                              window: daily,
+                              resetsAt: daily.resetsAt,
+                              preferDateWhenFar: false,
+                            ),
+                            const SizedBox(height: 6),
+                            buildLimitRow(
+                              label: L10n.translate(dialogContext, 'Weekly'),
+                              window: weekly,
+                              resetsAt: weekly.resetsAt,
+                              preferDateWhenFar: true,
+                            ),
+                            if (!status.canSubmit &&
+                                status.blockedResetAt != null) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                '${L10n.translate(dialogContext, 'Try again in')} $blockedWait.',
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.07),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 6,
+                                  ),
+                                  child: Wrap(
+                                    spacing: 5,
+                                    runSpacing: 2,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.schedule_rounded,
+                                        size: 13,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.48,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${L10n.translate(dialogContext, 'Resets')} ${_formatPromptResetAt(dialogContext, status.blockedResetAt)}',
+                                        style: TextStyle(
+                                          fontFamily: 'Pretendard',
+                                          color: Colors.white.withValues(
+                                            alpha: 0.62,
+                                          ),
+                                          fontSize: 12,
+                                          height: 1.18,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                if (widget.onUpgradeRequested != null)
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: buildFooterUpgradeCta(),
+                                    ),
+                                  )
+                                else
+                                  const Spacer(),
+                                const SizedBox(width: 12),
                                 TextButton(
                                   onPressed: () =>
                                       Navigator.of(dialogContext).pop(),
@@ -84673,328 +85155,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               ],
             ),
           );
-        }
-
-        final blockedWait = _formatPromptWaitDuration(status.blockedResetAt);
-        final daily = status.daily;
-        final weekly = status.weekly;
-        final extraPromptBank = status.extraPromptBank;
-        final leftLabel = L10n.translate(dialogContext, 'left');
-        String formatPercentLeft(AiPromptRateLimitWindow window) {
-          if (window.unlimited) return ChatUsageRing.windowText(dialogContext, window);
-          return '${window.remainingPercent}% $leftLabel';
-        }
-
-        Widget buildLimitRow({
-          required String label,
-          required AiPromptRateLimitWindow window,
-          required DateTime? resetsAt,
-          required bool preferDateWhenFar,
-        }) {
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color.fromRGBO(244, 244, 244, 0.08),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 56,
-                  child: Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    formatPercentLeft(window),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 88,
-                  child: Text(
-                    resetsAt == null ? '—' : _formatPromptResetShort(
-                      resetsAt,
-                      preferDateWhenFar: preferDateWhenFar,
-                    ),
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.78),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        Widget buildFooterUpgradeCta() {
-          return Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                L10n.translate(dialogContext, 'Need more AI?'),
-                style: TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Colors.white.withValues(alpha: 0.64),
-                  fontSize: 12.5,
-                  height: 1.2,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  Navigator.of(dialogContext).pop();
-                  widget.onUpgradeRequested?.call();
-                },
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0095FF).withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: const Color(0xFF78C9FF).withValues(alpha: 0.34),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      L10n.translate(dialogContext, 'View Plans'),
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: Color(0xFFD8F0FF),
-                        fontSize: 12.5,
-                        height: 1.1,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-
-        return SafeArea(
-          top: false,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(dialogContext).pop(),
-                  child: const SizedBox.expand(),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 430),
-                    child: MixroomFeedbackSurface(
-                      radius: 24,
-                      color: const Color.fromRGBO(244, 244, 244, 0.14),
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            L10n.translate(dialogContext, 'Prompt usage'),
-                            style: TextStyle(
-                              fontFamily: 'Pretendard',
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            L10n.translate(
-                              dialogContext,
-                              extraPromptBank.available && extraPromptBank.consumedFirst
-                                  ? 'Extra prompt credits are used first, before daily and weekly limits.'
-                                  : 'Daily and weekly prompt usage limits.',
-                            ),
-                            style: TextStyle(
-                              fontFamily: 'Pretendard',
-                              color: Colors.white.withValues(alpha: 0.82),
-                              fontSize: 14,
-                              height: 1.35,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 56,
-                                  child: Text(
-                                    L10n.translate(dialogContext, 'Window'),
-                                    style: TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Colors.white.withValues(
-                                        alpha: 0.62,
-                                      ),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    L10n.translate(dialogContext, 'Remaining'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Colors.white70,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 88,
-                                  child: Text(
-                                    L10n.translate(dialogContext, 'Reset'),
-                                    textAlign: TextAlign.right,
-                                    style: TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Colors.white.withValues(
-                                        alpha: 0.62,
-                                      ),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          buildLimitRow(
-                            label: L10n.translate(dialogContext, 'Daily'),
-                            window: daily,
-                            resetsAt: daily.resetsAt,
-                            preferDateWhenFar: false,
-                          ),
-                          const SizedBox(height: 6),
-                          buildLimitRow(
-                            label: L10n.translate(dialogContext, 'Weekly'),
-                            window: weekly,
-                            resetsAt: weekly.resetsAt,
-                            preferDateWhenFar: true,
-                          ),
-                          if (!status.canSubmit && status.blockedResetAt != null) ...[
-                            const SizedBox(height: 10),
-                            Text(
-                              '${L10n.translate(dialogContext, 'Try again in')} $blockedWait.',
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Colors.white,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.06),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.07),
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 6,
-                                ),
-                                child: Wrap(
-                                  spacing: 5,
-                                  runSpacing: 2,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.schedule_rounded,
-                                      size: 13,
-                                      color: Colors.white.withValues(
-                                        alpha: 0.48,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${L10n.translate(dialogContext, 'Resets')} ${_formatPromptResetAt(dialogContext, status.blockedResetAt)}',
-                                      style: TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Colors.white.withValues(
-                                          alpha: 0.62,
-                                        ),
-                                        fontSize: 12,
-                                        height: 1.18,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-                          Row(
-                            children: [
-                              if (widget.onUpgradeRequested != null)
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: buildFooterUpgradeCta(),
-                                  ),
-                                )
-                              else
-                                const Spacer(),
-                              const SizedBox(width: 12),
-                              TextButton(
-                                onPressed: () =>
-                                    Navigator.of(dialogContext).pop(),
-                                child: Text(
-                                  L10n.translate(dialogContext, 'Close'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      }),
+        },
+      ),
     );
   }
 
@@ -86742,7 +86904,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _resumeSavedAiAgentRun() async {
-    if (!LlmConfig.aiAgentEnabled || _projectId.trim().isEmpty || !mounted) return;
+    if (!LlmConfig.aiAgentEnabled || _projectId.trim().isEmpty || !mounted)
+      return;
     final conversation = _ensureAiAgentConversationSessionId();
     final conversationId = aiAgentConversationId(conversation);
     try {
@@ -86759,9 +86922,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _assistantConversationSessionId == conversation) {
         final session = await _ensureAiAgentSession();
         if (await session.hasSavedRun(conversationId) &&
-            mounted && !_isThinking && !_aiAgentTurnRunning &&
+            mounted &&
+            !_isThinking &&
+            !_aiAgentTurnRunning &&
             _assistantConversationSessionId == conversation) {
-          await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
+          await _runAiAgentTurn(
+            '',
+            bubbleShown: true,
+            resumedConversation: conversationId,
+          );
         }
       }
     } catch (error, stackTrace) {
@@ -86773,16 +86942,29 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String userText, {
     bool midiReference = false,
     String? displayText,
+    List<AiAgentMidiReference> references = const [],
   }) async {
     if (_isThinking) return false;
-    final conversationId = aiAgentConversationId(_ensureAiAgentConversationSessionId());
+    final conversationId = aiAgentConversationId(
+      _ensureAiAgentConversationSessionId(),
+    );
     try {
       final session = await _ensureAiAgentSession();
       if (!mounted || _isThinking) return false;
       if (await session.hasSavedRun(conversationId)) {
         if (!mounted || _isThinking) return false;
+        if (references.isNotEmpty) {
+          _showSmallNotice(
+            'Finish the active request before sending these references.',
+          );
+          return false;
+        }
         _queueAiAgentFollowUp(userText, midiReference: midiReference);
-        final ok = await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
+        final ok = await _runAiAgentTurn(
+          '',
+          bubbleShown: true,
+          resumedConversation: conversationId,
+        );
         if (ok) unawaited(_sendAiAgentFollowUps());
         return ok;
       }
@@ -86797,6 +86979,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       userText,
       displayText: displayText,
       midiReference: midiReference,
+      references: references,
     );
     unawaited(_sendAiAgentFollowUps());
     return ok;
@@ -86826,6 +87009,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool bubbleShown = false,
     bool midiReference = false,
     String? resumedConversation,
+    List<AiAgentMidiReference> references = const [],
   }) async {
     _aiAgentStatusPhase = null;
     _aiAgentTaskPlan = null;
@@ -86836,18 +87020,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final chatFlowId = _beginChatFlow(prompt: userText);
     if (!bubbleShown) _insertUserChatText(displayText ?? userText);
     AiAgentSession? session;
-    final conversationId = resumedConversation ??
+    final conversationId =
+        resumedConversation ??
         aiAgentConversationId(_ensureAiAgentConversationSessionId());
     try {
       session = await _ensureAiAgentSession();
       if (!_isChatFlowActive(chatFlowId)) return false;
+      if (!_midiReferenceDraftIsCurrent(references)) {
+        throw const AiAgentException(
+          'An attached MIDI reference changed. Remove it and attach a current clip.',
+        );
+      }
       final reply = resumedConversation != null
           ? await session.resume(resumedConversation)
           : await session.send(
               userText,
               conversationId: conversationId,
-              selection: _aiAgentSelection(),
-              midiReference: midiReference,
+              selection: _aiAgentSelection(references),
+              midiReference: midiReference || references.isNotEmpty,
             );
       final completion = session.lastCompletion;
       if (completion != null) {
@@ -86880,33 +87070,49 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   String _aiAgentCompletionText(AiAgentCompletion completion) =>
-      _truncateChatMessageText(completion.errorCode == null
-          ? completion.text.trim()
-          : _centeredSystemChatText(completion.text));
+      _truncateChatMessageText(
+        completion.errorCode == null
+            ? completion.text.trim()
+            : _centeredSystemChatText(completion.text),
+      );
 
   Future<void> _presentAiAgentCompletion(
     String conversationId,
     AiAgentCompletion completion,
   ) async {
-    if (!mounted || aiAgentConversationId(_assistantConversationSessionId) != conversationId) return;
+    if (!mounted ||
+        aiAgentConversationId(_assistantConversationSessionId) !=
+            conversationId)
+      return;
     final text = _aiAgentCompletionText(completion);
     widget.evaluationController?.beforePresentAiCompletion?.call(text);
     if (text.isEmpty) {
       final scope = _aiAgentJournalScope(conversationId);
       await _aiAgentJournal?.clearTurn(scope, completion.deliveryId);
-      await _aiAgentJournal?.acknowledgeCompletion(scope, completion.deliveryId);
+      await _aiAgentJournal?.acknowledgeCompletion(
+        scope,
+        completion.deliveryId,
+      );
       return;
     }
     await _chatMutationQueue;
-    if (!mounted || aiAgentConversationId(_assistantConversationSessionId) != conversationId) return;
+    if (!mounted ||
+        aiAgentConversationId(_assistantConversationSessionId) !=
+            conversationId)
+      return;
     final isError = completion.errorCode != null;
-    final matches = _chatController.messages.whereType<TextMessage>()
-        .where((message) => message.id == completion.messageId);
+    final matches = _chatController.messages.whereType<TextMessage>().where(
+      (message) => message.id == completion.messageId,
+    );
     final current = matches.isEmpty ? null : matches.first;
     if (current != null) {
       if (current.text != text) {
-        await _enqueueChatMutation(() =>
-            _chatController.updateMessage(current, current.copyWith(text: text)));
+        await _enqueueChatMutation(
+          () => _chatController.updateMessage(
+            current,
+            current.copyWith(text: text),
+          ),
+        );
       }
       _scheduleChatHistoryPersist();
       return;
@@ -86929,7 +87135,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (history.stateSessionId.isEmpty || history.messages.isEmpty) return;
     final conversationId = aiAgentConversationId(history.stateSessionId);
     final scope = _aiAgentJournalScope(conversationId);
-    final texts = {for (final message in history.messages) message.id: message.text};
+    final texts = {
+      for (final message in history.messages) message.id: message.text,
+    };
     try {
       for (final completion in await _readAiAgentCompletions(journal, scope)) {
         if (texts[completion.messageId] == _aiAgentCompletionText(completion)) {
@@ -86942,8 +87150,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
   }
 
-  Future<AiAgentJournal> _openAiAgentJournal() async =>
-      _aiAgentJournal ??= AiAgentJournal(await getApplicationSupportDirectory());
+  Future<AiAgentJournal> _openAiAgentJournal() async => _aiAgentJournal ??=
+      AiAgentJournal(await getApplicationSupportDirectory());
 
   String _aiAgentJournalScope(String conversationId) =>
       AiAgentSession.journalScope(
@@ -86954,12 +87162,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
 
   Future<List<AiAgentCompletion>> _readAiAgentCompletions(
-    AiAgentJournal journal, String scope,
-  ) async => (await journal.pendingCompletions(scope))
-      .map(AiAgentCompletion.fromJson).toList()
-    ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    AiAgentJournal journal,
+    String scope,
+  ) async =>
+      (await journal.pendingCompletions(scope))
+          .map(AiAgentCompletion.fromJson)
+          .toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
-  Map<String, dynamic>? _aiAgentSelection() {
+  Map<String, dynamic>? _aiAgentSelection(
+    List<AiAgentMidiReference> references,
+  ) {
     final primary = _timelinePrimarySelectedClipIndex;
     final clipIds = <String>[
       for (final index in <int>[primary, ..._timelineSelectedClipIndices])
@@ -86970,7 +87183,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       rowId: _selectedRow >= 0 && _selectedRow < _rows.length
           ? _rows[_selectedRow].rowId
           : null,
-      clipIds: clipIds,
+      clipIds: references.isEmpty
+          ? clipIds
+          : references.map((clip) => clip.clipId).toList(),
+      references: references,
+      referenceRevision: references.isEmpty
+          ? null
+          : _freshAiV3StateFingerprint(),
+      referencesExpireAt: _midiReferenceDraftExpires,
       playheadBeat: _globalAudioClock.inMilliseconds * _tempo / 60000.0,
     );
   }
@@ -87004,7 +87224,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final journal = await _openAiAgentJournal();
     final installationId = await journal.installationId();
     if (!mounted) {
-      throw const AiAgentException('The editor closed before the assistant connected.');
+      throw const AiAgentException(
+        'The editor closed before the assistant connected.',
+      );
     }
     final effects = facts.context.data['effects'];
     final connected = _aiAgentSession;
@@ -87012,8 +87234,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     unawaited(journal.prune().catchError((Object _) {}));
     final session = AiAgentSession(
       url: LlmConfig.aiAgentBaseUrl.trim(),
-      tokenProvider: auth.getIdTokenOrNull,
-      refreshTokenProvider: auth.refreshIdTokenOrNull,
+      apiGateway: LlmConfig.aiAgentApiGateway,
+      tokenProvider: LlmConfig.aiAgentApiGateway
+          ? auth.getAccessTokenOrNull
+          : auth.getIdTokenOrNull,
+      refreshTokenProvider: LlmConfig.aiAgentApiGateway
+          ? auth.refreshAccessTokenOrNull
+          : auth.refreshIdTokenOrNull,
       stateDigestProvider: _freshAiV3StateFingerprint,
       accountScope: auth.signedInUser?.userId ?? '',
       journal: journal,
@@ -87028,7 +87255,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           LlmConfig.aiAgentBaseUrl.trim(),
         ),
         wholeSongPeakTrial: _wholeSongPeakTrialEnabled,
-        isolatedMidiTrial: _liveMidiEventPlaybackSupported &&
+        isolatedMidiTrial:
+            _liveMidiEventPlaybackSupported &&
             AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()),
         instruments: instruments.whereType<Map<String, dynamic>>().toList(
           growable: false,
@@ -87063,9 +87291,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (spec == null) return null;
     final patch = ComposerGmPatch.resolve(instrumentId);
     if (patch != null) {
-      return {...item, 'playable_pitch_ranges': compactMidiPitchRanges(
-        {for (var i = patch.lowKey; i <= patch.highKey; i++) i}),
-        if (patch.drums) 'note_names': {'36':'Kick','38':'Snare','42':'Closed Hi-Hat','46':'Open Hi-Hat','49':'Crash','45':'Tom'}};
+      return {
+        ...item,
+        'playable_pitch_ranges': compactMidiPitchRanges({
+          for (var i = patch.lowKey; i <= patch.highKey; i++) i,
+        }),
+        if (patch.drums)
+          'note_names': {
+            '36': 'Kick',
+            '38': 'Snare',
+            '42': 'Closed Hi-Hat',
+            '46': 'Open Hi-Hat',
+            '49': 'Crash',
+            '45': 'Tom',
+          },
+      };
     }
     final pitches = await _playableMidiPitchesForInstrument(
       instrumentId,
@@ -87130,8 +87370,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _wholeSongPeakMetering = false;
-  ({int? flow, String revision, double gain, String fingerprint, double endBeat, DateTime expires})?
-      _verifiedMasterGainCandidate;
+  ({
+    int? flow,
+    String revision,
+    double gain,
+    String fingerprint,
+    double endBeat,
+    DateTime expires,
+  })?
+  _verifiedMasterGainCandidate;
 
   Future<Object> _answerAiAgentQuery(
     String name,
@@ -87139,13 +87386,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   ) async {
     if (name == 'clip.reference_notes') {
       final revision = _freshAiV3StateFingerprint();
-      final clip = _audioTracks.where((c) => c.clipId == args['clip_id'] && c.isMidi).firstOrNull;
+      final clip = _audioTracks
+          .where((c) => c.clipId == args['clip_id'] && c.isMidi)
+          .firstOrNull;
       final left = args['start_beat'], right = args['end_beat'];
-      if (clip == null || revision != args['revision'] || left is! num || right is! num || left < 0 || right <= left) {
-        throw const AiAgentQueryException('The requested MIDI reference changed or is unavailable.');
+      if (clip == null ||
+          revision != args['revision'] ||
+          left is! num ||
+          right is! num ||
+          left < 0 ||
+          right <= left) {
+        throw const AiAgentQueryException(
+          'The requested MIDI reference changed or is unavailable.',
+        );
       }
       if (clip.isReversed || _effectiveClipPitchSemitones(clip).abs() > .0001) {
-        throw const AiAgentQueryException('Exact MIDI reference playback is unavailable for this clip transform.');
+        throw const AiAgentQueryException(
+          'Exact MIDI reference playback is unavailable for this clip transform.',
+        );
       }
       final bpm = _resolvedClipSourceTempoBpm(clip);
       final scale = _midiClipKeepsFileTiming(clip) ? _tempo / bpm : 1.0;
@@ -87155,13 +87413,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       var count = 0;
       for (final n in clip.midiNotes) {
         final start = math.max(0.0, (n.startBeat - trim) * scale);
-        final end = math.min(length, (n.startBeat + n.lengthBeats - trim) * scale);
+        final end = math.min(
+          length,
+          (n.startBeat + n.lengthBeats - trim) * scale,
+        );
         if (end <= start || end <= left || start >= right) continue;
         count++;
         if (count <= 512) notes.add([n.pitch, start, end - start, n.velocity]);
       }
-      return {'clip_id': clip.clipId, 'revision': revision, 'window': [left, right],
-        'length_beats': length, 'note_count': count, 'truncated': count > notes.length, 'notes': notes};
+      return {
+        'clip_id': clip.clipId,
+        'revision': revision,
+        'window': [left, right],
+        'length_beats': length,
+        'note_count': count,
+        'truncated': count > notes.length,
+        'notes': notes,
+      };
     }
     if (name == 'analysis.midi_trial') {
       return _measureAiAgentMidiTrial(args);
@@ -87201,9 +87469,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         entry.key: List<String>.from(entry.value),
     };
     final answer = aiAgentQueryResult(data, name, args);
-    if (name == 'project.snapshot' && answer is Map && answer['clips'] is List) {
+    if (name == 'project.snapshot' &&
+        answer is Map &&
+        answer['clips'] is List) {
       for (final item in (answer['clips'] as List).whereType<Map>()) {
-        final index = _clipIndexForPersistentId(item['clip_id']?.toString() ?? '');
+        final index = _clipIndexForPersistentId(
+          item['clip_id']?.toString() ?? '',
+        );
         if (index < 0 || item['kind'] != 'midi') continue;
         final clip = _audioTracks[index];
         item.addAll(<String, dynamic>{
@@ -87222,16 +87494,32 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (name == 'analysis.rows' && answer is Map<String, dynamic>) {
       final range = args['range'];
-      final left = range is Map ? (range['start_beat'] as num?)?.toDouble() : null;
-      final right = range is Map ? (range['end_beat'] as num?)?.toDouble() : null;
+      final left = range is Map
+          ? (range['start_beat'] as num?)?.toDouble()
+          : null;
+      final right = range is Map
+          ? (range['end_beat'] as num?)?.toDouble()
+          : null;
       final seconds = 60.0 / _tempo;
-      if (range != null && (left == null || right == null || !left.isFinite ||
-          !right.isFinite || left < 0 || right <= left ||
-          (right - left) * seconds > _aiAgentMaxRenderSeconds + .000001)) {
-        throw const AiAgentQueryException('Row analysis needs a window of at most 30 seconds.');
+      if (range != null &&
+          (left == null ||
+              right == null ||
+              !left.isFinite ||
+              !right.isFinite ||
+              left < 0 ||
+              right <= left ||
+              (right - left) * seconds > _aiAgentMaxRenderSeconds + .000001)) {
+        throw const AiAgentQueryException(
+          'Row analysis needs a window of at most 30 seconds.',
+        );
       }
-      return _measureAiAgentRows(answer, args['row_ids'], window:
-          left != null && right != null ? (start: left * seconds, end: right * seconds) : null);
+      return _measureAiAgentRows(
+        answer,
+        args['row_ids'],
+        window: left != null && right != null
+            ? (start: left * seconds, end: right * seconds)
+            : null,
+      );
     }
     return answer;
   }
@@ -87245,6 +87533,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _aiAgentRowRenderRevision = null;
     _aiAgentRowRenders.clear();
   }
+
   String? _aiAgentRowRenderRevision;
   final _aiAgentRowRenders = <String, Map<String, dynamic>>{};
 
@@ -87310,23 +87599,42 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _aiAgentRowRenders.clear();
     }
     final clipIds = clips.map((clip) => clip.engineClipId).toSet();
-    final start = window?.start ?? clips.map((clip) => math.max(0.0, clip.offset)).reduce(math.min);
-    final end = window?.end ?? clips
-        .map((clip) => clip.offset + _clipTimelineDurationSec(clip))
-        .reduce(math.max);
+    final start =
+        window?.start ??
+        clips.map((clip) => math.max(0.0, clip.offset)).reduce(math.min);
+    final end =
+        window?.end ??
+        clips
+            .map((clip) => clip.offset + _clipTimelineDurationSec(clip))
+            .reduce(math.max);
     final stop = math.min(end, start + _aiAgentMaxRenderSeconds);
     final scope = _aiMidiPreviewScope();
-    final snapshot = _buildNativeExportClipSnapshotJson(audibleClipIds: clipIds);
+    final snapshot = _buildNativeExportClipSnapshotJson(
+      audibleClipIds: clipIds,
+    );
     String routingIdentity() => aiRenderFingerprint(_aiRenderRoutingState());
     final routing = routingIdentity();
-    bool isCurrent() => mounted && _freshAiV3StateFingerprint() == revision &&
+    bool isCurrent() =>
+        mounted &&
+        _freshAiV3StateFingerprint() == revision &&
         scope == _aiMidiPreviewScope() &&
-        snapshot == _buildNativeExportClipSnapshotJson(audibleClipIds: clipIds) &&
+        snapshot ==
+            _buildNativeExportClipSnapshotJson(audibleClipIds: clipIds) &&
         routing == routingIdentity();
     Future<String?> identity() async {
       try {
         final files = await _aiRenderAudioFiles(snapshot);
-        return isCurrent() ? aiRenderFingerprint([scope, rowId, start, stop, snapshot, routing, files]) : null;
+        return isCurrent()
+            ? aiRenderFingerprint([
+                scope,
+                rowId,
+                start,
+                stop,
+                snapshot,
+                routing,
+                files,
+              ])
+            : null;
       } on FileSystemException {
         return null;
       }
@@ -87356,10 +87664,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final revision = _freshAiV3StateFingerprint();
     final targetIds = switch (target['scope']) {
       'row' => <int>{target['row_id'] as int},
-      'group' => project.trackGroups
-          .where((group) => group.id == target['group_id'])
-          .expand((group) => group.rowIds)
-          .toSet(),
+      'group' =>
+        project.trackGroups
+            .where((group) => group.id == target['group_id'])
+            .expand((group) => group.rowIds)
+            .toSet(),
       _ => project.rows.map((row) => row.rowId).toSet(),
     };
     final rows = <RowState>[];
@@ -87374,10 +87683,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         rows.add(RowState.withNativeMixSignal(row, available: false));
         continue;
       }
-      final clips = _audioTracks.where((clip) =>
-        clip.rowId == row.rowId && clip.engineClipId >= 0 &&
-        (clip.isMidi ? clip.instrumentId.isNotEmpty && clip.midiNotes.isNotEmpty : clip.file.existsSync()),
-      ).toList(growable: false);
+      final clips = _audioTracks
+          .where(
+            (clip) =>
+                clip.rowId == row.rowId &&
+                clip.engineClipId >= 0 &&
+                (clip.isMidi
+                    ? clip.instrumentId.isNotEmpty && clip.midiNotes.isNotEmpty
+                    : clip.file.existsSync()),
+          )
+          .toList(growable: false);
       if (row.hasAudio &&
           row.approxRms >= .001 &&
           clips.isNotEmpty &&
@@ -87393,22 +87708,28 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : await _aiAgentRowRender(row.rowId, clips);
       final rms = rendered?['pcm_rms'];
       final peak = rendered?['sample_peak_dbfs'];
-      if (rms is! num || !rms.isFinite || rms < .001 || peak is! num || !peak.isFinite) {
+      if (rms is! num ||
+          !rms.isFinite ||
+          rms < .001 ||
+          peak is! num ||
+          !peak.isFinite) {
         rows.add(RowState.withNativeMixSignal(row, available: false));
         continue;
       }
       final gain = math.pow(10, rowGainUiToDb(row.gain0to3) / 20).toDouble();
-      rows.add(RowState.withNativeMixSignal(
-        row,
-        available: true,
-        rms: (rms / gain).clamp(0.0, 1.0).toDouble(),
-        crest: math.pow(10, peak / 20).toDouble() / rms,
-        stats: {
-          for (final entry in rendered!.entries)
-            if (entry.value is num && (entry.value as num).isFinite)
-              entry.key: (entry.value as num).toDouble(),
-        },
-      ));
+      rows.add(
+        RowState.withNativeMixSignal(
+          row,
+          available: true,
+          rms: (rms / gain).clamp(0.0, 1.0).toDouble(),
+          crest: math.pow(10, peak / 20).toDouble() / rms,
+          stats: {
+            for (final entry in rendered!.entries)
+              if (entry.value is num && (entry.value as num).isFinite)
+                entry.key: (entry.value as num).toDouble(),
+          },
+        ),
+      );
     }
     if (revision != _freshAiV3StateFingerprint()) {
       throw StateError('stale_state');
@@ -87436,10 +87757,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       String candidate,
       String snapshot,
       List<MidiNote>? notes,
-    })? midiTrial,
+    })?
+    midiTrial,
   }) async {
     if (audibleEngineClipIds?.isEmpty == true ||
-        !startSec.isFinite || !endSec.isFinite || endSec <= startSec) {
+        !startSec.isFinite ||
+        !endSec.isFinite ||
+        endSec <= startSec) {
       return null;
     }
     final revision = _freshAiV3StateFingerprint();
@@ -87454,38 +87778,63 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final localMeter = AiAgentWaveformEvaluator.enabled(gateway);
     final flowId = _activeChatFlowId;
     Directory? directory;
+    Timer? renderWatcher;
+    final session = _aiAgentSession;
+    final renderBudget = midiTrial == null
+        ? null
+        : AiAgentRenderBudget(
+            const Duration(seconds: 30),
+            () =>
+                !mounted ||
+                _activeChatFlowId != flowId ||
+                session?.queryActive != true ||
+                _isPlaying ||
+                _isRecording,
+          );
     try {
       directory = await AiAgentWaveformEvaluator.createRenderDirectory(
         widget.evaluationController?.waveformTemporaryDirectory ??
             await getTemporaryDirectory(),
       );
       final output = File(p.join(directory.path, 'render.wav'));
-      final snapshot = midiTrial?.snapshot ?? renderSnapshot ??
-          _buildNativeExportClipSnapshotJson(audibleClipIds: audibleEngineClipIds);
+      if (renderBudget?.stopped == true) return null;
+      renderWatcher = renderBudget?.watchNative(output);
+      final snapshot =
+          midiTrial?.snapshot ??
+          renderSnapshot ??
+          _buildNativeExportClipSnapshotJson(
+            audibleClipIds: audibleEngineClipIds,
+          );
       final rendered = await JuceAudioEngine.exportMix(
         output.path,
         format: 'wav',
         sampleRate: sampleRate,
         wavBitDepth: 16,
         wavDithering: false,
-        clipSnapshotJson: localMeter ? snapshot : aiAgentWindowClipSnapshot(
-          snapshot,
-          startSec: startSec,
-          endSec: endSec,
-        ),
+        clipSnapshotJson: localMeter
+            ? snapshot
+            : aiAgentWindowClipSnapshot(
+                snapshot,
+                startSec: startSec,
+                endSec: endSec,
+              ),
         audibleClipIds: audibleEngineClipIds?.toList(growable: false),
         bypassMasterProcessing: !master,
         preserveRealtimePlayback: true,
         timelineStartSeconds: startSec,
         analysisDurationSeconds: localMeter ? duration : null,
         analysisWithProjectHistory: midiTrial != null,
+        renderBudgetMs: renderBudget?.remaining.inMilliseconds,
         // The existing isolated route captures supported processors without
         // touching the live graph. A MIDI trial passes the unchanged row gain.
         isolatedRowGainId: midiTrial?.rowId ?? trialRowId,
-        isolatedRowGainUi: midiTrial?.gainUi ??
+        isolatedRowGainUi:
+            midiTrial?.gainUi ??
             (trialGainDb == null ? null : rowGainDbToUi(trialGainDb)),
       );
-      if (rendered != output.path ||
+      renderWatcher?.cancel();
+      if (renderBudget?.stopped == true ||
+          rendered != output.path ||
           !await output.exists() ||
           await output.length() <= 44) {
         return null;
@@ -87494,7 +87843,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         output.path,
         trimEndMs: duration * 1000.0,
       );
-      final pcm = await aiAgentMeasurePcmWave(output, durationSeconds: duration);
+      final pcm = await aiAgentMeasurePcmWave(
+        output,
+        durationSeconds: duration,
+      );
       final measured = aiAgentVerifiedRenderAnalysis(
         raw,
         pcm,
@@ -87509,6 +87861,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         endBeat: range[1],
         durationSeconds: duration,
         sampleRate: sampleRate,
+        budget: renderBudget,
         configuration: midiTrial != null
             ? 'juce_isolated_midi_pcm16_v2'
             : trialRowId != null
@@ -87518,42 +87871,67 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             : 'juce_solo_pre_master_pcm16_v1',
       );
       if (!mounted || revision != _freshAiV3StateFingerprint()) {
-        throw const AiAgentQueryException('The project changed while rendering.');
+        throw const AiAgentQueryException(
+          'The project changed while rendering.',
+        );
       }
       if (midiTrial != null && waveform != null) {
         final current = await _captureAiMidiRenderState(
-          midiTrial.clipId, range[0], range[1], notes: midiTrial.notes,
+          midiTrial.clipId,
+          range[0],
+          range[1],
+          notes: midiTrial.notes,
         );
         if (current.source != midiTrial.source ||
             current.candidate != midiTrial.candidate) {
           _invalidateAiMidiRenderFacts();
-          throw const AiAgentQueryException('The render inputs changed.', code: 'stale_state');
+          throw const AiAgentQueryException(
+            'The render inputs changed.',
+            code: 'stale_state',
+          );
         }
         waveform['source_fingerprint'] = midiTrial.source;
         waveform['render_fingerprint'] = midiTrial.candidate;
         final run = midiTrial.previewRun;
         if (run != null) {
           if (!mounted || flowId == null || flowId != _activeChatFlowId) {
-            throw const AiAgentQueryException('The request is no longer active.');
+            throw const AiAgentQueryException(
+              'The request is no longer active.',
+            );
           }
           final scope = _aiMidiPreviewScope();
           final item = await _aiMidiPreviews.retain(
-            output, await getTemporaryDirectory(),
-            run: run, scope: scope, source: midiTrial.source,
-            fingerprint: midiTrial.candidate, sha: waveform['sha256'] as String,
+            output,
+            await getTemporaryDirectory(),
+            run: run,
+            scope: scope,
+            source: midiTrial.source,
+            fingerprint: midiTrial.candidate,
+            sha: waveform['sha256'] as String,
           );
-          if (item == null || !mounted || flowId != _activeChatFlowId ||
+          if (item == null ||
+              !mounted ||
+              flowId != _activeChatFlowId ||
               scope != _aiMidiPreviewScope()) {
             if (item != null) _aiMidiPreviews.discard(item.ref);
-            throw const AiAgentQueryException('The audition could not be retained.');
+            throw const AiAgentQueryException(
+              'The audition could not be retained.',
+            );
           }
           waveform['preview_ref'] = item.ref;
-          waveform['preview_expires_at_ms'] = item.expiration.millisecondsSinceEpoch;
+          waveform['preview_expires_at_ms'] =
+              item.expiration.millisecondsSinceEpoch;
         }
-        await widget.evaluationController?.onIsolatedMidiRender?.call(output, waveform);
+        await widget.evaluationController?.onIsolatedMidiRender?.call(
+          output,
+          waveform,
+        );
       }
       if (waveform != null) {
-        await widget.evaluationController?.onWaveformCapture?.call(output, waveform);
+        await widget.evaluationController?.onWaveformCapture?.call(
+          output,
+          waveform,
+        );
       }
       return {
         ...measured,
@@ -87575,11 +87953,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       rethrow;
     } catch (error, stackTrace) {
       debugPrint('AI $label render fell back to an estimate: $error');
-      unawaited(CrashReportingService.instance.captureException(
-        error, stackTrace: stackTrace,
-      ));
+      unawaited(
+        CrashReportingService.instance.captureException(
+          error,
+          stackTrace: stackTrace,
+        ),
+      );
       return null;
     } finally {
+      renderWatcher?.cancel();
       if (directory != null) {
         try {
           await directory.delete(recursive: true);
@@ -87598,12 +87980,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ? 4.0
         : _timeSignatureNumerator * 4.0 / _timeSignatureDenominator;
     final range = args['range'];
-    final left = range is Map ? (range['start_beat'] as num?)?.toDouble() : null;
+    final left = range is Map
+        ? (range['start_beat'] as num?)?.toDouble()
+        : null;
     final right = range is Map ? (range['end_beat'] as num?)?.toDouble() : null;
     final start = math.max(0.0, left ?? 0.0);
     final end = right ?? start + beatsPerBar * 8.0;
     final startSec = start * 60.0 / tempo;
-    final endSec = math.min(end * 60.0 / tempo, startSec + _aiAgentMaxRenderSeconds);
+    final endSec = math.min(
+      end * 60.0 / tempo,
+      startSec + _aiAgentMaxRenderSeconds,
+    );
     final measured = await _renderAndMeasureAiAgent(
       startSec: startSec,
       endSec: endSec,
@@ -87621,8 +88008,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return {'discarded': true};
     }
     final revision = args['expected_state_digest'];
-    final readOnly = args['verification'] == true && args['notes'] == null &&
-        args['retain_preview'] != true && args['operation'] != 'check';
+    final readOnly =
+        args['verification'] == true &&
+        args['notes'] == null &&
+        args['retain_preview'] != true &&
+        args['operation'] != 'check';
     bool canCompare() =>
         AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()) &&
         _liveMidiEventPlaybackSupported &&
@@ -87632,39 +88022,63 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_recordStartVisualPending &&
         revision == _freshAiV3StateFingerprint();
     if (!canCompare()) {
-      throw const AiAgentQueryException('Isolated MIDI comparison is unavailable for this project state.');
+      throw const AiAgentQueryException(
+        'Isolated MIDI comparison is unavailable for this project state.',
+      );
     }
     final clipId = args['clip_id'];
     final start = args['start_beat'] ?? 0;
     final end = args['end_beat'];
     final index = clipId is String ? _clipIndexForPersistentId(clipId) : -1;
-    if (index < 0 || start is! num || end is! num || !start.isFinite ||
-        !end.isFinite || start < 0 || end <= start || _tempo <= 0 ||
-        end * 60 / _tempo > 25.9) {
-      throw const AiAgentQueryException('MIDI comparisons need the editable range and release tail within the first 25.9 seconds of the project.');
+    if (index < 0 ||
+        start is! num ||
+        end is! num ||
+        !start.isFinite ||
+        !end.isFinite ||
+        start < 0 ||
+        end <= start ||
+        _tempo <= 0 ||
+        end * 60 / _tempo > 56.9 ||
+        (end - start) * 60 / _tempo > 25.9) {
+      throw const AiAgentQueryException(
+        'MIDI comparisons need a short audition window and a release tail within the first 56.9 seconds.',
+      );
     }
     final clip = _audioTracks[index];
     final rowIndex = _rowIndexForId(clip.rowId);
     final clipStart = clip.offset * _tempo / 60;
     final clipLength = _clipTimelineDurationSec(clip) * _tempo / 60;
-    if (!clip.isMidi || clip.offset < 0 || start >= clipStart + clipLength ||
+    if (!clip.isMidi ||
+        clip.offset < 0 ||
+        start >= clipStart + clipLength ||
         end <= clipStart ||
-        clip.trimStart != Duration.zero || clip.isReversed ||
+        clip.trimStart != Duration.zero ||
+        clip.isReversed ||
         _effectiveClipPitchSemitones(clip) != 0 ||
         (_resolvedClipSourceTempoBpm(clip) - _tempo).abs() > .01 ||
         clip.instrumentId != 'sfz.vsco.upright_piano' ||
-        !_isValidRowIndex(rowIndex) || _rowMuted[rowIndex] ||
-        clip.midiNotes.isEmpty || clip.midiNotes.length > 128 ||
-        _audioTracks.any((item) => item.engineClipId < 0 ||
-            (item.isMidi && !_supportsDeterministicMidiInstrument(item)))) {
-      throw const AiAgentQueryException('Isolated MIDI comparison supports default Upright Piano, with default Mixroom Acoustic Drum Kit or Soft Pad references and native Gain or EQ 3-Band. The target must have untransformed timing and pitch. Chord voicing requires simultaneous, non-overlapping triads.', code: 'unsupported_midi_profile');
+        !_isValidRowIndex(rowIndex) ||
+        _rowMuted[rowIndex] ||
+        clip.midiNotes.isEmpty ||
+        clip.midiNotes.length > 128 ||
+        _audioTracks.any(
+          (item) =>
+              item.engineClipId < 0 ||
+              (item.isMidi && !_supportsDeterministicMidiInstrument(item)),
+        )) {
+      throw const AiAgentQueryException(
+        'Isolated MIDI comparison supports default Upright Piano, with default Mixroom Acoustic Drum Kit or Soft Pad references and native Gain or EQ 3-Band. The target must have untransformed timing and pitch. Chord voicing requires simultaneous, non-overlapping triads.',
+        code: 'unsupported_midi_profile',
+      );
     }
 
     List<MidiNote>? notes;
     final payload = args['notes'];
     if (payload != null) {
       if (payload is! List || payload.length != clip.midiNotes.length) {
-        throw const AiAgentQueryException('The isolated candidate must preserve the full phrase.');
+        throw const AiAgentQueryException(
+          'The isolated candidate must preserve the full phrase.',
+        );
       }
       notes = <MidiNote>[];
       for (final item in payload) {
@@ -87672,40 +88086,70 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final start = item is Map ? item['start_beat'] : null;
         final length = item is Map ? item['length_beats'] : null;
         final velocity = item is Map ? item['velocity'] : null;
-        if (pitch is! int || pitch < 0 || pitch > 127 ||
-            start is! num || !start.isFinite || start < 0 ||
-            length is! num || !length.isFinite || length < .0625 ||
+        if (pitch is! int ||
+            pitch < 0 ||
+            pitch > 127 ||
+            start is! num ||
+            !start.isFinite ||
+            start < 0 ||
+            length is! num ||
+            !length.isFinite ||
+            length < .0625 ||
             start + length > clipLength + .000001 ||
-            velocity is! num || !velocity.isFinite || velocity < 0 || velocity > 1) {
-          throw const AiAgentQueryException('The isolated MIDI candidate contains an invalid note.');
+            velocity is! num ||
+            !velocity.isFinite ||
+            velocity < 0 ||
+            velocity > 1) {
+          throw const AiAgentQueryException(
+            'The isolated MIDI candidate contains an invalid note.',
+          );
         }
-        notes.add(MidiNote(
-          id: 'trial_${notes.length}',
-          pitch: pitch,
-          startBeat: start.toDouble(),
-          lengthBeats: length.toDouble(),
-          velocity: velocity.toDouble(),
-        ));
+        notes.add(
+          MidiNote(
+            id: 'trial_${notes.length}',
+            pitch: pitch,
+            startBeat: start.toDouble(),
+            lengthBeats: length.toDouble(),
+            velocity: velocity.toDouble(),
+          ),
+        );
       }
       final pitches = await _playableMidiPitchesForInstrument(
         clip.instrumentId,
         clip.instrumentParams,
       );
       if (notes.any((note) => !pitches.contains(note.pitch))) {
-        throw const AiAgentQueryException('The candidate contains a pitch outside the instrument range.');
+        throw const AiAgentQueryException(
+          'The candidate contains a pitch outside the instrument range.',
+        );
       }
     }
     if (!mounted || !canCompare()) {
-      throw const AiAgentQueryException('The project changed before the isolated MIDI render.');
+      throw const AiAgentQueryException(
+        'The project changed before the isolated MIDI render.',
+      );
     }
-    final capture = await _captureAiMidiRenderState(clipId as String, start.toDouble(), end.toDouble(), notes: notes);
-    if (!mounted || !canCompare() ||
-        (args['source_fingerprint'] != null && args['source_fingerprint'] != capture.source)) {
+    final capture = await _captureAiMidiRenderState(
+      clipId as String,
+      start.toDouble(),
+      end.toDouble(),
+      notes: notes,
+    );
+    if (!mounted ||
+        !canCompare() ||
+        (args['source_fingerprint'] != null &&
+            args['source_fingerprint'] != capture.source)) {
       _invalidateAiMidiRenderFacts();
-      throw const AiAgentQueryException('The render inputs changed.', code: 'stale_state');
+      throw const AiAgentQueryException(
+        'The render inputs changed.',
+        code: 'stale_state',
+      );
     }
     if (args['operation'] == 'check') {
-      return {'source_fingerprint': capture.source, 'render_fingerprint': capture.candidate};
+      return {
+        'source_fingerprint': capture.source,
+        'render_fingerprint': capture.candidate,
+      };
     }
     final measured = await _renderAndMeasureAiAgent(
       startSec: start * 60 / _tempo,
@@ -87713,7 +88157,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       label: 'midi_trial',
       midiTrial: (
         clipId: clipId,
-        previewRun: args['retain_preview'] == true && run is String ? run : null,
+        previewRun: args['retain_preview'] == true && run is String
+            ? run
+            : null,
         startBeat: start.toDouble(),
         endBeat: end.toDouble(),
         rowId: clip.rowId,
@@ -87725,35 +88171,44 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       ),
     );
     if (!mounted || !canCompare() || measured?['waveform'] == null) {
-      throw const AiAgentQueryException('The editor could not verify a complete isolated MIDI render.');
+      throw const AiAgentQueryException(
+        'The editor could not verify a complete isolated MIDI render.',
+      );
     }
     return {'analysis': measured};
   }
 
   bool _supportsDeterministicMidiInstrument(AudioTrack clip) {
     if (!const {
-      'sfz.vsco.upright_piano',
-      'sfz.virtuosity.mixroom_drum_kit',
-      'mixroom.soft_pad',
-    }
-        .contains(clip.instrumentId) || clip.hostedInstrumentStateBase64.isNotEmpty) {
+          'sfz.vsco.upright_piano',
+          'sfz.virtuosity.mixroom_drum_kit',
+          'mixroom.soft_pad',
+        }.contains(clip.instrumentId) ||
+        clip.hostedInstrumentStateBase64.isNotEmpty) {
       return false;
     }
     final spec = _findInstrumentSpecById(clip.instrumentId);
-    return spec != null && (clip.instrumentParams.isEmpty ||
-        mapEquals(clip.instrumentParams, _instrumentParamsFromSpec(spec)));
+    return spec != null &&
+        (clip.instrumentParams.isEmpty ||
+            mapEquals(clip.instrumentParams, _instrumentParamsFromSpec(spec)));
   }
 
   Future<Map<String, dynamic>> _measureAiAgentPeakTrial(
     Map<String, dynamic> args,
   ) async {
     if (!AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()) ||
-        !_canMutateProject || _isPlaying || _isRecording) {
-      throw const AiAgentQueryException('Isolated peak comparison is unavailable for this project state.');
+        !_canMutateProject ||
+        _isPlaying ||
+        _isRecording) {
+      throw const AiAgentQueryException(
+        'Isolated peak comparison is unavailable for this project state.',
+      );
     }
     final revision = args['expected_state_digest'];
     if (revision != _freshAiV3StateFingerprint()) {
-      throw const AiAgentQueryException('The project changed before the isolated render.');
+      throw const AiAgentQueryException(
+        'The project changed before the isolated render.',
+      );
     }
     final rowId = args['row_id'];
     final gain = args['gain_db'];
@@ -87762,16 +88217,29 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final row = rowId is int
         ? List<int>.generate(_rowGain.length, _rowIdAt).indexOf(rowId)
         : -1;
-    if (row < 0 || row >= _rowGain.length ||
-        gain is! num || !gain.isFinite || gain < -60 || gain > 6 ||
-        left is! num || left != 0 ||
-        right is! num || !right.isFinite || right <= left) {
-      throw const AiAgentQueryException('The isolated request has an invalid row, level or range.');
+    if (row < 0 ||
+        row >= _rowGain.length ||
+        gain is! num ||
+        !gain.isFinite ||
+        gain < -60 ||
+        gain > 6 ||
+        left is! num ||
+        left != 0 ||
+        right is! num ||
+        !right.isFinite ||
+        right <= left) {
+      throw const AiAgentQueryException(
+        'The isolated request has an invalid row, level or range.',
+      );
     }
     final delta = rowGainUiToDb(_rowGain[row]) - gain;
-    if (delta < -.015 || delta > 1.015 || _tempo <= 0 ||
+    if (delta < -.015 ||
+        delta > 1.015 ||
+        _tempo <= 0 ||
         (right - left) * 60 / _tempo > _aiAgentMaxRenderSeconds) {
-      throw const AiAgentQueryException('The isolated fader or window exceeds the comparison limits.');
+      throw const AiAgentQueryException(
+        'The isolated fader or window exceeds the comparison limits.',
+      );
     }
     final measured = await _renderAndMeasureAiAgent(
       startSec: left * 60.0 / _tempo,
@@ -87780,9 +88248,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       trialRowId: rowId as int,
       trialGainDb: gain.toDouble(),
     );
-    if (!_canMutateProject || _isPlaying || _isRecording ||
-        revision != _freshAiV3StateFingerprint() || measured?['waveform'] == null) {
-      throw const AiAgentQueryException('The editor could not verify a complete isolated render.');
+    if (!_canMutateProject ||
+        _isPlaying ||
+        _isRecording ||
+        revision != _freshAiV3StateFingerprint() ||
+        measured?['waveform'] == null) {
+      throw const AiAgentQueryException(
+        'The editor could not verify a complete isolated render.',
+      );
     }
     return {'analysis': measured};
   }
@@ -87802,14 +88275,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _playAiMidiAudition(AiMidiPreview item) async {
     final generation = ++_aiMidiAuditionGeneration;
-    bool current() => mounted && generation == _aiMidiAuditionGeneration &&
-        !_isPlaying && !_isRecording && _aiMidiAudition != null &&
-        _aiMidiPreviews.resolve(item.ref, run: item.run, scope: _aiMidiPreviewScope()) != null;
+    bool current() =>
+        mounted &&
+        generation == _aiMidiAuditionGeneration &&
+        !_isPlaying &&
+        !_isRecording &&
+        _aiMidiAudition != null &&
+        _aiMidiPreviews.resolve(
+              item.ref,
+              run: item.run,
+              scope: _aiMidiPreviewScope(),
+            ) !=
+            null;
     if (!current() || !await item.matchesArtifact() || !current()) return;
     try {
       await _stopSampleAudition();
       if (!current()) return;
-      final player = _aiMidiAuditionPlayer ??= ja.AudioPlayer(handleAudioSessionActivation: false);
+      final player = _aiMidiAuditionPlayer ??= ja.AudioPlayer(
+        handleAudioSessionActivation: false,
+      );
       await player.stop();
       if (!current()) return;
       await player.setFilePath(item.wave.path);
@@ -87855,14 +88339,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (frame['kind'] == 'pick_candidate') {
       for (final option in options) {
         final item = _aiMidiPreviews.resolve(
-          option['preview_ref'], run: run, scope: _aiMidiPreviewScope(),
+          option['preview_ref'],
+          run: run,
+          scope: _aiMidiPreviewScope(),
         );
         if (option['option_id'] == 'confirm') candidate = item;
         if (option['option_id'] == 'cancel') original = item;
       }
-      if (original == null || candidate == null || original.source != candidate.source) {
+      if (original == null ||
+          candidate == null ||
+          original.source != candidate.source) {
         _aiMidiPreviews.discardRun(run);
-        _insertSystemChatText('This MIDI audition expired. Ask for a fresh comparison.');
+        _insertSystemChatText(
+          'This MIDI audition expired. Ask for a fresh comparison.',
+        );
         return const AiAgentUserReply.cancelled();
       }
       _aiMidiAudition = (original, candidate);
@@ -87890,20 +88380,36 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _aiAgentChoice = pending;
     if (mounted) setState(() => _isThinking = false);
     final cutoff = original != null && candidate != null
-        ? (original.expiration.isBefore(candidate.expiration) ? original.expiration : candidate.expiration)
+        ? (original.expiration.isBefore(candidate.expiration)
+              ? original.expiration
+              : candidate.expiration)
         : null;
-    final reply = cutoff == null ? await pending.future : await pending.future.timeout(
-      cutoff.difference(DateTime.now()),
-      onTimeout: () {
-        if (!pending.isCompleted) pending.complete(const AiAgentUserReply.cancelled());
-        if (mounted) _insertSystemChatText('This MIDI audition expired. Ask for a fresh comparison.');
-        return const AiAgentUserReply.cancelled();
-      },
-    );
+    final reply = cutoff == null
+        ? await pending.future
+        : await pending.future.timeout(
+            cutoff.difference(DateTime.now()),
+            onTimeout: () {
+              if (!pending.isCompleted)
+                pending.complete(const AiAgentUserReply.cancelled());
+              if (mounted)
+                _insertSystemChatText(
+                  'This MIDI audition expired. Ask for a fresh comparison.',
+                );
+              return const AiAgentUserReply.cancelled();
+            },
+          );
     if (candidate != null) {
       _clearAiMidiAudition();
-      final valid = !reply.cancelled && reply.text.trim().toLowerCase() == 'apply' &&
-          mounted && _aiMidiPreviews.resolve(candidate.ref, run: run, scope: _aiMidiPreviewScope()) != null;
+      final valid =
+          !reply.cancelled &&
+          reply.text.trim().toLowerCase() == 'apply' &&
+          mounted &&
+          _aiMidiPreviews.resolve(
+                candidate.ref,
+                run: run,
+                scope: _aiMidiPreviewScope(),
+              ) !=
+              null;
       candidate.approved = valid;
       _aiMidiPreviews.discardRun(run, keep: valid ? candidate.ref : null);
     }
@@ -87927,7 +88433,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _showAiAgentStatus(Map<String, dynamic> frame) {
-    final plan = AiAgentTaskPlan.fromFrame(frame['task_plan'], current: _aiAgentTaskPlan);
+    final plan = AiAgentTaskPlan.fromFrame(
+      frame['task_plan'],
+      current: _aiAgentTaskPlan,
+    );
     if (!identical(plan, _aiAgentTaskPlan) && mounted) {
       setState(() => _aiAgentTaskPlan = plan);
     }
@@ -88126,7 +88635,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         errorMessage: 'Editing is unavailable. Nothing was changed.',
       );
     }
-    final masterGain = commands.any((command) => command['name'] == 'project.set_master_gain_db');
+    final masterGain = commands.any(
+      (command) => command['name'] == 'project.set_master_gain_db',
+    );
     late final AiV3Plan plan;
     late final AiV3PreparedBundle bundle;
     try {
@@ -88179,10 +88690,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         errorMessage: error.code,
       );
     }
-    if (masterGain && (bundle.actions.length != 1 || bundle.actions.single.type != 'v3_mix_actions')) {
-      return aiAgentCommandResult(batchId: batchId, ok: false,
-        stateDigest: _freshAiV3StateFingerprint(), rolledBack: true,
-        errorCode: 'prepare_failed', errorMessage: 'The approved master gain could not be prepared.');
+    if (masterGain &&
+        (bundle.actions.length != 1 ||
+            bundle.actions.single.type != 'v3_mix_actions')) {
+      return aiAgentCommandResult(
+        batchId: batchId,
+        ok: false,
+        stateDigest: _freshAiV3StateFingerprint(),
+        rolledBack: true,
+        errorCode: 'prepare_failed',
+        errorMessage: 'The approved master gain could not be prepared.',
+      );
     }
     if (bundle.actions.isEmpty) {
       return aiAgentCommandResult(
@@ -88197,12 +88715,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
     final refinement = frame['midi_refinement'];
-    if (refinement != null && (bundle.actions.length != 1 ||
-        bundle.actions.single.type != 'midi_compose' ||
-        bundle.actions.single.data['operation'] != 'replace_notes')) {
-      return aiAgentCommandResult(batchId: batchId, ok: false,
-        stateDigest: _freshAiV3StateFingerprint(), rolledBack: true,
-        errorCode: 'stale_state', errorMessage: 'The approved MIDI edit could not be prepared.');
+    if (refinement != null &&
+        (bundle.actions.length != 1 ||
+            bundle.actions.single.type != 'midi_compose' ||
+            bundle.actions.single.data['operation'] != 'replace_notes')) {
+      return aiAgentCommandResult(
+        batchId: batchId,
+        ok: false,
+        stateDigest: _freshAiV3StateFingerprint(),
+        rolledBack: true,
+        errorCode: 'stale_state',
+        errorMessage: 'The approved MIDI edit could not be prepared.',
+      );
     }
     var staleRefinement = false;
     AiMidiPreview? approvedArtifact;
@@ -88223,8 +88747,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final args = (command['args'] as Map).cast<String, dynamic>();
         final run = frame['run_id']?.toString() ?? '';
         final ref = refinement['preview_ref'];
-        final artifact = _aiMidiPreviews.resolve(ref, run: run, scope: _aiMidiPreviewScope());
-        if (artifact == null || !artifact.approved ||
+        final artifact = _aiMidiPreviews.resolve(
+          ref,
+          run: run,
+          scope: _aiMidiPreviewScope(),
+        );
+        if (artifact == null ||
+            !artifact.approved ||
             artifact.source != refinement['source_fingerprint'] ||
             artifact.fingerprint != refinement['candidate_fingerprint']) {
           throw const AiAgentQueryException('The approved audition expired.');
@@ -88241,7 +88770,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (checked['source_fingerprint'] == artifact.source &&
             checked['render_fingerprint'] == artifact.fingerprint &&
             await artifact.matchesArtifact()) {
-          final pause = widget.evaluationController?.duringMidiApprovalValidation;
+          final pause =
+              widget.evaluationController?.duringMidiApprovalValidation;
           if (pause != null) await pause();
           approvedArtifact = artifact;
           return;
@@ -88254,16 +88784,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     void requireActiveRefinement() {
       final artifact = approvedArtifact;
-      if (!mounted || artifact == null || !artifact.approved ||
-          approvalFlow == null || approvalFlow != _activeChatFlowId ||
-          !_canMutateProject || expected != _freshAiV3StateFingerprint() ||
+      if (!mounted ||
+          artifact == null ||
+          !artifact.approved ||
+          approvalFlow == null ||
+          approvalFlow != _activeChatFlowId ||
+          !_canMutateProject ||
+          expected != _freshAiV3StateFingerprint() ||
           checkedRouting != aiRenderFingerprint(_aiRenderRoutingState()) ||
-          !identical(artifact, _aiMidiPreviews.resolve(
-            artifact.ref, run: artifact.run, scope: _aiMidiPreviewScope(),
-          ))) {
+          !identical(
+            artifact,
+            _aiMidiPreviews.resolve(
+              artifact.ref,
+              run: artifact.run,
+              scope: _aiMidiPreviewScope(),
+            ),
+          )) {
         rejectRefinement();
       }
     }
+
     _setV3ExecutionInProgress(true);
     Map<String, dynamic>? report;
     try {
@@ -88280,15 +88820,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         chatFlowId: _activeChatFlowId,
         announce: false,
         nativeAgentMix: true,
-        checkMasterCandidate: !masterGain ? null : () async {
-          if (!await _checkVerifiedMasterGainCandidate(commands, digest, expected)) {
-            staleRefinement = true;
-            throw StateError('stale_state');
-          }
-        },
-        midiApproval: refinement == null ? null : (
-          prepare: checkRefinement, requireActive: requireActiveRefinement,
-        ),
+        checkMasterCandidate: !masterGain
+            ? null
+            : () async {
+                if (!await _checkVerifiedMasterGainCandidate(
+                  commands,
+                  digest,
+                  expected,
+                )) {
+                  staleRefinement = true;
+                  throw StateError('stale_state');
+                }
+              },
+        midiApproval: refinement == null
+            ? null
+            : (
+                prepare: checkRefinement,
+                requireActive: requireActiveRefinement,
+              ),
       );
     } finally {
       _setV3ExecutionInProgress(false);
@@ -88298,14 +88847,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (staleRefinement && report?['status'] != 'failed_rollback_incomplete') {
       return aiAgentCommandResult(
-        batchId: batchId, ok: false,
-        stateDigest: _freshAiV3StateFingerprint(), rolledBack: true,
+        batchId: batchId,
+        ok: false,
+        stateDigest: _freshAiV3StateFingerprint(),
+        rolledBack: true,
         errorCode: 'stale_state',
         errorMessage: 'The approved comparison or render inputs changed. Nothing was applied.',
       );
     }
     final succeeded = report?['status'] == 'succeeded';
-    final uncertain = report == null ||
+    final uncertain =
+        report == null ||
         report['status'] == 'failed_rollback_incomplete' ||
         report['rollback'] == 'incomplete' ||
         report['artifact_cleanup'] == 'incomplete';
@@ -90309,16 +90861,42 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_dictation?.busy == true) return;
     if (!_allowProjectMutation()) return;
     final text = _chatTextController.text.trim();
-    final midiReference = _midiReferenceDraft;
+    final references = _midiReferenceDraft;
+    if (text.isNotEmpty && references.isNotEmpty) {
+      if (!_midiReferenceDraftIsCurrent(references)) {
+        _showSmallNotice(
+          'An attached MIDI reference changed or expired. Remove it before sending.',
+        );
+        return;
+      }
+      if (_isThinking || _aiAgentTurnRunning || _aiAgentChoice != null) {
+        _showSmallNotice(
+          'Finish the active request before sending these references.',
+        );
+        return;
+      }
+      if (await _submitAiAgentPrompt(
+            text,
+            references: references,
+            midiReference: true,
+          ) &&
+          mounted &&
+          identical(_midiReferenceDraft, references)) {
+        if (_chatTextController.text.trim() == text)
+          _chatTextController.clear();
+        _removeMidiReferenceDraft();
+      }
+      return;
+    }
     if (text.isNotEmpty &&
         _aiAgentTurnRunning &&
         (_aiAgentChoice == null || _aiAgentChoice!.isCompleted)) {
       _chatTextController.clear();
-      if (!midiReference && (await _aiAgentSession?.steer(text) ?? false)) {
+      if (await _aiAgentSession?.steer(text) ?? false) {
         _insertUserChatText(text);
         return;
       }
-      _queueAiAgentFollowUp(text, midiReference: midiReference);
+      _queueAiAgentFollowUp(text);
       unawaited(_sendAiAgentFollowUps());
       return;
     }
@@ -90337,7 +90915,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
     }
     _chatFocusNode.unfocus();
-    await _submitChatPrompt(text, midiReference: midiReference);
+    await _submitChatPrompt(text);
   }
 
   Future<void> _openLocalComments(Map<String, dynamic> project) async {
@@ -91475,7 +92053,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
     final dictating = _dictation?.busy == true;
-    final chatBarExpanded = _chatExpanded && (_chatInputActive || _isThinking || dictating);
+    final chatBarExpanded =
+        _chatExpanded && (_chatInputActive || _isThinking || dictating);
     Widget chatBar = _ChatBar(
       // Wrappers below (banner, halo, read-only, floating overlay) come and
       // go while typing; the key keeps the same text field and its keyboard.
@@ -91507,6 +92086,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       recording: _dictation?.phase == DictationPhase.recording,
       sendsFollowUps: LlmConfig.aiAgentEnabled && _aiAgentTurnRunning,
     );
+    if (_midiReferenceDraft.isNotEmpty) {
+      chatBar = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            type: MaterialType.transparency,
+            child: InputChip(
+              label: Text(
+                _midiReferenceDraft.length == 1
+                    ? '1 MIDI reference'
+                    : '${_midiReferenceDraft.length} MIDI references',
+              ),
+              onDeleted: _isThinking ? null : _removeMidiReferenceDraft,
+            ),
+          ),
+          chatBar,
+        ],
+      );
+    }
     if (_aiChatConnection.offline || _aiChatConnection.restored) {
       chatBar = Stack(
         clipBehavior: Clip.none,
@@ -93556,10 +94154,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       TrimClipAction(
         tracks: _audioTracks,
         originalIndex: index,
-        oldTrimStart: clipTrimFromMilliseconds(oldTrimStartMs, isMidi: clip.isMidi),
+        oldTrimStart: clipTrimFromMilliseconds(
+          oldTrimStartMs,
+          isMidi: clip.isMidi,
+        ),
         oldTrimEnd: clipTrimFromMilliseconds(oldTrimEndMs, isMidi: clip.isMidi),
         oldOffset: oldOffsetMs / 1000.0,
-        newTrimStart: clipTrimFromMilliseconds(newTrimStartMs, isMidi: clip.isMidi),
+        newTrimStart: clipTrimFromMilliseconds(
+          newTrimStartMs,
+          isMidi: clip.isMidi,
+        ),
         newTrimEnd: clipTrimFromMilliseconds(newTrimEndMs, isMidi: clip.isMidi),
         newOffset: newStartMs != null ? newStartMs / 1000.0 : null,
         onChange: () {
@@ -94507,8 +95111,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (rawSpanMs <= 1.0) return;
     final ratio = ((cutTimeMs - startMs) / timelineDurationMs).clamp(0.0, 1.0);
     final cutTrimMs =
-        clipTrimMilliseconds(clip.trimStart, isMidi: clip.isMidi) + rawSpanMs * ratio;
-    final leftTrimEnd = clipTrimFromMilliseconds(cutTrimMs, isMidi: clip.isMidi);
+        clipTrimMilliseconds(clip.trimStart, isMidi: clip.isMidi) +
+        rawSpanMs * ratio;
+    final leftTrimEnd = clipTrimFromMilliseconds(
+      cutTrimMs,
+      isMidi: clip.isMidi,
+    );
     final minTrimGap = const Duration(milliseconds: 50);
     if ((leftTrimEnd - clip.trimStart) < minTrimGap) return;
     if ((clip.trimEnd - leftTrimEnd) < minTrimGap) return;
@@ -94687,7 +95295,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return notes
         .map(
           (note) => note.copy(
-            newId: 'midi_${DateTime.now().microsecondsSinceEpoch}_${const Uuid().v4()}',
+            newId:
+                'midi_${DateTime.now().microsecondsSinceEpoch}_${const Uuid().v4()}',
           ),
         )
         .toList(growable: false);
@@ -94947,7 +95556,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _pluginUnavailable(clip.instrumentId))
       return false;
 
-
     final pending = _midiClipEngineRefreshChains[clip.engineClipId];
     if (pending != null) {
       try {
@@ -94958,9 +95566,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!clip.isMidi || clip.engineClipId < 0) return false;
 
     if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) {
-      if (_realtimeMidiTimelineClips[clip.engineClipId] != clip.clipId) return false;
+      if (_realtimeMidiTimelineClips[clip.engineClipId] != clip.clipId)
+        return false;
       return await _prepareLiveMidiPreviewRoute() &&
-          mounted && _audioTracks.contains(clip) &&
+          mounted &&
+          _audioTracks.contains(clip) &&
           await _setLiveMidiInputTargetClipIfNeeded(
             clip.engineClipId,
             clearPendingEvents: false,
@@ -95145,8 +95755,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               target.hostedInstrumentStateBase64 = hostedInstrumentStateBase64
                   .trim();
               Future<void> refresh;
-              if (applyingInstrumentChange || ComposerGmPatch.resolve(target.instrumentId) != null ||
-                  _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(target))) {
+              if (applyingInstrumentChange ||
+                  ComposerGmPatch.resolve(target.instrumentId) != null ||
+                  _trackBelongsToTimelineMidiImport(
+                    _midiPerformanceSourceId(target),
+                  )) {
                 refresh = _refreshMidiClipEngineNow(
                   target,
                   failureNotice: applyingInstrumentChange
@@ -98786,51 +99399,47 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                       _createMidiClipInInstrumentLane,
                                                   onStemSeparation:
                                                       _handleStemSeparationForClip,
-                                                  onSelectionChanged:
-                                                      (
-                                                        selectedClipIndices,
-                                                        primaryClipIndex,
-                                                        origin,
-                                                      ) {
-                                                        // Rebuilding the clip list can report the same
-                                                        // selection while a command selects a new row.
-                                                        final primaryChanged =
-                                                            primaryClipIndex !=
-                                                            _timelinePrimarySelectedClipIndex;
-                                                        _timelineSelectedClipIndices =
-                                                            List<int>.from(
-                                                              selectedClipIndices,
-                                                            );
-                                                        _timelinePrimarySelectedClipIndex =
-                                                            primaryClipIndex;
-                                                        if ((primaryChanged ||
-                                                                origin ==
-                                                                    TimelineSelectionChangeOrigin.interaction) &&
-                                                            _isValidClipIndex(primaryClipIndex)) {
-                                                          final clipRow =
-                                                              _audioTracks[primaryClipIndex]
-                                                                  .rowIndex;
-                                                          if (clipRow >= 0 &&
-                                                              clipRow <
-                                                                  _rowCount) {
-                                                            _selectedRow =
-                                                                clipRow;
-                                                          }
-                                                        }
-                                                        _retargetOpenClipInspectorToSelection(
+                                                  onSelectionChanged: (selectedClipIndices, primaryClipIndex, origin) {
+                                                    // Rebuilding the clip list can report the same
+                                                    // selection while a command selects a new row.
+                                                    final primaryChanged =
+                                                        primaryClipIndex !=
+                                                        _timelinePrimarySelectedClipIndex;
+                                                    _timelineSelectedClipIndices =
+                                                        List<int>.from(
+                                                          selectedClipIndices,
+                                                        );
+                                                    _timelinePrimarySelectedClipIndex =
+                                                        primaryClipIndex;
+                                                    if ((primaryChanged ||
+                                                            origin ==
+                                                                TimelineSelectionChangeOrigin
+                                                                    .interaction) &&
+                                                        _isValidClipIndex(
                                                           primaryClipIndex,
-                                                          origin,
-                                                        );
-                                                        _retargetOpenMidiClipEditorToSelection(
-                                                          primaryClipIndex,
-                                                        );
-                                                        _retargetOpenPitchLabEditorToSelection(
-                                                          primaryClipIndex,
-                                                        );
-                                                        unawaited(
-                                                          _syncLiveMidiInputTargetClip(),
-                                                        );
-                                                      },
+                                                        )) {
+                                                      final clipRow =
+                                                          _audioTracks[primaryClipIndex]
+                                                              .rowIndex;
+                                                      if (clipRow >= 0 &&
+                                                          clipRow < _rowCount) {
+                                                        _selectedRow = clipRow;
+                                                      }
+                                                    }
+                                                    _retargetOpenClipInspectorToSelection(
+                                                      primaryClipIndex,
+                                                      origin,
+                                                    );
+                                                    _retargetOpenMidiClipEditorToSelection(
+                                                      primaryClipIndex,
+                                                    );
+                                                    _retargetOpenPitchLabEditorToSelection(
+                                                      primaryClipIndex,
+                                                    );
+                                                    unawaited(
+                                                      _syncLiveMidiInputTargetClip(),
+                                                    );
+                                                  },
                                                   onSnapSettingsChanged:
                                                       (
                                                         magnetEnabled,
@@ -99285,7 +99894,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                                 )
                                                               : null,
                                                           enabled:
-                                                              addMenuActions[index].id !=
+                                                              addMenuActions[index]
+                                                                      .id !=
                                                                   'import_midi' ||
                                                               _canImportMidiFile,
                                                           plainSurface:

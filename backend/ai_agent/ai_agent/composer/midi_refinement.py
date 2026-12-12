@@ -231,7 +231,17 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
                         or reference_instrument.get("kind") not in {"builtin", "sfz"} or _kick_pitches(reference_instrument)
                         or rows.get(reference.get("row_id"), {}).get("musical_role") == "drums"):
                     return refused("unsupported", "register_reference_must_be_another_pitched_track")
-                reference_notes.extend((event.pitch, origin + event.start_beat - start, origin + event.end_beat - start)
+                reference_gain = rows.get(reference.get("row_id"), {}).get("gain_db")
+                target_gain = rows.get(clip.get("row_id"), {}).get("gain_db")
+                # Static fader weights qualify the symbolic objective. They
+                # cannot infer masking, processor gain or perceived loudness.
+                relative_gain = (float(reference_gain - target_gain)
+                                 if isinstance(reference_gain, (int, float)) and isinstance(target_gain, (int, float))
+                                 and isfinite(reference_gain) and isfinite(target_gain) else None)
+                weight = 10 ** (max(-18., min(6., relative_gain)) / 20.) if relative_gain is not None else 1.
+                if relative_gain not in (None, 0.):
+                    references[-1]["reference_minus_target_fader_db"] = relative_gain
+                reference_notes.extend((event.pitch, origin + event.start_beat - start, origin + event.end_beat - start, weight)
                                        for event in events if origin + event.end_beat > start and origin + event.start_beat < start + length)
     except IncompleteSource:
         return refused("unsupported", "incomplete_midi")
@@ -253,10 +263,12 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     requested = request.phrase_range
     edit = (requested.start_beat, requested.end_beat) if requested else (float(start), float(start + length))
     window = (max(0., edit[0] - min(1., bar)), round(edit[1] + .75 * tempo / 60., 6))
-    # Native startup costs up to four seconds plus a partial internal block.
-    if window[1] * 60. / tempo > 25.9 or (window[1] - window[0]) * 60. / tempo < .4:
+    # Only the supported register comparison may render a longer history.
+    # The written audition window remains bounded to the existing audio limit.
+    max_history = 56.9 if request.voicing_goal == "reference_register" else 25.9
+    if window[1] * 60. / tempo > max_history or not .4 <= (window[1] - window[0]) * 60. / tempo <= 25.9:
         return refused("unsupported", "context_and_tail_exceed_native_budget", editable_range=list(edit),
-                       message="MIDI comparisons need the editable range and its release tail within the project's first 25.9 seconds.")
+                       message=f"This comparison needs its release tail within the project's first {max_history} seconds and a short audition window.")
     if await bridge.steering(seen_steering) or (await bridge.snapshot("essential")).get("state_digest") != revision:
         return refused("stale", "project_or_request_changed")
 
@@ -268,6 +280,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
 
     if deadline - monotonic() < 5.:
         return refused("budget_exhausted", "no_time_for_baseline", render_attempts=0)
+    render_started = monotonic()
     try:
         baseline = await render_midi_trial(bridge, request.clip_id, revision, window[1], start=window[0],
                                           retain=True, seconds=min(35., deadline - monotonic()))
@@ -280,13 +293,14 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
                        failure=exc.code if isinstance(exc, BridgeError) else "timeout")
     if any(not baseline.get(key) for key in ("source_fingerprint", "preview_ref", "pcm_sha256", "render_fingerprint")):
         return refused("comparison_unavailable", "baseline_render_unavailable", search=search_evidence("baseline_evidence_missing"))
+    minimum_candidate_seconds = min(35., max(5., (monotonic() - render_started) * 1.3 + 1.))
     winner: tuple[Alternative, dict[str, Any]] | None = None
     search_stop = "alternatives_exhausted"
     for number, proposal in enumerate(proposals, 1):
         if await bridge.steering(seen_steering):
             return refused("stale", "request_steered", render_attempts=1 + len(searches))
         remaining = deadline - monotonic()
-        if remaining < 5.:
+        if remaining < minimum_candidate_seconds:
             search_stop = "time_reserved_for_verification"
             break
         try:

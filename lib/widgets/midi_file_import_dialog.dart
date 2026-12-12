@@ -296,7 +296,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
             ),
             if (canPrepareAiReference)
               TextButton(
-                onPressed: valid && selected.length == 1
+                onPressed: valid && selected.length <= 4
                     ? () => accept(prepareAiReference: true)
                     : null,
                 child: Text(local('Import as AI reference')),
