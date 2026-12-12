@@ -38,6 +38,8 @@ Pod::Spec.new do |s|
     'CLANG_CXX_LIBRARY' => 'libc++',
     'HEADER_SEARCH_PATHS' => '$(inherited) "${PODS_TARGET_SRCROOT}/../ios/Classes" "${PODS_TARGET_SRCROOT}/../android/src/main/cpp" "${PODS_TARGET_SRCROOT}/../android/src/main/cpp/juce/modules" "${PODS_TARGET_SRCROOT}/../android/src/main/cpp/juce/modules/juce_audio_processors/format_types/VST3_SDK"',
     'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_CAMERA=0 JUCE_DONT_DECLARE_PROJECTINFO=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_USE_HARFBUZZ=0 JUCE_STRICT_REFCOUNTEDPOINTER=1',
+    # Keep native rendering representative in macOS debug playback.
+    'GCC_OPTIMIZATION_LEVEL[config=Debug]' => '2',
     'GCC_PREPROCESSOR_DEFINITIONS[config=Debug]' => '$(inherited) MIXROOM_ENABLE_TEST_HOOKS=1'
   }
 end

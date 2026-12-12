@@ -1,5 +1,133 @@
 # General MIDI production implementation
 
+## macOS General MIDI and V4 acceptance
+
+Work began from the development repository's [draft #28](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/28) at `23272402b15a4b5aee3ae7423b845b9cf10798bb`. The previous verified application source was `00d18d81967eced136dd037ee520bcb37adb79b8`. The development repository's main was `392549252c70ff682a75ca72bfeaaf36de916048` when the stack was verified. This increment measures macOS. The earlier platform and upstream records below are historical evidence.
+
+| Review order | Draft | Branch head or verified source |
+| --- | --- | --- |
+| 1 | [#29 Controller correctness](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/29) | `eed43119738137e0a445c31ea27c4336eeb00af2` |
+| 2 | [#30 Editor and WAV exports](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/30) | `a7531b76d4f860d2fa9d1265325fd8e98c242cd5` |
+| 3 | [#31 Verified local SoundFont](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/31) | `72101358b15f83444ab7315698661147648e9c96` |
+| 4 | [#32 Device performance](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/32) | `4268ea784be6f6ed5389b3d602e56fc379e7328c` |
+| 5 | [#33 Project safety and V4](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/33) | Packaged application and guarded V4 editor `ee0551ddeb4cc4b73e0f5ed000dfc53f89b832ca` |
+
+| Priority | Implementation | Verification and disposition |
+| --- | --- | --- |
+| 1. Playback and MIDI export | A [shared channel projection](../../../lib/helpers/midi_performance_channel.dart) orders editable notes and saved controls for both [JUCE schedules](../../../lib/helpers/midi_performance_timeline.dart) and [edited SMF export](../../../lib/helpers/midi_performance_export.dart). CC120 kills active keys. CC123 releases keys while respecting sustain. Exact left-trim state restores the original program for held notes and then the active program for new notes. | Independent Mido readback, nine native codec cases, and the Dart source projection through the actual JUCE renderer passed. The tested reference covers 128 programs, 47 percussion keys, repeated pitch, seek, loop, reset, and the 64/65 sample-voice boundary. Unsupported edited wire representations report the constraint and retain the archive. |
+| 2. macOS editor | MIDI import makes General MIDI opt-in and identifies active playback or the fallback in the piano roll. Audio saves use a typed native extension and a serialized save request. The new [WAV stem writer](../../../lib/screens/audio_editor_midi_files.dart) exports aligned per-row files in one publishable folder. | The macOS native editor fixture exercised audition, pitch edit, BPM, seek and loop, mixer gain/pan/mute/solo, move, fractional trim, split, clip duplication, undo/redo, save/reopen, and native MIDI and WAV rendering. The same product stem writer produced six audible, distinct, equal-length outputs. The private case restored seven lanes and 2,407 notes. See [foreground workflows](#foreground-macos-workflows) for the actions and saves verified through the actual window. |
+| 3. Local bank | The [isolated packaging script](../../../tool/package_macos_midi_test_app.sh) supplies the exact verified reference and notices. The existing provider verifies, installs and lazily shares the bank. | The 39,900,972-byte MuseScore General SF3 0.2.0, SHA-256 `5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3`, and its license and sample notices passed package, signature and asset checks. Two simultaneous destination publishes produced one app and one refusal. An existing empty destination was also refused. A native four-lane acoustic probe played with network access blocked for the application process. The release list is empty. [Provenance and packaging](SOUNDFONT_PROVENANCE.md) |
+| 4. Device performance | The [full editor soak](../../../integration_test/general_midi_foreground_soak.dart) exercises JUCE with normal synths, live GM, EQ, compression, limiting, automation, edits, auditions, repeated seeks and loops. It records actual device deadlines and process measurements. | The final optimized build passed the 30-minute playback gate at 512 frames. Its timed route teardown did not complete. Two foreground reopens and two cold processes independently restored the exact saved project. Optimized native Debug code passed the earlier failing dense 32-lane probe. The measurements and original failures are retained below. |
+| 5. Project recovery | Preserve the existing [revision lock](../../../lib/helpers/project_file_operations.dart), atomic notes and source archive, independently identified compatible copies, and cloud write guard. | The two-process test produced one committed revision and one stale-write rejection through aliased paths. The Mac native fixture verified both the synthetic and private projects. It matched the saved WAV after reopening, played the fallback while the bank was absent, preserved the archive across save, and reproduced the original WAV after restoring the pinned bank. See the [process test](../../../tool/test/run_midi_project_process_fixture.sh) and [native editor fixture](../../../integration_test/midi_file_interchange_macos_test.dart). The local installed older-app check was unavailable. The earlier separate older-source compatibility-copy result remains evidence below. |
+| 6. V4 and Composer | Existing V4 playback, approval, transaction, and receipt paths are retained. The [loopback V4 test](../../../integration_test/ai_agent_native_delivery_test.dart) exercises command delivery, replay, native WAV and undo beside archived GM. | Five native loopback cases passed. Tempo replay committed once, new V4 notes used Basic Synth alongside GM, and an authorized V4 pitch and velocity edit preserved the imported archive and was undoable. The offline 120-second Composer fixture kept 15 clips on their existing instruments and wrote a master, one group stem and five track stems. Its cancellation and destination-ownership assertions passed. The reference shortcut binds read-only use to its submitted draft, including edited wording. The local session journals the restriction through recovery. A mixed create-and-replace batch was refused on first delivery and replay without changing clips or undo depth. A separate allowed Composer-style batch created a complementary part on its own instrument row. A later explicit edit from an ordinary turn remains available. A delayed batch from a cancelled reference request was reproduced before the fix, then refused with the same next-turn race. [Reference session and recovery tests](../../../test/ai_agent_midi_reference_test.dart) [Composer fixture](../../../integration_test/composer_song_listening_test.dart) |
+
+The initial Composer-style reference case passed once and then rolled back on two reruns. The diagnostic run reproduced `v3_readback_mismatch`. The expected new row and its MIDI clip existed with the intended synth, but a topology update reported the same reference clip and sent the editor back to its old row during row verification. The editor now retains an explicitly selected row when reconciliation repeats the same clip. The fixture keeps the original transaction verification and checks the new row, the reference selection and the unmodified note archive.
+
+### Foreground macOS workflows
+
+- The native Open panel imported four acoustic tracks at 120 BPM with General MIDI and file timing selected. Play advanced the transport. Back saved 80 notes and one performance archive. **Open test project** restored all four tracks.
+- The piano roll identified **General MIDI playback · Acoustic Grand Piano**. A pointer drag moved the first note from MIDI pitch 48 to 50. Mido read that edit and an inserted note from both the real selected-clip and track exports. The track with source controls retained source volume and added terminal All Sound Off. Undo and redo returned the displayed duration from 9.12 to 7.99 seconds and back. The second undo and save restored 80 notes with the archive intact.
+- The enabled WAV save panel wrote an audible 7.94-second stereo WAV. The folder picker saved four distinct 48 kHz, 24-bit stereo stems of 7.9375 seconds each. The first folder-selection attempt failed. Confirming the intended writable directory before using Open produced the four stems.
+- Mido verified the separate **Project with source controls** export against all 80 original notes, durations, velocities and channels, plus source program and controller coverage, tempo and meter.
+- Native integration tests verify the editor's underlying functions. The four dialog cases cover ordinary and GM selection, reference staging, and selected-clip and project source-controls export. Pointer automation returned `noWindowsAvailable` intermittently. Finder drop, keyboard audition sound, velocity and duration edits, clipboard, and remaining drag and deletion gestures have a [manual checklist](MACOS_MANUAL_ACCEPTANCE.md).
+
+### Fidelity and release boundaries
+
+- Independently imported arrangements retain separate synth instances and controller state even when they share a source channel. A single edited SMF can carry 15 simultaneous independent melodic channels plus one percussion stream. Overlapping independent percussion or more than 15 simultaneous melodic streams require separate selections or the original file where present. Separated windows can reuse channels.
+- Edited notes use deterministic release, control, and attack ordering. An arbitrary edit cannot recover the original interleaving at one tick. Exact original SMF bytes remain available within the 64 KiB archive limit. The ordered project performance events remain separately bounded. A held note rebuilt on seek preserves supported controller state and retriggers the sample. Playback continuity inside the former sample envelope remains outside that recovery contract.
+- The graph supports up to 32 prepared GM clips and 64 held sample voices per clip. The bank can allocate several voices to one note. Schedule preparation checks weighted polyphony and a 512-event-per-source-second limit away from the audio callback. Independent live schedules and their mix exports use separate channel and voice state with one immutable decoded runtime bank resident. The bounded source-file audition can temporarily decode its own copy while a project is open. Retired audio objects leave the real-time callback before cleanup.
+- The release manifest stays empty pending Mixroom's approval of the exact bank and notices. The published MIT grant covers commercial distribution subject to preserving copyright and permission notices. The published terms impose no separate notice for ordinary rendered music. Keep bank notices and sample acknowledgments in distributed bank copies and derivatives. [Exact artifact, license, and component notices](SOUNDFONT_PROVENANCE.md)
+- Canonical cloud writes for advanced performance projects remain blocked until an authoritative older-writer policy is implemented. Test older editors with independently identified, disposable compatibility copies. The current Mac's hardware and app configuration define this acceptance scope.
+
+### Final optimized macOS build
+
+The isolated app at `ee0551ddeb4cc4b73e0f5ed000dfc53f89b832ca` completed **1,800.565 seconds** at 48 kHz and 512 frames on MacBook Pro Speakers. The workload mixed 9 live GM clips with one ordinary synth, EQ, compression, a master limiter and automation. It completed **179 edit cycles and 30 auditions**. The native build and repository-wide Flutter run had finished before measurement.
+
+| Measurement | Final optimized build |
+| --- | --- |
+| Audio callbacks and deadline | 168,803 at 10.667 ms |
+| Callback p50 / p95 / p99 / maximum | 1.95 / 2.60 / 2.65 / 2.745 ms |
+| Longest callback graph and remainder | 2.738 ms in graph and 0.008 ms outside |
+| Overruns / reported xruns / late starts / invalid shapes | 0 / 0 / 0 / 0 |
+| Unexpected transport stops and failed post-pause silence checks | 0 and 0. Highest paused stereo output peak 0.000000. |
+| First sound / local bank verification / GM import | 71.602 ms / 489 ms / 2,663.135 ms |
+| Edit to sound p50 and tail | 60 measured restarts. Minimum / median / p95 / maximum 7.960 / 35.467 / 53.035 / 68.509 ms using 20 ms polling. |
+| Whole-app CPU | 2.4% median and 82.3% peak of one core across 182 samples |
+| Whole-app RSS | 1,313.3 MiB median and 1,353.2 MiB peak |
+| Settled-to-final median RSS change | +19.7 MiB against the 128 MiB fixture limit |
+| Reopen of the exact saved project | Fresh processes restored the nine native GM clips in 4.771 and 4.967 s. The app's editor startup measurements were 2.574 and 2.311 s for the two foreground reopens. |
+
+All playback assertions passed. After the save, the automated route gave up after ten seconds without observing the editor detach, before its reopen checks ran. Separate tests used copies of the exact saved revision with ten active clips, 1,184 notes and one performance archive. Two fresh processes and two real **Back → Open test project** cycles restored the expected nine GM clips. The final foreground reopen played the arrangement. The original saved revision retained its checksum. The automated combined lifecycle case remains open. The shorter optimized fixture below records in-process close memory and reopen measurements.
+
+### Earlier macOS device measurements
+
+The repeat at `4a86aab95ac2b9b3510cd62c9120a81f006f94db` ran for **1,800.537 seconds** on an Apple M5 MacBook Pro with 24 GiB RAM and macOS 27.2.1. The built-in speakers reported 48 kHz and 512 frames. Nine electronic GM lanes and one ordinary synth played with EQ, compression, limiting and automation through **179 edit cycles and 30 auditions**.
+
+| Measurement | Completed repeat |
+| --- | --- |
+| Callbacks and deadline | 168,802 at 10.667 ms |
+| p50 / p95 / p99 / maximum | 4.00 / 4.25 / 4.50 / 5.0872 ms. Percentiles are upper ends of 0.05 ms buckets. |
+| Longest callback phases | 5.0714 ms inside graph rendering and 0.0158 ms outside |
+| Over-budget blocks, device xruns, late starts, invalid shapes | 0 each |
+| Unexpected transport stops and post-pause stuck-note proxy | 0 unexpected stops and 0 failed fresh stereo silence samples. Peak paused output 0.0. |
+| First output / warm local bank verification / import | 69.798 ms / 402 ms / 5,395.080 ms |
+| Edit to audible output | All 60 probes passed. Min / median / p95 / max 13.492 / 37.602 / 41.160 / 55.645 ms. Playback probes polled the engine every 20 ms. |
+| Whole-app CPU | 38.5% median and 184.1% peak of one core across 193 samples |
+| Whole-app RSS | 527.0 MiB median and 1266.7 MiB peak. The final window was 15.3 MiB above the settled window, within the explicit 128 MiB limit for the observed duration. |
+| RSS just before and 1 second after close | 523.5 → 533.0 MiB. This measures the process, including retained heap and caches. |
+
+The 30-minute playback and deadline assertions passed. The original combined fixture saved and closed the project, then timed out on its first in-process reopen. Navigator completion can occur before native disposal. A short repeat also showed the route failing to dispose. The test now removes its route without an animation, waits for the editor to detach, and awaits native shutdown before opening again. Two independent fresh processes reopened copies of the exact project saved by the 30-minute run. The nine native GM lanes restored in 6.728 and 6.709 seconds. The saved source revision retained its checksum and a performance archive alongside 1,184 notes. The corrected in-process fixture passed two reopens after a 42-second run in the optimized build. Reopen times were 2.270 and 2.781 seconds. RSS after the first close moved from 583.0 to 567.6 MiB. The two reopen samples were 1111.3 and 1601.9 MiB during startup. Steady-state memory across longer reopen sequences remains open.
+
+### Additional workloads
+
+These are 42-second MacBook Pro speaker probes at the actual reported buffer sizes. The fixture exercises held and released notes, edits, a seek, mixer processing, audible output and post-pause silence. A probe represents its specific arrangement. The 196-second source was loaded and sought during a short probe. External output hardware was unavailable.
+
+| Workload | GM lanes | Frames | p99 / max (ms) | Over budget / xruns |
+| --- | --- | --- | --- | --- |
+| Acoustic | 4 | 128 | 0.25 / 0.642 | 0 / 0 |
+| Acoustic | 4 | 256 | 0.45 / 0.955 | 0 / 0 |
+| Acoustic | 4 | 512 | 1.25 / 2.248 | 0 / 0 |
+| Orchestral | 6 | 512 | 2.75 / 2.835 | 0 / 0 |
+| Pop | 7 | 512 | 2.30 / 2.719 | 0 / 0 |
+| Maximum lanes, one-layer organ | 32 | 512 | 3.20 / 4.174 | 0 / 0 |
+| 64 sample voices | 1 | 512 | 1.85 / 2.667 | 0 / 0 |
+| Long source, 196 seconds | 4 | 512 | 1.35 / 2.078 | 0 / 0 |
+| Dense piano and controller bursts | 32 | 512 | 12.35 / 13.350 | 981 / 1207 |
+| Ordinary instruments, candidate | 0 | 512 | 3.60 / 3.964 | 0 / 0 |
+
+The dense arrangement drives 32 GM lanes, with four simultaneous notes in each melodic piano lane and concurrent modulation, expression and pitch-bend bursts. It admitted all 32 lanes, then exceeded the 10.667 ms deadline. The separate maximum-lane organ case passed at 32 lanes, and the single-lane polyphony case reached the bank-weighted 64-voice ceiling. The [macOS JUCE pod](../../../juce_audio_engine/macos/juce_audio_engine.podspec) now uses native optimization level 2 in Debug. The separate optimized build passed the identical dense probe with p99 **3.60 ms**, maximum **6.167 ms**, zero over-budget callbacks and zero xruns. This is a short optimized-build measurement. The 30-minute numbers above are from the earlier build.
+
+The ordinary comparison used the same acoustic MIDI source, 512 frames, 48 kHz, loopback-enabled app configuration and editor workload on both builds. The reviewed `23272402b15a4b5aee3ae7423b845b9cf10798bb` build carried a test-only measurement overlay.
+
+| Ordinary playback | Reviewed build | Candidate |
+| --- | --- | --- |
+| Callback p99 / maximum | 3.65 / 4.087 ms | 3.60 / 3.964 ms |
+| Overruns / xruns | 0 / 0 | 0 / 0 |
+| First sound / import | 287.150 / 704.368 ms | 294.852 / 753.302 ms |
+| Median / peak process CPU | 98.8% / 119.2% | 94.0% / 104.5% |
+| Median / peak RSS | 717.1 / 750.5 MiB | 719.3 / 729.9 MiB |
+
+Both runs used zero GM lanes and left the native GM bank unprepared. A supplemental ordinary run with optimized native code measured 1.05 ms p99 and 1.611 ms maximum with zero overruns and xruns. These short, single-device measurements bound the observed ordinary workload.
+
+The first full candidate run at the same application source recorded a 43.828 ms callback against a 10.667 ms deadline between the 1,230 and 1,260 second checkpoints. Graph wall time accounted for 43.815 ms. That first event contributed one device xrun and two late starts. A second callback and xrun were recorded after the independent Flutter suite started on the same Mac. At 15:36:06 KST, CoreAudio reported both client timeout and client I/O budget overload for the QA application and named a second open Mixroom test client. The process samples around that interval dropped from about 1,300 MiB RSS and 189% CPU to about 610 MiB RSS and 27% CPU. These observations constrain the timing but leave the particular scheduling or graph cause unresolved. The repeat kept the display and system awake through the foreground workload and retained the same edit, transport and deadline checks. The earlier 26.319 ms failure from the previous stack is recorded below.
+
+An optimized trial at `6aa9a683ccbbc3a05f4d7d8d67862453f0af8f80` missed a deadline between the 1,080 and 1,110 second checkpoints while a native build and the Flutter suite were active. Its maximum reached **10.707 ms** against **10.667 ms**, with 10.704 ms in the graph, one late start and one xrun. At 18:55:46 KST, CoreAudio recorded I/O-thread page faults, a client I/O duration beyond budget and a safety violation. The app’s measured RSS fell from 278 MiB to 118 MiB around the event. The strict gate was already failed, so this attempt stopped at minute 19. The exact records support host contention as a contributing condition. The individual faulting allocation remains unknown.
+
+### Regression and reproduction
+
+- Flutter 3.47.4 with the expanded reporter tested `ee0551ddeb4cc4b73e0f5ed000dfc53f89b832ca` and recorded **4,648 passed, 29 skipped, 26 failed**. The prior #28 application suite recorded **4,641 passed, 29 skipped, 26 failed**. The #23 merge-base suite recorded **4,637 passed, 28 skipped, 26 failed**. Both comparisons matched all 26 failure identities and the underlying diagnostics. The historical failure table below identifies them.
+- Targeted Dart analysis reproduced two unused declarations and one unnecessary import in `piano_roll_editor.dart` on both the reviewed base and the new code. It found zero errors. The expanded editor and V4 analysis had zero errors and 50 warnings, all present in the 51-warning #28 baseline. The application build, AI IP boundary, documentation freshness, bank notice checks and generated V4 contract comparison succeeded.
+- The V4 backend used a disposable migrated PostgreSQL database and passed **495 tests and 13 subtests**, with 34 skips. The V3 proxy passed **506 tests and 547 subtests** using fake AWS credentials. Provider keys were excluded. The existing Ruby/CocoaPods and generated app metadata changes stayed isolated to the local build checkout.
+- Use the [native codec and Mido reader](../../../tool/test/standard_midi_file_test.py), [release asset verifier](../../../tool/check_midi_release_assets.dart), and [cross-process project fixture](../../../tool/test/run_midi_project_process_fixture.sh) to reproduce those gates. Run the [Mac soak launcher](../../../tool/test/run_macos_midi_soak.py) with a new output directory, a synthetic MIDI source, and `--expect-gm` for the fixture lane count. Its `--offline` option applies network denial to the test app process.
+
+The runnable debug package uses its own application identifier and a marked disposable library. The local V4 gateway is on `127.0.0.1:18104`. Its authenticated handshake returned session readiness with replay and steering enabled. Regression uses offline fixtures and a separate loopback fake for native command delivery.
+
+```sh
+open -a "/tmp/mixroom-midi-macos.GkpcGk/Mixroom-V4-MIDI-Test.app"
+```
+
+The bundle installs its checked bank on first use. For another local copy, build the isolated editor with `MIXROOM_DEV_GM_BUNDLE=true` and use the packaging and verifier commands in the [provenance record](SOUNDFONT_PROVENANCE.md). [Foreground test steps](MACOS_MANUAL_ACCEPTANCE.md)
+
 ## December 8 production acceptance
 
 The reviewed starting point was draft #23 at `6fc65b81cf744362c521b1e7020e2f1ee525893c`. GitHub readback confirmed the unchanged stack from #17 through #23 before work began. The hardening stack stays in draft. Production approval requires closing the performance, platform, licensing and older-writer gates below.

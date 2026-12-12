@@ -609,6 +609,10 @@ struct ClipSynth::Impl
 
     void renderPool(RuntimeVoicePool& pool, float* left, float* right, int count) noexcept
     {
+        // The synth has no shared effect tail. A silent pool has no samples
+        // to mix and needs neither a scratch render nor a sample-wise add.
+        if (tsf_active_voice_count(&pool.synth) == 0)
+            return;
         for (int offset = 0; offset < count; )
         {
             const int take = std::min(count - offset, synthesisChunk);
@@ -692,8 +696,7 @@ void ClipSynth::audition(bool noteOn, int pitch, float velocity) noexcept
 
 void ClipSynth::renderAudition(float* left, float* right, int frames) noexcept
 {
-    if (tsf_active_voice_count(&impl->preview.synth) > 0)
-        impl->renderPool(impl->preview, left, right, frames);
+    impl->renderPool(impl->preview, left, right, frames);
 }
 
 void ClipSynth::stopAudition() noexcept { impl->preview.silence(); }
