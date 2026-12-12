@@ -1169,7 +1169,7 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
                     or not supports_whole_song_peak(ctx.manifest)):
                 break
             # Always leave time for an independent final render, trial and readback.
-            deadline = ctx.meta.get("production_deadline", 0.) - 3 * get_settings().composer_whole_song_render_seconds
+            deadline = ctx.meta.get("production_turn_deadline", 0.) - 3 * get_settings().composer_whole_song_render_seconds
             if deadline <= time.monotonic() + 1:
                 break
             try:
