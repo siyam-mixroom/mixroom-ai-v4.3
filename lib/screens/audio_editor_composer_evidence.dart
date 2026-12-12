@@ -140,16 +140,11 @@ extension on _AudioEditorScreenState2 {
         );
       }
       final meterStarted = clock.elapsedMilliseconds;
-      final waveform = await AiAgentWaveformEvaluator.measure(
+      final waveform = await measureNativeMaster(
         output,
-        gateway: LlmConfig.aiAgentBaseUrl.trim(),
         revision: revision,
-        startBeat: 0.0,
         endBeat: endBeat,
-        durationSeconds: seconds,
-        sampleRate: 48000,
-        configuration: 'juce_whole_song_master_pcm16_v1',
-        wholeSong: true,
+        seconds: seconds,
         budget: budget,
       );
       check();
