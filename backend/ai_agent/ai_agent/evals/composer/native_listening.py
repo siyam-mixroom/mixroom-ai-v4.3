@@ -43,8 +43,9 @@ def generate(directory: Path) -> Path:
                 options = '<option value="">Unscored</option>' + "".join(f'<option>{rating}</option>' for rating in SCALE)
                 fields.append(f'<label title="{f(description)}">{_LABELS[name]}<select name="{side}.{name}">{options}</select></label>')
             variants.append(f'<section><h3>{side}</h3><audio controls preload="none" src="{f(str(audio))}"></audio>{"".join(fields)}</section>')
-        sections.append(f'''<form data-pair="{f(identity)}"><h2>{f(title)}</h2><p class="brief">{f(brief)}</p>
+        sections.append(f'''<form id="{f(identity)}" data-pair="{f(identity)}"><h2>{f(title)}</h2><p class="brief">{f(brief)}</p>
 <div class="takes">{"".join(variants)}</div>
+<button type="button" class="switch">Switch A/B at the same position</button>
 <label>Overall preference<select name="preference"><option value="">Unscored</option><option>A</option><option>B</option><option value="tie">Tie</option></select></label>
 <label>Comments (optional)<textarea name="comments" rows="2" maxlength="1500"></textarea></label></form>''')
     page = directory / "native-listening.html"
@@ -100,6 +101,7 @@ form{border:1px solid GrayText;border-radius:1rem;padding:1.5rem;margin-block:1r
 .takes{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:2rem;margin-bottom:1rem}
 audio{display:block;width:100%;margin:.6rem 0}label{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.5rem 0}
 select,button,textarea{font:inherit;padding:.35rem}textarea{width:65%}button{padding:.5rem 1rem;margin-bottom:2rem}
+button.switch{margin-bottom:.75rem}
 </style></head><body><main><h1>Mixroom blind listening</h1>
 <p>Listen to the level-matched takes, then rate each from 1 to 5. Leave criteria unscored when they do not apply. Export your ratings before closing the page.</p>
 '''
@@ -108,8 +110,18 @@ _FOOTER = '''<button type="button" id="export" disabled>Export anonymous ratings
 <script>
 const plays = [...document.querySelectorAll('audio')];
 for (const player of plays) player.addEventListener('play', () => {
+  player.closest('form').activePlayer = player;
   for (const other of plays) if (other !== player) other.pause();
 });
+for (const form of document.querySelectorAll('form')) {
+  form.querySelector('.switch').addEventListener('click', () => {
+    const [a, b] = form.querySelectorAll('audio');
+    const source = form.activePlayer;
+    const target = source === a ? b : a;
+    target.currentTime = source ? source.currentTime : 0;
+    void target.play().catch(() => {});
+  });
+}
 const button = document.querySelector('#export');
 document.addEventListener('change', () => {
   button.disabled = ![...document.querySelectorAll('select')].some(field => field.value);

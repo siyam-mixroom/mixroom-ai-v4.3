@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/midi_project_safety.dart';
+import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -95,6 +97,30 @@ void main() {
       throwsStateError,
     );
     expect(await ProjectManager.readProjectJson(project), first);
+  });
+
+  test('serializes real and aliased paths within one app process', () async {
+    final alias = Platform.isWindows
+        ? Directory(p.join(library.path, 'source'))
+        : Directory(
+            (await Link(p.join(library.path, 'Alias')).create(project.path))
+                .path,
+          );
+    final entered = Completer<void>();
+    final order = <String>[];
+    final first = ProjectFileOperations.exclusiveWrite(project, () async {
+      entered.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      order.add('first committed');
+    });
+    await entered.future;
+    await Future.wait([
+      first,
+      ProjectFileOperations.exclusiveWrite(alias, () async {
+        order.add('second entered');
+      }),
+    ]);
+    expect(order, ['first committed', 'second entered']);
   });
 
   test(

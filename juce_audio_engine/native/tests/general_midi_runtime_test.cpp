@@ -94,7 +94,7 @@ Samples render(ClipSynth& synth, double seconds)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     try
     {
         const juce::File bank{juce::String(argv[1])};
@@ -143,6 +143,11 @@ int main(int argc, char** argv)
         };
         for (int program = 0; program < 128; ++program) verifyProgram(program, 0, 60);
         for (int pitch = 35; pitch <= 81; ++pitch) verifyProgram(0, 9, pitch);
+        auto full = sequence(16, 0, 60, false, 64);
+        ClipSynth fullPolyphony(prepareClipSchedule(full.data(), full.size(), bank,
+                                                   "synthetic-test-bank"));
+        check(peak(render(fullPolyphony, 0)) > .0001f,
+              "the admitted 64-voice schedule rendered silence");
         auto crowded = sequence(16, 0, 60, false, 65);
         bool rejected = false;
         try
@@ -154,6 +159,22 @@ int main(int argc, char** argv)
             rejected = std::string(error.what()).find("polyphony") != std::string::npos;
         }
         check(rejected, "excessive polyphony was not rejected during preparation");
+
+        if (argc == 3)
+        {
+            const juce::File fixture{juce::String(argv[2])};
+            juce::MemoryBlock data;
+            check(fixture.loadFileAsData(data), "could not read the Dart controller fixture");
+            ClipSynth controller(prepareClipSchedule(data.getData(), data.getSize(), bank,
+                                                    "synthetic-test-bank"));
+            check(peak(render(controller, 0.04)) > .0001f, "the note before CC120 was silent");
+            check(peak(render(controller, 0.14)) == 0, "a seek resurrected a key silenced by CC120");
+            check(peak(render(controller, 0.50)) > .0001f, "CC123 discarded pedal-held notes");
+            check(peak(render(controller, 0.79)) == 0, "pedal release left a sounding key");
+            check(peak(render(controller, 0.93)) > .0001f, "another note was lost after the reset");
+            check(peak(render(controller, 1.25)) == 0, "the repeated key did not release");
+            std::cout << "Dart controller projection rendered correctly through native seeks\n";
+        }
 
         std::vector<std::unique_ptr<ClipSynth>> layers;
         for (int i = 0; i < 16; ++i)

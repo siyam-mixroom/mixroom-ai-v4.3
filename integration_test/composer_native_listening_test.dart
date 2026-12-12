@@ -15,8 +15,9 @@ import 'test_harness.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
   const artifactDirectory = String.fromEnvironment('COMPOSER_LISTENING_DIR');
+  const keepProjects = bool.fromEnvironment('COMPOSER_LISTENING_KEEP_PROJECTS');
   testWidgets('renders blinded Composer pairs in disposable native projects', (
     tester,
   ) async {
@@ -25,7 +26,14 @@ void main() {
       await File('${artifacts.path}/native-render-input.json').readAsString(),
     ) as List).cast<Map>();
     expect(renders.length, inInclusiveRange(2, 20));
-    final root = await Directory.systemTemp.createTemp('composer-listening-');
+    final Directory root;
+    if (keepProjects) {
+      root = Directory('${artifacts.path}/projects');
+      expect(await root.exists(), isFalse);
+      await root.create();
+    } else {
+      root = await Directory.systemTemp.createTemp('composer-listening-');
+    }
     ProjectManager.setRootDirectoryForTesting(root);
     try {
       for (final trial in renders) {
@@ -34,31 +42,78 @@ void main() {
         final beats = (trial['beats'] as num).toDouble();
         final parts = (trial['parts'] as List).cast<Map>();
         expect(parts.length, inInclusiveRange(1, 4));
-        final fixture = await createDevelopmentEvalFixture('empty_one_row');
-        final project = await ProjectManager.readProjectJson(fixture.directory);
-        final example = Map<String, dynamic>.from(
-          (project['rows'] as List).single as Map,
-        );
-        project['rows'] = [
-          for (final (index, part) in parts.indexed)
-            {
-              ...example,
-              'name': 'Track ${index + 1}',
-              'kind': 'instrument',
-              'instrumentId': part['preset'],
-              'instrumentName': part['preset'],
-              'instrumentParams': <String, double>{},
-            },
-        ];
-        final mixer = Map<String, dynamic>.from(
-          (project['rowStates'] as List).single as Map,
-        );
         const rowGainDb = -9.0;
-        project['rowStates'] = [
-          for (var index = 0; index < parts.length; index++)
-            {...mixer, 'row': index, 'gain': rowGainDbToUi(rowGainDb)},
-        ];
-        await ProjectManager.writeProjectJson(fixture.directory, project);
+        debugPrint('Rendering Composer take $id.');
+        final fixture = (await tester.runAsync(() async {
+          final fixture = await createDevelopmentEvalFixture(
+            'empty_one_row',
+            projectName: keepProjects ? id : null,
+          );
+          final project = await ProjectManager.readProjectJson(
+            fixture.directory,
+          );
+          if (trial['tempo_bpm'] case final num tempo) {
+            project['tempoBpm'] = tempo.toDouble();
+          }
+          if (trial['project_key'] case final String key) {
+            project['projectKey'] = key;
+          }
+          final example = Map<String, dynamic>.from(
+            (project['rows'] as List).single as Map,
+          );
+          project['rows'] = [
+            for (final (index, part) in parts.indexed)
+              {
+                ...example,
+                'rowId': index + 1,
+                'name': 'Track ${index + 1}',
+                'kind': 'instrument',
+                'instrumentId': part['preset'],
+                'instrumentName': part['preset'],
+                'instrumentParams': <String, double>{},
+              },
+          ];
+          final mixer = Map<String, dynamic>.from(
+            (project['rowStates'] as List).single as Map,
+          );
+          project['rowStates'] = [
+            for (var index = 0; index < parts.length; index++)
+              {
+                ...mixer,
+                'row': index,
+                'rowId': index + 1,
+                'gain': rowGainDbToUi(rowGainDb),
+              },
+          ];
+          final tempo = (project['tempoBpm'] as num).toDouble();
+          project['tracks'] = [
+            for (final (index, part) in parts.indexed)
+              developmentEvalTrack(
+                clipId: '$id-$index',
+                label: 'Track ${index + 1}',
+                row: index,
+                fileName: '$id-$index.midiclip',
+                clipType: 'midi',
+                sourceTempoBpm: tempo,
+                durationMs: (beats * 60000 / tempo).round(),
+                instrumentId: part['preset'] as String,
+                instrumentName: part['preset'] as String,
+                notes: [
+                  for (final (position, note)
+                      in (part['notes'] as List).cast<Map>().indexed)
+                    {
+                      'id': '$id-$index-$position',
+                      'pitch': note['pitch'],
+                      'startBeat': note['start_beat'],
+                      'lengthBeats': note['length_beats'],
+                      'velocity': note['velocity'],
+                    },
+                ],
+              )..['rowId'] = index + 1,
+          ];
+          await ProjectManager.writeProjectJson(fixture.directory, project);
+          return fixture;
+        }))!;
         final editor = AudioEditorEvaluationController();
         await tester.pumpWidget(
           buildIntegrationTestApp(
@@ -71,70 +126,39 @@ void main() {
             ),
           ),
         );
-        await tester.runAsync(() async {
-          final timeout = DateTime.now().add(const Duration(seconds: 15));
-          while (!editor.isAttached ||
-              editor.snapshot()['project_ready'] != true) {
-            if (DateTime.now().isAfter(timeout)) {
-              fail('Fixture startup timed out.');
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 50));
+        final startupWatch = Stopwatch()..start();
+        while (!editor.isAttached ||
+            editor.snapshot()['project_ready'] != true) {
+          if (startupWatch.elapsed > const Duration(seconds: 30)) {
+            fail('Fixture startup timed out for $id.');
           }
-        });
+          await tester.pump(const Duration(milliseconds: 100));
+        }
         final startup = editor.snapshot();
         final rows = (startup['rows'] as List).cast<Map>();
         final tempo = startup['tempo_bpm'] as num;
+        if (trial['tempo_bpm'] case final num expected) {
+          expect(tempo, closeTo(expected, .001));
+        }
         final seconds = beats * 60.0 / tempo;
-        final actions = <Map<String, dynamic>>[
-          for (final (index, part) in parts.indexed)
-            {
-              'type': 'midi_compose',
-              'data': {
-                'operation': 'create_clip',
-                'start_ms': 0.0,
-                'length_beats': beats,
-                'exact_notes': true,
-                'create_new_clip': true,
-                'instrument_id': part['preset'],
-                'target': {
-                  'scope': 'row',
-                  'row_index': index,
-                  'row_id': rows[index]['row_id'],
-                  'instrument_id': part['preset'],
-                },
-                'notes': part['notes'],
-              },
-            },
-        ];
+        final clips = (startup['clips'] as List).cast<Map>();
+        expect(clips, hasLength(parts.length), reason: id);
+        for (final (index, part) in parts.indexed) {
+          final clip = clips.singleWhere(
+            (clip) => clip['row_id'] == rows[index]['row_id'],
+          );
+          expect(clip['instrument_id'], part['preset'], reason: id);
+          expect(clip['length_ms'], closeTo(seconds * 1000, 1), reason: id);
+          expect(clip['midi_notes'], part['notes'], reason: id);
+        }
         await tester.runAsync(() async {
-          await editor.executeV3Handoff({
-            'schema_version': 'ai_v3_handoff_prototype_1',
-            'decision': 'execute_now',
-            'plan_id': id,
-            'execution_policy': 'auto_apply',
-            'prepared_bundle': {
-              'state_digest': editor.stateDigest,
-              'execution_policy': 'auto_apply',
-              'plan': {'user_message': 'Listening fixture'},
-              'actions': actions,
-              'receipts': [
-                for (var index = 0; index < actions.length; index++)
-                  {
-                    'command_id': '$id-$index',
-                    'type': 'midi.create_clip',
-                    'status': 'prepared',
-                    'preview_label': 'Create clip',
-                  },
-              ],
-            },
-          });
-          expect(editor.snapshot()['clips'], hasLength(parts.length));
           final output = await JuceAudioEngine.exportMix(
             '${fixture.directory.path}/$id.wav',
             sampleRate: 48000,
             wavDithering: false,
             bypassMasterProcessing: true,
             bypassGroupProcessing: true,
+            clipSnapshotJson: editor.audioExportClipSnapshot(),
           );
           expect(output, isNotEmpty);
           final measured = await aiAgentMeasurePcmWave(
@@ -155,12 +179,16 @@ void main() {
           );
         });
         await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(milliseconds: 300));
+        await tester.runAsync(
+          () => editor.waitForEditorShutdown().timeout(
+            const Duration(seconds: 30),
+          ),
+        );
       }
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       ProjectManager.setRootDirectoryForTesting(null);
-      await root.delete(recursive: true);
+      if (!keepProjects) await root.delete(recursive: true);
     }
   }, skip: artifactDirectory.isEmpty || !Platform.isMacOS);
 }

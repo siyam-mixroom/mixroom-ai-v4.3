@@ -83,7 +83,7 @@ class AiAgentSession {
 
   late final _operations = AiAgentOperationExecutor(
     onQuery: onQuery,
-    onBatch: onBatch,
+    onBatch: _applyTurnBatch,
     journal: journal,
     stateDigestProvider: stateDigestProvider,
   );
@@ -100,6 +100,7 @@ class AiAgentSession {
   String _cursor = '0-0';
   String? _scope;
   Map<String, dynamic>? _request;
+  bool _midiReference = false;
   bool _cancelled = false;
   bool _closed = false;
   bool _finishing = false;
@@ -123,6 +124,7 @@ class AiAgentSession {
     String text, {
     required String conversationId,
     Map<String, dynamic>? selection,
+    bool midiReference = false,
   }) async {
     _checkAvailable();
     final trimmed = text.trim();
@@ -130,6 +132,7 @@ class AiAgentSession {
       throw const AiAgentException('Say what you want changed.');
     }
     final done = _startTurn(conversationId);
+    _midiReference = midiReference;
     _request = <String, dynamic>{
       'type': 'user.message',
       'v': aiAgentWireVersion,
@@ -213,6 +216,7 @@ class AiAgentSession {
     if (pending is Map) _request = Map<String, dynamic>.from(pending);
     _cursor = saved['cursor'] as String? ?? '0-0';
     _cancelled = saved['cancelled'] == true;
+    _midiReference = saved['midi_reference'] == true;
     final steering = saved['pending_steering'];
     if (steering is Map)
       _pendingSteering.addAll(Map<String, String>.from(steering));
@@ -223,6 +227,60 @@ class AiAgentSession {
       unawaited(_submit(resume: true));
     }
     return done.future;
+  }
+
+  // A reference request authorizes composing on a new instrument track.
+  // Check the entire batch before dispatching any command to the editor.
+  Future<Map<String, dynamic>> _applyTurnBatch(Map<String, dynamic> frame) async {
+    if (!_midiReference) return onBatch(frame);
+    final commands = frame['commands'];
+    if (commands is List && _writesOnlyNewMidiTracks(commands)) {
+      return onBatch(frame);
+    }
+    return aiAgentCommandResult(
+      batchId: frame['batch_id'] as String,
+      ok: false,
+      stateDigest: stateDigestProvider?.call() ?? '',
+      rolledBack: true,
+      errorCode: 'prepare_failed',
+      errorMessage: 'This MIDI reference request allows creating a clip on a new instrument track only.',
+    );
+  }
+
+  // Composer can split one part over multiple clips on a row it creates
+  // earlier in the same batch. The editor validates notes and instruments.
+  static bool _writesOnlyNewMidiTracks(List<dynamic> commands) {
+    final created = <String>{};
+    final populated = <String>{};
+    var hasClip = false;
+    for (final command in commands) {
+      if (command is! Map || command['args'] is! Map) return false;
+      final args = command['args'] as Map;
+      if (command['name'] == 'row.create') {
+        final id = command['command_id'];
+        final lane = args['lane'];
+        final position = args['position'];
+        if (id is! String || id.isEmpty || !created.add(id) ||
+            lane is! Map || lane['kind'] != 'midi' ||
+            position is! Map || position['kind'] != 'end') {
+          return false;
+        }
+        continue;
+      }
+      if (command['name'] != 'midi.create_clip') return false;
+      final destination = args['destination'];
+      if (destination is! Map || destination.length != 1) return false;
+      if (destination['new_row'] is! Map) {
+        final ref = destination['row_ref'];
+        if (ref is! Map || ref['output'] != 'row' ||
+            !created.contains(ref['command_id'])) {
+          return false;
+        }
+        populated.add(ref['command_id'] as String);
+      }
+      hasClip = true;
+    }
+    return hasClip && populated.length == created.length;
   }
 
   void _checkAvailable() {
@@ -242,6 +300,7 @@ class AiAgentSession {
     _runState = null;
     _cursor = '0-0';
     _cancelled = false;
+    _midiReference = false;
     _request = null;
     _lastCompletion = null;
     _pendingSteering.clear();
@@ -701,6 +760,7 @@ class AiAgentSession {
           ),
         );
       case AiAgentFrameType.commandExecBatch:
+        final receivingTurn = _turn;
         _runState = 'running';
         await _respond(
           frame,
@@ -709,7 +769,8 @@ class AiAgentSession {
             () => _operations.answerBatch(
               frame,
               scope: jsonEncode([_scope, _runId]),
-              stopped: () => _closed || _cancelled,
+              // The journal can wait while a terminal status ends this turn.
+              stopped: () => !queryActive || _turn != receivingTurn,
               expired: expired,
             ),
           ),
@@ -786,6 +847,7 @@ class AiAgentSession {
       'run_id': runId,
       'cursor': _cursor,
       'cancelled': _cancelled,
+      if (_midiReference) 'midi_reference': true,
       if (request != null) 'request_id': request['message_id'],
       if (runId == null) 'request': request,
       if (_pendingSteering.isNotEmpty)
