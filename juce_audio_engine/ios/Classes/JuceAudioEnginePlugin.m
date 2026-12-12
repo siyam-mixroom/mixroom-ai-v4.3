@@ -314,7 +314,7 @@ static dispatch_queue_t MixroomBuiltInMidiClipPreparationQueue(void) {
     return queue;
 }
 
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
 static dispatch_queue_t MixroomGeneralMidiPreviewQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t onceToken;
@@ -8388,7 +8388,7 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                 completion([FlutterStandardTypedData typedDataWithBytes:output]);
             });
         });
-#if defined(DEBUG) && TARGET_OS_OSX
+#if TARGET_OS_OSX
     } else if ([call.method isEqualToString:@"renderGeneralMidiPreview"]) {
         NSString *input = args[@"input"];
         NSString *bank = args[@"bank"];
@@ -8449,10 +8449,14 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         NSData *generalMidi = nil;
         NSString *generalMidiBank = nil;
         NSString *generalMidiBankKey = nil;
-#if defined(DEBUG) && TARGET_OS_OSX
-        if ([args[@"generalMidi"] isKindOfClass:[FlutterStandardTypedData class]] &&
-            [args[@"generalMidiBank"] isKindOfClass:[NSString class]] &&
-            [args[@"generalMidiBankKey"] isKindOfClass:[NSString class]]) {
+        if (args[@"generalMidi"] != nil || args[@"generalMidiBank"] != nil ||
+            args[@"generalMidiBankKey"] != nil) {
+            if (![args[@"generalMidi"] isKindOfClass:[FlutterStandardTypedData class]] ||
+                ![args[@"generalMidiBank"] isKindOfClass:[NSString class]] ||
+                ![args[@"generalMidiBankKey"] isKindOfClass:[NSString class]]) {
+                result(@(NO));
+                return;
+            }
             generalMidi = [args[@"generalMidi"] data];
             generalMidiBank = args[@"generalMidiBank"];
             generalMidiBankKey = args[@"generalMidiBankKey"];
@@ -8462,6 +8466,7 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                 return;
             }
         }
+#if defined(DEBUG) && TARGET_OS_OSX
         if ([args[@"preparedAudioPath"] isKindOfClass:[NSString class]]) {
             preparedAudioPath = [args[@"preparedAudioPath"] copy];
         }

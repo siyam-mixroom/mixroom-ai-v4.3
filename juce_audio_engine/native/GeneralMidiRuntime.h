@@ -7,6 +7,7 @@ namespace mixroom::midi
 {
 class ClipSchedule;
 using ClipSchedulePtr = std::shared_ptr<const ClipSchedule>;
+inline constexpr int maxRealtimeClips = 32;
 
 // The caller has verified the bank against the content key. Decoding and
 // schedule construction run on a preparation worker.

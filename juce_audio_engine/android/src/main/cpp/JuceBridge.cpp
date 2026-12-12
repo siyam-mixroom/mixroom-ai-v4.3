@@ -1991,12 +1991,29 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_loadMidiClipJNI(JNIEnv *env,
                                                                  jdouble startSec,
                                                                  jdouble lengthSec,
                                                                  jdouble inFileOffsetSec,
-                                                                 jlong loadRequestId)
+                                                                 jlong loadRequestId,
+                                                                 jbyteArray generalMidi,
+                                                                 jstring generalMidiBank,
+                                                                 jstring generalMidiBankKey)
 {
     const juce::String id = juceStringFromJString(env, instrumentId);
     const juce::String name = juceStringFromJString(env, instrumentName);
     const auto notes = parseTimelineMidiNotes(env, notesList);
     const auto params = parseNamedValueSet(env, paramsMap);
+
+    const auto bank = juceStringFromJString(env, generalMidiBank);
+    const auto bankKey = juceStringFromJString(env, generalMidiBankKey);
+    juce::MemoryBlock midi;
+    if (generalMidi != nullptr)
+    {
+        const auto size = env->GetArrayLength(generalMidi);
+        if (size <= 0 || size > mixroom::smf::maxBytes ||
+            !juce::File::isAbsolutePath(bank) || bankKey.length() != 64)
+            return JNI_FALSE;
+        midi.setSize(static_cast<size_t>(size));
+        env->GetByteArrayRegion(generalMidi, 0, size, static_cast<jbyte*>(midi.getData()));
+        if (env->ExceptionCheck()) return JNI_FALSE;
+    }
 
     const auto prepared = JuceEngine::get().prepareBuiltInMidiClipLoad(
         (int)clipIndex,
@@ -2009,7 +2026,10 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_loadMidiClipJNI(JNIEnv *env,
         (double)startSec,
         (double)lengthSec,
         (double)inFileOffsetSec,
-        (std::int64_t)loadRequestId);
+        (std::int64_t)loadRequestId,
+        midi,
+        bank.isEmpty() ? juce::File{} : juce::File(bank),
+        bankKey);
     if (prepared == nullptr)
         return JNI_FALSE;
 

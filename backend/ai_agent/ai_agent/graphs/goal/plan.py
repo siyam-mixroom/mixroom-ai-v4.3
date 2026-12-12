@@ -80,8 +80,48 @@ def plan_decision(answer: Any) -> tuple[str, str]:
     return "rejected", ""
 
 
+def direct_song_plan(plan: dict[str, Any]) -> bool:
+    return plan.get("composer_workflow") in {"direct_song_v1", "direct_song_v2"}
+
+
+def qualify_development(plan: dict[str, Any]) -> list[str]:
+    """Pin a musically testable change when the plan promises a distinct section."""
+    previous = None
+    for index, section in enumerate(plan["sections"]):
+        parts = section["parts"]
+        repeating = all(p.get("reuse_from_section") and not p.get("reuse_variation") for p in parts)
+        implicit = "development" not in section
+        section.setdefault("development", "opening" if not index else "ending" if section["function"] == "outro"
+                           else "repeat" if repeating else "variation" if any(p.get("reuse_variation") for p in parts)
+                           else "contrast")
+        # The first original body section can establish its own groove after
+        # a sparse introduction. Explicit variations still need source MIDI.
+        original_body = (implicit and previous and previous["development"] == "opening"
+                         and section["development"] == "contrast" and section["function"] not in {"intro", "outro"}
+                         and all(not p.get("reuse_from_section") for p in parts))
+        if previous and not original_body and section["development"] in {"variation", "contrast"}:
+            prior = {p["row_name"] for p in previous["parts"]}
+            if prior == {p["row_name"] for p in parts} and section["length_bars"] == previous["length_bars"]:
+                if repeating and all(p["reuse_from_section"] == previous["name"] for p in parts):
+                    return [f"{section['name']} promises development but copies every part from {previous['name']}. "
+                            "Plan a phrase variation, change the instrumentation, or mark the section as an intentional repeat."]
+                if not any(p.get("reuse_variation") for p in parts):
+                    eligible = [p for p in parts if not p.get("reuse_from_section")]
+                    if eligible:
+                        target = next((p for p in eligible if p["role"] in {"melody", "lead"}), eligible[0])
+                        target["development_source"] = previous["name"]
+                        target.setdefault("variation_dimension", "phrase")
+        previous = section
+    return []
+
+
+def creative_part(plan: dict[str, Any], part: dict[str, Any]) -> bool:
+    return not part.get("reuse_from_section") or (direct_song_plan(plan) and part.get("reuse_variation") == "phrase")
+
+
 def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str, run_id: str,
-                   length_seconds: float | None = None) -> tuple[dict[str, Any] | None, list[str]]:
+                   length_seconds: float | None = None, direct_song: bool = False, intended_use: str | None = None,
+                   references: tuple[str, ...] = ()) -> tuple[dict[str, Any] | None, list[str]]:
     """Return a clean song plan, or errors the planner can repair."""
     if not isinstance(raw, dict):
         return None, ["plan must be an object"]
@@ -117,11 +157,22 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             note = part.get("notes_for_composer")
             if isinstance(note, str) and note.strip():
                 kept["notes_for_composer"] = note.strip()[:300]
+            register = part.get("register")
+            if (direct_song and isinstance(register, list) and len(register) == 2
+                    and all(type(pitch) is int for pitch in register) and 0 <= register[0] <= register[1] <= 127):
+                kept["register"] = register
+            if direct_song and role != "drums" and part.get("exact_harmony") is True:
+                kept["exact_harmony"] = True
             reuse = part.get("reuse_from_section")
             if isinstance(reuse, str) and reuse.strip():
                 kept["reuse_from_section"] = reuse.strip()[:40]
                 if part.get("reuse_variation") == "phrase":
                     kept["reuse_variation"] = "phrase"
+            if direct_song and kept.get("reuse_variation") == "phrase":
+                dimension = part.get("variation_dimension", "phrase")
+                if dimension not in ("phrase", "rhythm", "cadence", "pitch", "texture"):
+                    return None, [f"unsupported variation dimension for {row_name}"]
+                kept["variation_dimension"] = dimension
             parts.append(kept)
         if not parts:
             continue
@@ -145,6 +196,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
         sections.append({
             "name": str(section.get("name") or f"Section {index + 1}")[:40],
             "function": function if function in _FUNCTIONS else "other",
+            **({"development": section["development"]} if direct_song and section.get("development") in
+               ("opening", "repeat", "variation", "contrast", "ending") else {}),
             "start_bar": start,
             "length_bars": length,
             "energy": _energy(section.get("energy")),
@@ -168,8 +221,10 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     share_rows(sections)
     supplied_project = raw.get("project")
     project_in = supplied_project if isinstance(supplied_project, dict) else {}
-    project, key_notes = _project(project_in, snapshot, genre, sections)
+    project, key_notes = (_snapshot_project(snapshot, tempo=None), []) if references else _project(project_in, snapshot, genre, sections)
     for section in sections:
+        if direct_song and "harmony" not in section and any(part["role"] != "drums" for part in section["parts"]):
+            return None, [f"{section['name']} needs one structured harmony timeline shared by its pitched parts."]
         if "harmony" in section and (problem := harmony_problem(section["harmony"], project)):
             return None, [f"{section['name']} harmony: {problem}"]
     warnings.extend(key_notes)
@@ -183,7 +238,7 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             sections = _reflow_sections(sections, lengths)
     if target_bars is not None and abs(_end_bar(sections) - target_bars) > 1:
         return None, [f"fit the arrangement within one bar of the requested {target_bars} bars"]
-    if isinstance(raw.get("blueprint"), dict):
+    if not direct_song and isinstance(raw.get("blueprint"), dict):
         for section in sections:
             if "harmony" not in section:
                 section["harmony"] = default_harmony(project)
@@ -200,6 +255,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     row_roles = {row["row_name"].lower(): row["role"] for row in rows}
     if any(row_roles[part["row_name"].lower()] != part["role"] for section in sections for part in section["parts"]):
         return None, ["different musical roles need distinct row names"]
+    if references:
+        _name_accompaniment_rows(rows, sections, snapshot)
     style = [str(tag)[:40] for tag in (raw.get("style_tags") or [genre]) if str(tag).strip()][:8]
     if genre and genre not in style:
         style = [genre, *style][:8]
@@ -223,9 +280,37 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     if length_seconds:
         plan["duration"] = {"requested_seconds": length_seconds, "planned_seconds": project["length_bars"] * bar_seconds,
                             "tolerance_seconds": bar_seconds}
-    if isinstance(raw.get("blueprint"), dict):
-        plan["blueprint"] = normalize_blueprint(raw["blueprint"], plan["title"])
+    raw_blueprint = raw.get("blueprint")
+    if direct_song or isinstance(raw_blueprint, dict):
+        plan["blueprint"] = normalize_blueprint(raw_blueprint if isinstance(raw_blueprint, dict) else {}, plan["title"])
+    if direct_song:
+        plan.update(composer_workflow="direct_song_v1", planned_seconds=project["length_bars"] * bar_seconds)
+        if intended_use:
+            plan["blueprint"]["intended_use"] = intended_use
+        if references:
+            plan["reference_clip_ids"] = list(references)
     return plan, []
+
+
+def _name_accompaniment_rows(rows: list[dict[str, Any]], sections: list[dict[str, Any]], snapshot: dict[str, Any]) -> None:
+    used = {str(row.get("name") or "").casefold() for row in snapshot.get("rows") or []}
+    planned = {row["row_name"].casefold() for row in rows}
+    renamed = {}
+    for row in rows:
+        name = row["row_name"]
+        if name.casefold() not in used:
+            continue
+        index = 1
+        candidate = f"{name[:64]} Support"
+        while candidate.casefold() in used | planned:
+            index += 1
+            candidate = f"{name[:64]} Support {index}"
+        used.add(candidate.casefold())
+        renamed[name.casefold()] = row["row_name"] = candidate
+    for section in sections:
+        for part in section["parts"]:
+            if part["row_name"].casefold() in renamed:
+                part["row_name"] = renamed[part["row_name"].casefold()]
 
 
 def _reuse_length_mismatch(sections: list[dict[str, Any]]) -> bool:
@@ -481,7 +566,7 @@ def normalize_improve(raw: Any, *, base: dict[str, Any], snapshot: dict[str, Any
     }, []
 
 
-def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any]) -> None:
+def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any], *, user_request: str = "") -> None:
     """Record the exact catalog presets the user is being asked to approve."""
     existing = {row["name"].lower(): row.get("instrument_id") for row in snapshot.get("rows") or []
                 if isinstance(row.get("name"), str)}
@@ -492,7 +577,8 @@ def bind_song_instruments(plan: dict[str, Any], manifest: dict[str, Any], snapsh
         if name in existing:
             instrument_id = existing[name]
         elif blueprint := plan.get("blueprint"):
-            instrument_id = choose_song_instrument(manifest, row["role"], plan["style_tags"], hint, blueprint["intended_use"])
+            instrument_id = choose_song_instrument(manifest, row["role"], plan["style_tags"], hint, blueprint["intended_use"],
+                                                   user_request=user_request if plan.get("composer_workflow") == "direct_song_v2" else None)
         else:
             instrument_id = choose_instrument(manifest, row["role"], plan["style_tags"], hint)
         if instrument_id in catalog:
@@ -515,7 +601,7 @@ def assess(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, A
             notes.append(f"The parts will use {project['key']} {project['scale']}. Setting the project key is unavailable on this editor.")
     if "midi.create_clip" not in set(manifest.get("commands") or []):
         return {"ok": False, "notes": ["This device cannot insert MIDI, so I didn't build the song."] + notes}
-    composable = [(section, part) for section in plan["sections"] for part in section["parts"] if not part.get("reuse_from_section")]
+    composable = [(section, part) for section in plan["sections"] for part in section["parts"] if creative_part(plan, part)]
     errors = []
     if len(composable) > MAX_COMPOSE:
         errors.append(f"Use at most {MAX_COMPOSE} new parts. Reuse compatible material for the other required parts.")
@@ -689,9 +775,10 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
     commands: list[dict[str, Any]] = []
     if plan.get("work_on_copy") and "project.duplicate" in allowed:
         commands.append({"name": "project.duplicate", "args": {"label": "Original"}})
-    if "project.set_tempo" in allowed and abs(float(project.get("tempo_bpm") or 0) - float(target["tempo_bpm"])) > 0.05:
+    can_adjust_project = not plan.get("reference_clip_ids")
+    if can_adjust_project and "project.set_tempo" in allowed and abs(float(project.get("tempo_bpm") or 0) - float(target["tempo_bpm"])) > 0.05:
         commands.append({"name": "project.set_tempo", "args": {"bpm": float(target["tempo_bpm"]), "time_stretch_audio": False, "preserve_pitch": True}})
-    if "project.set_key" in allowed:
+    if can_adjust_project and "project.set_key" in allowed:
         have_key, have_scale, known = project_key(project)
         have = (have_key, have_scale) if known and project.get("key_source") != "estimate" else None
         mode = "major" if target["scale"] == "major" else "minor"
@@ -699,7 +786,7 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
             commands.append({"name": "project.set_key", "args": {"tonic": target["key"], "mode": mode}})
     meter = project.get("meter") or {}
     want = target["meter"]
-    if "project.set_time_signature" in allowed and (int(meter.get("numerator") or 4) != want["numerator"] or int(meter.get("denominator") or 4) != want["denominator"]):
+    if can_adjust_project and "project.set_time_signature" in allowed and (int(meter.get("numerator") or 4) != want["numerator"] or int(meter.get("denominator") or 4) != want["denominator"]):
         commands.append({"name": "project.set_time_signature", "args": {"numerator": want["numerator"], "denominator": want["denominator"]}})
     names = _names(snapshot)
     if "row.create" in allowed:
@@ -729,24 +816,26 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
     names = _names(snapshot)
     instruments = {row["row_name"].lower(): row.get("instrument_id") for row in plan.get("rows", [])}
     blueprint = plan.get("blueprint")
+    direct = direct_song_plan(plan)
     main = main_section(plan) if blueprint else None
     jobs = []
     for section_index, section in enumerate(plan["sections"]):
         start = (int(section["start_bar"]) - 1) * bar
         harmony = section.get("harmony") or default_harmony(plan["project"])
         for part in section["parts"]:
-            if part.get("reuse_from_section") or part["role"] not in _COMPOSABLE:
+            if not creative_part(plan, part) or part["role"] not in _COMPOSABLE:
                 continue
             row_id = names.get(part["row_name"].lower())
             instrument = instruments.get(part["row_name"].lower())
             destination = {"row_id": row_id} if row_id is not None else {"new_row": {"name": part["row_name"], "instrument_hint": part.get("instrument_hint") or part["role"]}}
             note = part.get("notes_for_composer") or ""
-            follow = "" if part["role"] == "drums" else "Drums for this section are part of the same plan."
+            follow = "" if direct or part["role"] == "drums" else "Drums for this section are part of the same plan."
             jobs.append({
                 "section": section["name"],
                 "role": part["role"],
                 "row_name": part["row_name"],
                 "start_beat": start,
+                **({"variation_source": part.get("development_source") or part.get("reuse_from_section")} if direct and (part.get("development_source") or part.get("reuse_variation") == "phrase") else {}),
                 "args": {
                     "role": part["role"],
                     "length_bars": int(section["length_bars"]),
@@ -760,19 +849,55 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                     "approved_harmony": "harmony" in section,
                     "destination": destination,
                     **({"instrument_id": instrument} if row_id is None and instrument else {}),
+                    **({"reference_clip_ids": plan["reference_clip_ids"]} if plan.get("reference_clip_ids") else {}),
+                    **({"constraints": {"exact_harmony": True}} if part.get("exact_harmony") else {}),
+                    **({"production_context": True} if direct else {}),
+                    **({"variation_dimension": part.get("variation_dimension", "phrase")} if plan.get("composer_workflow") == "direct_song_v2" and (part.get("development_source") or part.get("reuse_variation")) else {}),
                     **({"song_direction": part_direction(blueprint, section, part["role"]),
                         "approved_project": plan["project"],
-                        **({"n_candidates": 2} if section is main and part["role"] in {"chords", "drums", "melody"} else {})}
+                        **({"n_candidates": 2} if not direct and section is main and part["role"] in {"chords", "drums", "melody"} else {})}
                        if blueprint else {}),
                 },
-                "user_text": " ".join(bit for bit in (plan.get("summary"), section["name"], note, follow) if bit),
+                "user_text": " ".join(bit for bit in (plan.get("summary"), section["name"], note, follow,
+                                                       plan.get("user_request") if direct else "",
+                                                       f"Preferred register: {part['register']}." if "register" in part else "") if bit),
             })
     jobs.sort(key=lambda job: (COMPOSABLE.index(job["role"]), job["start_beat"], job["section"]))
     return jobs
 
 
+def authored_section(plan: dict[str, Any], section_name: str, part: dict[str, Any]) -> dict[str, Any] | None:
+    """Find the MIDI behind a logical part. Only exact copies share their source notes."""
+    sections = plan["sections"]
+    index = next((i for i, section in enumerate(sections) if section["name"] == section_name), None)
+    while index is not None:
+        section = sections[index]
+        match = next((p for p in section["parts"] if p["role"] == part["role"]
+                      and p["row_name"].casefold() == part["row_name"].casefold()), None)
+        if match is None:
+            break
+        if not match.get("reuse_from_section") or match.get("reuse_variation"):
+            return section
+        index = next((i for i in range(index) if sections[i]["name"] == match["reuse_from_section"]
+                      and sections[i]["length_bars"] == section["length_bars"]), None)
+    return None
+
+
 def main_section(plan: dict[str, Any]) -> dict[str, Any]:
     sections = plan["sections"]
+    if plan.get("composer_workflow") == "direct_song_v2":
+        # Choose a section the ensemble writer can actually author. An opening
+        # used throughout a score is a better anchor than a derived contrast.
+        candidates = []
+        for section in sections:
+            pitched = [p for p in section["parts"] if p["role"] in {"chords", "bass", "melody", "lead"}
+                       and creative_part(plan, p)]
+            if 2 <= len(pitched) <= 4 and not any(p.get("development_source") or p.get("reuse_from_section") for p in pitched):
+                candidates.append(section)
+        if candidates:
+            return max(candidates, key=lambda s: (s.get("development") not in {"opening", "ending"} and
+                                                  s["function"] not in {"intro", "outro", "breakdown"},
+                                                  s["function"] != "outro", s["energy"]))
     return max(sections, key=lambda section: (
         section["function"] not in {"intro", "outro", "breakdown"},
         sum(not part.get("reuse_from_section") for part in section["parts"]),
@@ -1015,7 +1140,7 @@ def verify_arrangement(plan: dict[str, Any], made: dict[str, Any], snapshot: dic
     for section in plan["sections"]:
         start, length = (section["start_bar"] - 1) * bar, section["length_bars"] * bar
         for part in section["parts"]:
-            reused = bool(part.get("reuse_from_section"))
+            reused = not creative_part(plan, part)
             key = part_key(section["name"], part["role"], part["row_name"])
             origin = find_reuse_source(plan, made, part) if reused else made.get(key, {})
             segments = reusable_clips(origin, target_length=length, snapshot=None)

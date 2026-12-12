@@ -23,12 +23,18 @@ class MidiPerformanceImport {
   MidiPerformanceImport({
     required this.id,
     required this.bankSha256,
+    this.bankId,
+    this.bankVersion,
     required this.keepFileTiming,
     required this.projectionBpm,
     required this.performance,
     this.originalSmfBase64,
     required List<MidiPerformanceClipBinding> clips,
-  }) : clips = List.unmodifiable([
+    Map<String, Object?>? persistedSource,
+  }) : _persistedSource = persistedSource == null
+           ? null
+           : Map.unmodifiable(persistedSource),
+       clips = List.unmodifiable([
          for (final clip in clips)
            (
              clipId: clip.clipId,
@@ -48,8 +54,11 @@ class MidiPerformanceImport {
   static const maxNotes = 50000;
   static final _bankDigestPattern = RegExp(r'^[a-f0-9]{64}$');
 
+  final Map<String, Object?>? _persistedSource;
   final String id;
   final String bankSha256;
+  final String? bankId;
+  final String? bankVersion;
   final bool keepFileTiming;
   final double projectionBpm;
   final MidiPerformance performance;
@@ -83,6 +92,8 @@ class MidiPerformanceImport {
     if (raw is! Map || raw['version'] != version) return null;
     final id = raw['id'];
     final digest = raw['bankSha256'];
+    final bankId = raw['bankId'];
+    final bankVersion = raw['bankVersion'];
     final keepFileTiming = raw['keepFileTiming'];
     final bpm = raw['projectionBpm'];
     final rawClips = raw['clips'];
@@ -91,6 +102,8 @@ class MidiPerformanceImport {
         !_validId(id) ||
         digest is! String ||
         !_bankDigestPattern.hasMatch(digest) ||
+        ((bankId != null || bankVersion != null) &&
+            (!_validId(bankId) || !_validId(bankVersion))) ||
         keepFileTiming is! bool ||
         bpm is! num ||
         !bpm.isFinite ||
@@ -164,35 +177,42 @@ class MidiPerformanceImport {
     return MidiPerformanceImport(
       id: id,
       bankSha256: digest,
+      bankId: bankId as String?,
+      bankVersion: bankVersion as String?,
       keepFileTiming: keepFileTiming,
       projectionBpm: bpm.toDouble(),
       performance: performance,
       originalSmfBase64: original as String?,
       clips: clips,
+      persistedSource: Map<String, Object?>.from(raw),
     );
   }
 
-  Map<String, Object?> toJson() => {
-    'version': version,
-    'id': id,
-    'bankSha256': bankSha256,
-    'keepFileTiming': keepFileTiming,
-    'projectionBpm': projectionBpm,
-    'performance': performance.toJson(),
-    if (originalSmfBase64 != null) 'originalSmfBase64': originalSmfBase64,
-    'clips': [
-      for (final clip in clips)
-        {
-          'clipId': clip.clipId,
-          'track': clip.track,
-          'channel': clip.channel,
-          'program': clip.program,
-          'originalNoteIds': clip.originalNoteIds,
-          if (clip.fallbackInstrumentId != null)
-            'fallbackInstrumentId': clip.fallbackInstrumentId,
-          if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
-          if (clip.rowOwnsPan) 'rowOwnsPan': true,
-        },
-    ],
-  };
+  Map<String, Object?> toJson() =>
+      _persistedSource ??
+      {
+        'version': version,
+        'id': id,
+        'bankSha256': bankSha256,
+        if (bankId != null) 'bankId': bankId,
+        if (bankVersion != null) 'bankVersion': bankVersion,
+        'keepFileTiming': keepFileTiming,
+        'projectionBpm': projectionBpm,
+        'performance': performance.toJson(),
+        if (originalSmfBase64 != null) 'originalSmfBase64': originalSmfBase64,
+        'clips': [
+          for (final clip in clips)
+            {
+              'clipId': clip.clipId,
+              'track': clip.track,
+              'channel': clip.channel,
+              'program': clip.program,
+              'originalNoteIds': clip.originalNoteIds,
+              if (clip.fallbackInstrumentId != null)
+                'fallbackInstrumentId': clip.fallbackInstrumentId,
+              if (clip.rowOwnsVolume) 'rowOwnsVolume': true,
+              if (clip.rowOwnsPan) 'rowOwnsPan': true,
+            },
+        ],
+      };
 }
