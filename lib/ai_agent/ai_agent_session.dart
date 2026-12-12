@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:mixroom/ai_agent/ai_agent_api_gateway_transport.dart';
 import 'package:mixroom/ai_agent/ai_agent_completion.dart';
 import 'package:mixroom/ai_agent/ai_agent_contract.g.dart';
 import 'package:mixroom/ai_agent/ai_agent_journal.dart';
@@ -55,6 +56,7 @@ class AiAgentSession {
     this.stateDigestProvider,
     this.journal,
     this.accountScope = '',
+    this.apiGateway = false,
     this.onDelta,
     this.onSteeringRejected,
     this.idleLimit = const Duration(minutes: 3),
@@ -62,6 +64,7 @@ class AiAgentSession {
   }) : _http = httpClient ?? http.Client();
 
   final String url;
+  final bool apiGateway;
   final Future<String?> Function() tokenProvider;
   final Future<String?> Function()? refreshTokenProvider;
   final String Function()? stateDigestProvider;
@@ -83,11 +86,13 @@ class AiAgentSession {
 
   late final _operations = AiAgentOperationExecutor(
     onQuery: onQuery,
-    onBatch: onBatch,
+    onBatch: _applyTurnBatch,
     journal: journal,
     stateDigestProvider: stateDigestProvider,
   );
   WebSocket? _socket;
+  AiAgentApiGatewayTransport? _bridge;
+  Timer? _bridgeGap;
   final AiAgentInboundQueue _inbound = AiAgentInboundQueue();
   late final AiAgentIdleWatchdog _watchdog = AiAgentIdleWatchdog(
     limit: idleLimit,
@@ -100,6 +105,7 @@ class AiAgentSession {
   String _cursor = '0-0';
   String? _scope;
   Map<String, dynamic>? _request;
+  bool _midiReference = false;
   bool _cancelled = false;
   bool _closed = false;
   bool _finishing = false;
@@ -123,6 +129,7 @@ class AiAgentSession {
     String text, {
     required String conversationId,
     Map<String, dynamic>? selection,
+    bool midiReference = false,
   }) async {
     _checkAvailable();
     final trimmed = text.trim();
@@ -130,6 +137,7 @@ class AiAgentSession {
       throw const AiAgentException('Say what you want changed.');
     }
     final done = _startTurn(conversationId);
+    _midiReference = midiReference;
     _request = <String, dynamic>{
       'type': 'user.message',
       'v': aiAgentWireVersion,
@@ -213,6 +221,7 @@ class AiAgentSession {
     if (pending is Map) _request = Map<String, dynamic>.from(pending);
     _cursor = saved['cursor'] as String? ?? '0-0';
     _cancelled = saved['cancelled'] == true;
+    _midiReference = saved['midi_reference'] == true;
     final steering = saved['pending_steering'];
     if (steering is Map)
       _pendingSteering.addAll(Map<String, String>.from(steering));
@@ -223,6 +232,60 @@ class AiAgentSession {
       unawaited(_submit(resume: true));
     }
     return done.future;
+  }
+
+  // A reference request authorizes composing on a new instrument track.
+  // Check the entire batch before dispatching any command to the editor.
+  Future<Map<String, dynamic>> _applyTurnBatch(Map<String, dynamic> frame) async {
+    if (!_midiReference) return onBatch(frame);
+    final commands = frame['commands'];
+    if (commands is List && _writesOnlyNewMidiTracks(commands)) {
+      return onBatch(frame);
+    }
+    return aiAgentCommandResult(
+      batchId: frame['batch_id'] as String,
+      ok: false,
+      stateDigest: stateDigestProvider?.call() ?? '',
+      rolledBack: true,
+      errorCode: 'prepare_failed',
+      errorMessage: 'This MIDI reference request allows creating a clip on a new instrument track only.',
+    );
+  }
+
+  // Composer can split one part over multiple clips on a row it creates
+  // earlier in the same batch. The editor validates notes and instruments.
+  static bool _writesOnlyNewMidiTracks(List<dynamic> commands) {
+    final created = <String>{};
+    final populated = <String>{};
+    var hasClip = false;
+    for (final command in commands) {
+      if (command is! Map || command['args'] is! Map) return false;
+      final args = command['args'] as Map;
+      if (command['name'] == 'row.create') {
+        final id = command['command_id'];
+        final lane = args['lane'];
+        final position = args['position'];
+        if (id is! String || id.isEmpty || !created.add(id) ||
+            lane is! Map || lane['kind'] != 'midi' ||
+            position is! Map || position['kind'] != 'end') {
+          return false;
+        }
+        continue;
+      }
+      if (command['name'] != 'midi.create_clip') return false;
+      final destination = args['destination'];
+      if (destination is! Map || destination.length != 1) return false;
+      if (destination['new_row'] is! Map) {
+        final ref = destination['row_ref'];
+        if (ref is! Map || ref['output'] != 'row' ||
+            !created.contains(ref['command_id'])) {
+          return false;
+        }
+        populated.add(ref['command_id'] as String);
+      }
+      hasClip = true;
+    }
+    return hasClip && populated.length == created.length;
   }
 
   void _checkAvailable() {
@@ -242,6 +305,7 @@ class AiAgentSession {
     _runState = null;
     _cursor = '0-0';
     _cancelled = false;
+    _midiReference = false;
     _request = null;
     _lastCompletion = null;
     _pendingSteering.clear();
@@ -297,7 +361,8 @@ class AiAgentSession {
 
   bool get hasActiveTurn => _turn != null && !_turn!.isCompleted;
 
-  bool get queryActive => hasActiveTurn && !_closed && !_cancelled && !_finishing;
+  bool get queryActive =>
+      hasActiveTurn && !_closed && !_cancelled && !_finishing;
 
   bool get canSteerActiveRun => _runState == 'running' && _canSendSteering;
 
@@ -374,6 +439,9 @@ class AiAgentSession {
     }
     final socket = _socket;
     _socket = null;
+    _bridgeGap?.cancel();
+    _bridgeGap = null;
+    _bridge = null;
     await socket?.close();
     _http.close();
   }
@@ -381,7 +449,47 @@ class AiAgentSession {
   void _write(Map<String, dynamic> frame) {
     final socket = _socket;
     if (_authenticated && socket?.readyState == WebSocket.open) {
-      socket!.add(jsonEncode(frame));
+      _sendFrame(socket!, frame);
+    }
+  }
+
+  void _sendFrame(WebSocket socket, Map<String, dynamic> frame) {
+    final raw = jsonEncode(frame);
+    final bridge = _bridge;
+    if (bridge == null) {
+      socket.add(raw);
+      return;
+    }
+    for (final part in bridge.encode(raw)) {
+      socket.add(part);
+    }
+  }
+
+  void _receiveFrame(WebSocket socket, dynamic raw) {
+    final bridge = _bridge;
+    if (_socket != socket) return;
+    if (bridge == null) {
+      _enqueue(socket, raw);
+      return;
+    }
+    try {
+      if (raw is! String) throw const FormatException('Expected a text frame.');
+      for (final message in bridge.receive(raw)) {
+        _enqueue(socket, message);
+      }
+      if (!bridge.hasGap) {
+        _bridgeGap?.cancel();
+        _bridgeGap = null;
+      } else {
+        _bridgeGap ??= Timer(const Duration(seconds: 8), () {
+          _bridgeGap = null;
+          if (_socket == socket && bridge.hasGap) {
+            unawaited(socket.close());
+          }
+        });
+      }
+    } on FormatException {
+      unawaited(socket.close());
     }
   }
 
@@ -397,38 +505,41 @@ class AiAgentSession {
     }
     final token = await _accessToken();
     if (_closed || _turn != turn || !hasActiveTurn) return;
-    final socket = await WebSocket.connect(url)
-        .timeout(const Duration(seconds: 8));
+    final socket = await WebSocket.connect(
+      url,
+      headers: apiGateway ? {'Authorization': 'Bearer $token'} : null,
+    ).timeout(const Duration(seconds: 8));
     if (_closed || _turn != turn || !hasActiveTurn) {
       await socket.close();
       return;
     }
     socket.pingInterval = const Duration(seconds: 20);
     _socket = socket;
+    _bridgeGap?.cancel();
+    _bridgeGap = null;
+    _bridge = apiGateway ? AiAgentApiGatewayTransport() : null;
     final ready = Completer<Map<String, dynamic>>();
     _ready = ready;
     socket.listen(
-      (raw) => _enqueue(socket, raw),
+      (raw) => _receiveFrame(socket, raw),
       onError: (Object error, StackTrace stack) => _socketLost(socket),
       onDone: () => _socketLost(socket),
     );
-    socket.add(
-      jsonEncode(<String, dynamic>{
-        'type': 'hello',
-        'v': aiAgentWireVersion,
-        'access_token': token,
-        'project_id': projectId,
-        'locale': locale,
-        'capability_manifest': manifest,
-        'replay': true,
-        if (_runId != null)
-          'resume': {
-            'run_id': _runId,
-            'last_applied_command_id': null,
-            'cursor': _cursor,
-          },
-      }),
-    );
+    _sendFrame(socket, <String, dynamic>{
+      'type': 'hello',
+      'v': aiAgentWireVersion,
+      'access_token': token,
+      'project_id': projectId,
+      'locale': locale,
+      'capability_manifest': manifest,
+      'replay': true,
+      if (_runId != null)
+        'resume': {
+          'run_id': _runId,
+          'last_applied_command_id': null,
+          'cursor': _cursor,
+        },
+    });
     try {
       final frame = await ready.future.timeout(const Duration(seconds: 15));
       if (_socket != socket || _turn != turn) {
@@ -490,55 +601,11 @@ class AiAgentSession {
     }
   }
 
-  Future<String> _accessToken() async {
-    if (kDebugMode) {
-      final override = LlmConfig.aiAgentAccessToken.trim();
-      if (override.isNotEmpty) return override;
-      final host = Uri.parse(url).host;
-      if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
-        final minted = await _mintDevToken();
-        if (minted != null && minted.isNotEmpty) return minted;
-      }
-    }
-    final endpoint = Uri.parse(url);
-    final local =
-        endpoint.host == 'localhost' ||
-        endpoint.host == '127.0.0.1' ||
-        endpoint.host == '::1';
-    if (endpoint.scheme != 'wss' && !local) {
-      throw const AiAgentException(
-        'App authentication requires a secure assistant connection.',
-        code: 'unauthorized',
-      );
-    }
-    final provider = _refresh
-        ? refreshTokenProvider ?? tokenProvider
-        : tokenProvider;
-    final appToken = (await provider())?.trim() ?? '';
-    if (appToken.isEmpty) {
-      throw const AiAgentException(
-        'Sign in before using the assistant.',
-        code: 'unauthorized',
-      );
-    }
-    return appToken;
-  }
-
-  Future<String?> _mintDevToken() async {
-    final base = aiAgentHttpBase(url);
-    try {
-      final response = await _http
-          .post(base.replace(path: '/v1/ai/dev/token'))
-          .timeout(const Duration(seconds: 4));
-      if (response.statusCode != 200) return null;
-      final body = jsonDecode(response.body);
-      if (body is! Map) return null;
-      final token = body['access_token']?.toString().trim() ?? '';
-      return token.isEmpty ? null : token;
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<String> _accessToken() => _agentToken(
+    url: url,
+    client: _http,
+    provider: _refresh ? refreshTokenProvider ?? tokenProvider : tokenProvider,
+  );
 
   void _enqueue(WebSocket socket, dynamic raw) {
     if (_socket != socket ||
@@ -701,6 +768,7 @@ class AiAgentSession {
           ),
         );
       case AiAgentFrameType.commandExecBatch:
+        final receivingTurn = _turn;
         _runState = 'running';
         await _respond(
           frame,
@@ -709,7 +777,8 @@ class AiAgentSession {
             () => _operations.answerBatch(
               frame,
               scope: jsonEncode([_scope, _runId]),
-              stopped: () => _closed || _cancelled,
+              // The journal can wait while a terminal status ends this turn.
+              stopped: () => !queryActive || _turn != receivingTurn,
               expired: expired,
             ),
           ),
@@ -786,6 +855,7 @@ class AiAgentSession {
       'run_id': runId,
       'cursor': _cursor,
       'cancelled': _cancelled,
+      if (_midiReference) 'midi_reference': true,
       if (request != null) 'request_id': request['message_id'],
       if (runId == null) 'request': request,
       if (_pendingSteering.isNotEmpty)
@@ -906,6 +976,103 @@ class AiAgentSession {
         code: 'connection',
       ),
     );
+  }
+}
+
+Future<String> _agentToken({
+  required String url,
+  required http.Client client,
+  required Future<String?> Function() provider,
+}) async {
+  if (kDebugMode) {
+    final override = LlmConfig.aiAgentAccessToken.trim();
+    if (override.isNotEmpty) return override;
+    final host = Uri.parse(url).host;
+    if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
+      final minted = await _mintDevToken(url, client);
+      if (minted != null && minted.isNotEmpty) return minted;
+    }
+  }
+  final endpoint = Uri.parse(url);
+  final local =
+      endpoint.host == 'localhost' ||
+      endpoint.host == '127.0.0.1' ||
+      endpoint.host == '::1';
+  if (endpoint.scheme != 'wss' && !local) {
+    throw const AiAgentException(
+      'App authentication requires a secure assistant connection.',
+      code: 'unauthorized',
+    );
+  }
+  final appToken = (await provider())?.trim() ?? '';
+  if (appToken.isEmpty) {
+    throw const AiAgentException(
+      'Sign in before using the assistant.',
+      code: 'unauthorized',
+    );
+  }
+  return appToken;
+}
+
+Future<String?> _mintDevToken(String url, http.Client client) async {
+  final base = aiAgentHttpBase(url);
+  try {
+    final response = await client
+        .post(base.replace(path: '/v1/ai/dev/token'))
+        .timeout(const Duration(seconds: 4));
+    if (response.statusCode != 200) return null;
+    final body = jsonDecode(response.body);
+    if (body is! Map) return null;
+    final token = body['access_token']?.toString().trim() ?? '';
+    return token.isEmpty ? null : token;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Reads the same prompt counters that admit V4 chat turns.
+Future<Map<String, dynamic>?> fetchAiAgentQuota({
+  required String url,
+  required Future<String?> Function() tokenProvider,
+  required Future<String?> Function() refreshTokenProvider,
+}) async {
+  final socket = Uri.parse(url);
+  final local = const {'127.0.0.1', 'localhost', '::1'}.contains(socket.host);
+  if (socket.scheme != 'wss' &&
+      !(kDebugMode && local && socket.scheme == 'ws')) {
+    return null;
+  }
+  final client = http.Client();
+  try {
+    final endpoint = Uri.parse(aiAgentHttpBase(url).origin)
+        .resolve('/v1/ai/me/quota');
+    for (final refresh in [false, true]) {
+      final token = await _agentToken(
+        url: url,
+        client: client,
+        provider: refresh ? refreshTokenProvider : tokenProvider,
+      );
+      final request = http.Request('GET', endpoint)
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $token';
+      final response = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode == 401 && !refresh) continue;
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic> ||
+          data['daily'] is! Map ||
+          data['weekly'] is! Map ||
+          data['can_submit'] is! bool) {
+        return null;
+      }
+      return data;
+    }
+    return null;
+  } finally {
+    client.close();
   }
 }
 

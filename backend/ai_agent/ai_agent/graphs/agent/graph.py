@@ -246,7 +246,10 @@ async def _steering(ctx: dispatch.JobContext, seen: list[str], *, close: bool = 
 async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool, pending_plan: bool,
                     prompt_sections: dict[str, int]) -> Any:
     ctx: dispatch.JobContext = cfg["ctx"]
-    tools = cfg["kit"].tools
+    kit = cfg["kit"]
+    tools = kit.tools
+    if (ctx.payload.get("selection") or {}).get("references"):
+        tools = [tool for tool in tools if kit.kind_of(tool.name) == "read" or tool.name == COMPOSE]
     model = cfg.get("chat_model")
     if model is not None:
         bound = model.bind_tools(tools) if hasattr(model, "bind_tools") else model
@@ -317,6 +320,13 @@ async def tools(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The same actions were requested repeatedly without enough progress."})
     update: dict[str, Any] = {"tool_rounds": rounds, "tool_operations": operations, "previous_calls": fingerprint,
                               "repeated_calls": repeats, "phase": "tools", "pending": None}
+    if (ctx.payload.get("selection") or {}).get("references"):
+        compose = [call for call in calls if call["name"] == COMPOSE]
+        if (any(kit.kind_of(call["name"]) != "read" and call["name"] != COMPOSE for call in calls)
+                or len(compose) > 1 or (compose and state.get("receipts"))):
+            refused = {"ok": False, "error": "read_only_midi_references",
+                       "message": "Attached references allow one complementary part on a new track."}
+            return {**update, "messages": _answer_calls(calls, refused)}
     if first := next((call for call in calls if call["name"] == RESUME_PRODUCTION), None):
         record = state.get("production_record") or {}
         if (len(calls) != 1 or not record or state.get("plan_pending") or int(state.get("productions") or 0) > 0
@@ -455,8 +465,12 @@ def _whole_song_approval(ctx: dispatch.JobContext, call: dict[str, Any], round_n
 
     original, trial = (result[key]["loudness"] for key in ("baseline", "candidate"))
     text = (f"I rendered the whole song twice. The original measured {original['true_peak_dbtp']:.1f} dBTP "
-            f"and {original['integrated_lufs']:.1f} LUFS. The isolated master trim measured "
-            f"{trial['true_peak_dbtp']:.1f} dBTP and {trial['integrated_lufs']:.1f} LUFS. Apply that master gain?")
+            f"and {original['integrated_lufs']:.1f} LUFS. The isolated master gain adjustment measured "
+            f"{trial['true_peak_dbtp']:.1f} dBTP and {trial['integrated_lufs']:.1f} LUFS.")
+    if (target := result.get("target_lufs")) is not None:
+        text += (f" This meets the {target:g} LUFS target." if abs(trial["integrated_lufs"] - target) <= 1
+                 else f" This still misses the {target:g} LUFS target.")
+    text += " Apply that master gain?"
     return {"kind": "confirm", "question_id": stable_id(ctx.run_id, f"whole-song-peak:{round_no}"),
             "prompt": text, "commands": [{"name": MASTER_GAIN_COMMAND, "args": result["proposal"]}],
             "digest": result["revision_before"], "label": "Apply verified master gain", "round": round_no, "calls": [call],
@@ -527,9 +541,13 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
         proof["decision"] = "applied_readback_unavailable"
     if verified:
         levels = proof["final"]["loudness"]
-        lead = "I built the arrangement and verified the master gain" if pending.get("production_peak") else "I applied and verified the master gain"
+        lead = "I applied and verified the master gain"
         text = (f"{lead} at {levels['true_peak_dbtp']:.1f} dBTP "
                 f"and {levels['integrated_lufs']:.1f} LUFS. The edit is available in Undo.")
+        if (objective := pending["whole_song_trial"].get("target_lufs")) is not None:
+            status = "met" if abs(levels["integrated_lufs"] - objective) <= 1 else "unmet"
+            proof.update(loudness_status=status, target_lufs=objective, peak_status="met")
+            text += f" Loudness target {status} ({objective:g} LUFS)."
     else:
         text = "The master gain was saved. The final native render could not verify the approved comparison. Review the result before keeping it."
     payload = {"ok": verified, "applied": True, "verified": verified, **proof,
@@ -538,7 +556,7 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
     return {**applied, "messages": _answer_calls(calls, payload), "stop": True, "result_text": text,
             "whole_song_verification": {"scope": "whole_song", **{name: payload[name] for name in (
                 "applied", "verified", "decision", "baseline", "candidate", "receipt_ids")},
-                **({"final": proof["final"]} if "final" in proof else {})}}
+                **{key: proof[key] for key in ("final", "loudness_status", "peak_status", "target_lufs") if key in proof}}}
 
 
 async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
@@ -977,10 +995,12 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         **({"midi_refinement_outcome": applied["midi_refinement_outcome"]} if applied.get("midi_refinement_outcome") else {}),
     }
     if pending.get("production_peak") and (verification := applied.get("whole_song_verification")):
+        outcome = state.get("production_outcome") or {}
+        complete = (verification["verified"] and (outcome.get("arrangement_verification") or {}).get("complete")
+                    and verification.get("loudness_status", "met") == "met")
         update["production_outcome"] = {
-            **(state.get("production_outcome") or {}),
-            "audio_verification": verification,
-            **({"status": "completed", "verified_revision": applied["revision_after"]} if verification["verified"] else {}),
+            **outcome, "audio_verification": verification, "status": "completed" if complete else "partial",
+            **({"verified_revision": applied["revision_after"]} if verification["verified"] else {}),
         }
     if pending.get("production_midi") and (verification := applied.get("midi_refinement_outcome")):
         production = dict(state.get("production_outcome") or {})
@@ -1054,7 +1074,8 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
     payload = {
         **ctx.payload,
         "text": str(args.get("request") or ctx.payload.get("text") or ""),
-        "produce": {"kind": args.get("kind"), "scope": args.get("scope"), "genre": args.get("genre"), "length_seconds": args.get("length_seconds")},
+        "produce": {key: args.get(key) for key in ("kind", "scope", "genre", "length_seconds", "intended_use", "reference_clip_ids")},
+        "produce_original_request": ctx.payload.get("text"),
         "goal_thread_id": goal_thread or ctx.run_id,
         "ask_via_agent": True,
     }
@@ -1106,12 +1127,13 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
     audio = dict(details.get("audio_verification") or {})
     if midi := audio.pop("pending_native_midi", None):
         details["audio_verification"] = audio
-        if not await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
+        if ((details.get("arrangement_verification") or {}).get("complete")
+                and not await ctx.bridge.steering(ctx.meta.get("steering_seen") or [])):
             return {"pending": _midi_approval(ctx, call, int(state.get("tool_rounds") or 0), midi, production=True),
                     "plan_pending": None, "production_record": None, "phase": "produce", "midi_refinement_attempted": True,
                     "receipts": list(state.get("receipts") or []) + list(outcome.receipts), "production_outcome": details}
         await _discard_midi_auditions(ctx, midi["proposal"]["clip_id"])
-    if candidate := audio.pop("pending_native_peak", None):
+    if (candidate := audio.pop("pending_native_peak", None)) and (details.get("arrangement_verification") or {}).get("complete"):
         details["audio_verification"] = audio
         if not await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
             return {"pending": _whole_song_approval(ctx, call, int(state.get("tool_rounds") or 0), candidate, production=True),
@@ -1224,6 +1246,22 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
             "would delete notes you haven't seen. Use a clip-wide transformation supported by the editor, or keep the edit to the verified parts."
         ), "code": "incomplete_source"}}
     full = await ctx.bridge.snapshot("essential")
+    selection = ctx.payload.get("selection") or {}
+    if selection.get("references"):
+        from ...composer.context import bound_midi_references
+
+        try:
+            references = bound_midi_references(selection, ctx.project_id, full)
+            if (len(planned) != 1 or planned[0]["name"] != "compose" or planned[0]["args"].get("clip_id")
+                    or (planned[0]["args"].get("destination") or {}).get("row_id") is not None):
+                raise ValueError("Attached references allow one complementary part on a new track.")
+        except ValueError as exc:
+            return {"error": {"ok": False, "applied": False, "code": "invalid_reference", "message": str(exc)}}
+        args = planned[0]["args"]
+        args["reference_clip_ids"] = [reference["clip_id"] for reference in references]
+        args["start_beat"] = references[0]["range"]["start_beat"]
+        args.pop("selected_reference", None)
+        args.pop("relationships", None)
     try:
         batch = CommandBatch.from_commands(planned, reason=said[:800] or "AI changes")
     except ValueError as exc:
@@ -1263,9 +1301,10 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
         selection = ctx.payload.get("selection")
         composition_snapshot = {**full, "selection": selection} if isinstance(selection, dict) else full
         commands, error = await realize_commands(
-            commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=said,
+            commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=str(ctx.payload.get("text") or said),
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
             read_notes=reader, evidence=composition,
+            read_window=(lambda args: ctx.bridge.query("clip.reference_notes", args)) if "clip.reference_notes" in ctx.manifest.get("queries", []) else None,
         )
         if error:
             code = error.partition(":")[0]
@@ -1354,8 +1393,11 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
             payload["changes"] = changes or "No change shows in the snapshot (effect settings and automation shapes are not listed there)."
         if prepared.get("warnings"):
             payload["warnings"] = prepared["warnings"]
-        if prepared.get("composition"):
-            payload["composition"] = prepared["composition"]
+        if composition := prepared.get("composition"):
+            payload["composition"] = composition
+            if get_settings().is_local:
+                log.info("composer.compose_applied", run_id=ctx.run_id, providers=[item["provider"] for item in composition],
+                         receipts=len(result.receipts))
         snapshot_text = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else ""
         return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts),
                 "snapshot_text": snapshot_text, "revision_after": result.state_digest}

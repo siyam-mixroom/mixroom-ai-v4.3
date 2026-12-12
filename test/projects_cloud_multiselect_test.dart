@@ -1162,19 +1162,13 @@ void main() {
     addTearDown(() => debugPrint = previousPrint);
     await _pumpProjects(tester, service, auth: auth, navigation: true);
     await tester.tap(find.text('Browse'));
-    for (var i = 0; i < 100 && find.text('Saved on this device · Cloud save pending').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => find.text('Saved on this device · Cloud save pending').evaluate().isNotEmpty);
     expect(find.text('Saved on this device · Cloud save pending'), findsOneWidget);
     expect(find.text('Sync failed · Retry'), findsNothing);
     expect(failures, isEmpty);
     service.uploadsSucceed = true;
     await tester.pump(const Duration(minutes: 2));
-    for (var i = 0; i < 200 && find.text('Saved to cloud').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => find.text('Saved to cloud').evaluate().isNotEmpty);
     expect(service.legacyUploads, 2);
     expect(find.text('Saved to cloud'), findsOneWidget);
     expect(find.text('Saved on this device · Cloud save pending'), findsNothing);
@@ -1195,10 +1189,7 @@ void main() {
     addTearDown(service.close);
     await _pumpProjects(tester, service, auth: auth, navigation: true);
     await tester.tap(find.text('Browse'));
-    for (var i = 0; i < 500 && find.text('Saved on this device · Cloud save pending').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => find.text('Saved on this device · Cloud save pending').evaluate().isNotEmpty);
     expect(find.text('Saved on this device · Cloud save pending'), findsOneWidget,
       reason: 'uploads=${service.legacyUploads}, listings=${service.listProjectsCalls}, '
         'syncs=${ProjectManager.cloudProjectSyncInFlight.value}, '
@@ -1217,10 +1208,7 @@ void main() {
         localProjectId: json['projectId'] as String, name: 'Recovered song'));
       ProjectManager.notifyProjectLibraryChanged();
     });
-    for (var i = 0; i < 100 && find.text('Saved to cloud').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => find.text('Saved to cloud').evaluate().isNotEmpty);
     expect(find.text('Saved to cloud'), findsOneWidget);
     expect(find.text('Saved on this device · Cloud save pending'), findsNothing);
     expect(service.legacyUploads, 1);
@@ -1240,15 +1228,11 @@ void main() {
     addTearDown(service.close);
     await _pumpProjects(tester, service, auth: auth, navigation: true);
     await tester.tap(find.text('Browse'));
-    for (var attempt = 0; attempt < 100 && find.text('Saved on this device · Cloud save pending').evaluate().isEmpty; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => find.text('Saved on this device · Cloud save pending').evaluate().isNotEmpty);
     expect(service.legacyUploads, 1);
-    for (var attempt = 0; attempt < 50; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => ProjectManager.cloudProjectSyncInFlight.value.isEmpty);
+    // Let Browse finish its transition before targeting the card's menu.
+    await _pumpFrames(tester);
     final menu = find.byWidgetPredicate((widget) => widget is GlassMenu &&
         widget.key is GlobalObjectKey &&
         (widget.key! as GlobalObjectKey).value.toString().startsWith('project_actions_'));
@@ -1256,15 +1240,9 @@ void main() {
     await _pumpFrames(tester);
     expect(find.text('Sync Now'), findsNothing);
     await tester.tap(find.text('Retry'));
-    for (var attempt = 0; attempt < 100 && service.legacyUploads < 2; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await _pumpFrames(tester, frames: 2);
-    }
+    await _waitForCloudSave(tester, () => service.legacyUploads >= 2);
     expect(service.legacyUploads, 2);
-    for (var attempt = 0; attempt < 1000 && ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await _waitForCloudSave(tester, () => ProjectManager.cloudProjectSyncInFlight.value.isEmpty);
     expect(ProjectManager.cloudProjectSyncInFlight.value, isEmpty);
     expect(find.text('Save project to'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1389,12 +1367,9 @@ void main() {
     addTearDown(service.close);
     await _pumpProjects(tester, service, auth: auth, navigation: true);
     await tester.tap(find.text('Browse'));
-    for (var attempt = 0; attempt < 1500; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
-      await tester.pump(const Duration(milliseconds: 20));
-      if (service.legacyUploads == 5 && service.listProjectsCalls > (service.listingsAtFirstUpload ?? 0) &&
-          ProjectManager.cloudProjectSyncInFlight.value.isEmpty) break;
-    }
+    await _waitForCloudSave(tester, () => service.legacyUploads >= 5 &&
+        service.listProjectsCalls > (service.listingsAtFirstUpload ?? 0) &&
+        ProjectManager.cloudProjectSyncInFlight.value.isEmpty);
     expect(service.legacyUploads, 5);
     expect(service.listProjectsCalls - service.listingsAtFirstUpload!, 1);
     // Advance the periodic retry and its cooldown without waiting in real time.
@@ -2631,6 +2606,16 @@ Future<void> _openCloudTab(WidgetTester tester) async {
 Future<void> _pumpFrames(WidgetTester tester, {int frames = 8}) async {
   for (var i = 0; i < frames; i += 1) {
     await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// Cloud saves do real filesystem work while the widget clock is synthetic.
+/// Leave the retry timer to the explicit time jumps in the individual tests.
+Future<void> _waitForCloudSave(WidgetTester tester, bool Function() ready) async {
+  final elapsed = Stopwatch()..start();
+  while (!ready() && elapsed.elapsed < const Duration(seconds: 15)) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump(const Duration(milliseconds: 10));
   }
 }
 

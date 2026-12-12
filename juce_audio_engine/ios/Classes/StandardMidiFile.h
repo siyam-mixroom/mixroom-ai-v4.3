@@ -18,6 +18,7 @@ constexpr int maxNotes = 50000;
 constexpr int maxLaneNotes = 16384; // Native timeline MIDI capacity.
 constexpr int maxEvents = 200000;
 constexpr int maxTick = 0x0fffffff;
+constexpr size_t maxPerformanceEvents = 100000;
 
 inline void require(bool condition, const char* error = "The MIDI file is invalid or truncated.")
 {
@@ -86,7 +87,106 @@ struct PendingNote
     int start, velocity, program;
 };
 
-inline juce::var decode(const void* bytes, size_t size)
+struct StaticMixControl
+{
+    int value = -1;
+    int count = 0;
+    std::pair<int, int> lastEvent{-1, -1};
+    bool varies = false;
+
+    void add(int nextValue, int tick, int order)
+    {
+        varies |= value >= 0 && value != nextValue;
+        value = nextValue;
+        ++count;
+        lastEvent = std::max(lastEvent, std::make_pair(tick, order));
+    }
+
+    bool appliesBefore(std::pair<int, int> firstNote) const
+    {
+        return count > 0 && !varies && lastEvent < firstNote;
+    }
+};
+
+struct StaticChannelMix
+{
+    StaticMixControl volume, pan;
+    std::pair<int, int> firstNote{maxTick + 1, 0};
+    int lanes = 0;
+};
+
+struct WireEvent
+{
+    int tick, track, port, status, data1, data2;
+};
+
+class PerformanceCapture
+{
+public:
+    explicit PerformanceCapture(bool enabled) : enabled(enabled) {}
+
+    void add(WireEvent event)
+    {
+        if (!enabled || limited) return;
+        if (events.size() == maxPerformanceEvents)
+        {
+            limited = true;
+            events.clear();
+            return;
+        }
+        events.push_back(event);
+    }
+
+    void addMarker(int tick, int track, const uint8_t* data, int length)
+    {
+        if (!enabled) return;
+        if (markers.size() == 512) { limited = true; return; }
+        markers.add(juce::var(juce::Array<juce::var>{tick, track,
+            juce::String::createStringFromData(data, std::min(length, 320))}));
+    }
+
+    juce::var finish(int format, int ppq, int lastTick,
+                     const std::map<int, int>& tempos,
+                     const std::map<int, std::pair<int, int>>& meters,
+                     bool conflictingMetadata, int unmatched)
+    {
+        if (!enabled) return {};
+        if (limited)
+            return object({{"version", 1}, {"limited", true}});
+
+        // Track order is the tie breaker across tracks. Wire order within a
+        // single source track must survive bank/program and controller edges.
+        std::stable_sort(events.begin(), events.end(),
+            [](const WireEvent& a, const WireEvent& b) { return a.tick < b.tick; });
+        juce::Array<juce::var> timedEvents, tempoMap, meterMap;
+        timedEvents.ensureStorageAllocated(static_cast<int>(events.size()));
+        for (const auto& event : events)
+            timedEvents.add(juce::var(juce::Array<juce::var>{
+                event.tick, event.track, event.port, event.status, event.data1, event.data2}));
+        for (const auto& [tick, tempo] : tempos)
+            tempoMap.add(juce::var(juce::Array<juce::var>{tick, tempo}));
+        for (const auto& [tick, meter] : meters)
+            meterMap.add(juce::var(juce::Array<juce::var>{tick, meter.first, meter.second}));
+        return object({
+            {"version", 1}, {"limited", false}, {"format", format},
+            {"ppq", ppq}, {"endTick", lastTick},
+            {"events", juce::var(timedEvents)}, {"tempos", juce::var(tempoMap)},
+            {"meters", juce::var(meterMap)}, {"markers", juce::var(markers)},
+            {"unsupportedDeviceMessages", unsupportedDeviceMessages},
+            {"conflictingMetadata", conflictingMetadata}, {"unmatchedNotes", unmatched},
+        });
+    }
+
+    int unsupportedDeviceMessages = 0;
+
+private:
+    bool enabled;
+    bool limited = false;
+    std::vector<WireEvent> events;
+    juce::Array<juce::var> markers;
+};
+
+inline juce::var decode(const void* bytes, size_t size, bool includePerformance = false)
 {
     require(size <= maxBytes, "MIDI files are limited to 8 MiB.");
     Reader file(bytes, size);
@@ -106,6 +206,9 @@ inline juce::var decode(const void* bytes, size_t size)
     juce::Array<juce::var> lanes;
     std::map<int, int> tempos;
     std::map<int, std::pair<int, int>> meters;
+    std::array<StaticChannelMix, 16> channelMix{};
+    PerformanceCapture performance(includePerformance);
+    bool unsupportedMixRouting = false;
     bool conflictingMetadata = false;
     for (uint32_t index = 0; index < trackCount; ++index)
     {
@@ -118,6 +221,7 @@ inline juce::var decode(const void* bytes, size_t size)
         programs.fill(-1);
         juce::String name;
         int tick = 0;
+        int port = 0;
         int runningStatus = 0;
         bool ended = false;
         while (track.size() > 0)
@@ -166,6 +270,20 @@ inline juce::var decode(const void* bytes, size_t size)
                 }
                 else
                 {
+                    // Port routing and device-specific setup can change the
+                    // meaning of channel controls. Leave those files to a
+                    // renderer that understands the complete performance.
+                    unsupportedMixRouting |= type == 0x21 || status != 0xff;
+                    if (type == 0x21 && length == 1 && payload[0] < 128)
+                        port = payload[0];
+                    else if (type == 0x06 && length > 0)
+                        performance.addMarker(tick, static_cast<int>(index), payload, length);
+                    else if (status == 0xf0 && length == 5 && payload[0] == 0x7e &&
+                             payload[1] == 0x7f && payload[2] == 0x09 &&
+                             payload[3] == 0x01 && payload[4] == 0xf7)
+                        performance.add({tick, static_cast<int>(index), port, 0xf0, 0, 0});
+                    else if (type == 0x21 || status != 0xff)
+                        ++performance.unsupportedDeviceMessages;
                     ++ignored;
                 }
                 continue;
@@ -177,15 +295,19 @@ inline juce::var decode(const void* bytes, size_t size)
             const auto data1 = track.read(1);
             const auto data2 = (kind == 0xc0 || kind == 0xd0) ? 0 : track.read(1);
             require(data1 < 128 && data2 < 128);
+            performance.add({tick, static_cast<int>(index), port, status,
+                             static_cast<int>(data1), static_cast<int>(data2)});
             const uint8_t message[] = {static_cast<uint8_t>(status), static_cast<uint8_t>(data1),
                                        static_cast<uint8_t>(data2)};
             const juce::MidiMessage event(message, kind == 0xc0 || kind == 0xd0 ? 2 : 3);
             const int channel = event.getChannel();
+            auto& mix = channelMix[static_cast<size_t>(channel - 1)];
             if (event.isProgramChange())
                 programs[channel - 1] = event.getProgramChangeNumber();
             else if (event.isNoteOn())
             {
                 require(++noteCount <= maxNotes, "MIDI files are limited to 50,000 notes.");
+                mix.firstNote = std::min(mix.firstNote, std::make_pair(tick, events));
                 active[{channel, event.getNoteNumber()}].push_back(
                     {tick, event.getVelocity(), programs[channel - 1]});
             }
@@ -210,7 +332,23 @@ inline juce::var decode(const void* bytes, size_t size)
                     event.getNoteNumber(), note.start, tick - note.start, note.velocity}));
             }
             else
+            {
+                if (event.isController())
+                {
+                    switch (event.getControllerNumber())
+                    {
+                        case 7: mix.volume.add(event.getControllerValue(), tick, events); break;
+                        case 10: mix.pan.add(event.getControllerValue(), tick, events); break;
+                        case 39: mix.volume.varies = true; break;
+                        case 42: mix.pan.varies = true; break;
+                        case 121:
+                            mix.volume.varies = true;
+                            mix.pan.varies = true;
+                            break;
+                    }
+                }
                 ++ignored;
+            }
         }
 
         require(ended);
@@ -225,6 +363,7 @@ inline juce::var decode(const void* bytes, size_t size)
         {
             require(lanes.size() < maxTracks, "The MIDI file contains more than 128 playable parts.");
             const auto [channel, program] = part;
+            ++channelMix[static_cast<size_t>(channel - 1)].lanes;
             const auto label = groups.size() == 1 ? name :
                 name + " (Ch " + juce::String(channel) +
                 (program < 0 ? juce::String() : ", Program " + juce::String(program + 1)) + ")";
@@ -238,6 +377,24 @@ inline juce::var decode(const void* bytes, size_t size)
     require(file.size() == 0);
     require(!lanes.isEmpty(), "This MIDI file has no complete, playable notes.");
 
+    if (!unsupportedMixRouting)
+    {
+        for (auto& lane : lanes)
+        {
+            const auto channel = static_cast<int>(lane.getProperty("channel", 0));
+            const auto& mix = channelMix[static_cast<size_t>(channel - 1)];
+            if (mix.lanes != 1) continue;
+            const bool volume = mix.volume.appliesBefore(mix.firstNote);
+            const bool pan = mix.pan.appliesBefore(mix.firstNote);
+            if (!volume && !pan) continue;
+            lane.getDynamicObject()->setProperty("initialMix", object({
+                {"volume", volume ? mix.volume.value : -1},
+                {"pan", pan ? mix.pan.value : -1},
+                {"events", (volume ? mix.volume.count : 0) + (pan ? mix.pan.count : 0)},
+            }));
+        }
+    }
+
     int previousTick = 0;
     int tempo = 500000;
     double duration = 0;
@@ -249,7 +406,7 @@ inline juce::var decode(const void* bytes, size_t size)
     }
     duration += (lastTick - previousTick) * (tempo / 1000000.0 / ppq);
     const auto initialMeter = meters.count(0) != 0 ? meters.at(0) : std::make_pair(4, 4);
-    return object({
+    auto result = object({
         {"ppq", static_cast<int>(ppq)}, {"parts", juce::var(lanes)},
         {"duration", duration}, {"tempo", 60000000.0 / (tempos.count(0) != 0 ? tempos.at(0) : 500000)},
         {"numerator", initialMeter.first}, {"denominator", initialMeter.second},
@@ -257,6 +414,11 @@ inline juce::var decode(const void* bytes, size_t size)
                                             || (!meters.empty() && meters.rbegin()->first > 0)},
         {"unmatched", unmatched}, {"ignored", ignored},
     });
+    if (includePerformance)
+        result.getDynamicObject()->setProperty("performance",
+            performance.finish(static_cast<int>(format), static_cast<int>(ppq), lastTick,
+                               tempos, meters, conflictingMetadata, unmatched));
+    return result;
 }
 
 inline juce::MemoryBlock encode(const void* bytes, size_t size)
@@ -342,14 +504,15 @@ inline juce::MemoryBlock encode(const void* bytes, size_t size)
     return out.getMemoryBlock();
 }
 
-inline juce::MemoryBlock process(const void* bytes, size_t size, bool importing)
+inline juce::MemoryBlock process(const void* bytes, size_t size, bool importing,
+                                 bool includePerformance = false)
 {
     juce::var result;
     try
     {
         if (!importing)
             return encode(bytes, size);
-        result = decode(bytes, size);
+        result = decode(bytes, size, includePerformance);
     }
     catch (const std::exception& error)
     {

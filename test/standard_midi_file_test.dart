@@ -55,6 +55,37 @@ void main() {
   });
 
   test(
+    'selects the bundled bell and plucked strings within their sample ranges',
+    () {
+      MidiFilePart part(int program, int pitch, {int channel = 1}) =>
+          MidiFilePart.fromJson({
+            'name': 'Part',
+            'track': 0,
+            'channel': channel,
+            'program': program,
+            'end': 480,
+            'initialMix': {'volume': 68, 'pan': 38, 'events': 2},
+            'notes': [
+              [pitch, 0, 120, 100],
+            ],
+          }, 480);
+
+      expect(part(9, 76).exactBundledInstrument, 'sfz.vsco.glockenspiel');
+      expect(part(45, 79).exactBundledInstrument, 'sfz.vsco.violin_ens_pizz');
+      expect(part(9, 46).exactBundledInstrument, isNull);
+      expect(part(45, 79, channel: 10).exactBundledInstrument, isNull);
+      expect(part(45, 79).initialMix?.gainUi, closeTo(1.638, .002));
+      expect(part(45, 79).initialMix?.panUi, .296875);
+      const muted = MidiInitialMix(volume: 0, pan: 127, events: 2);
+      expect(muted.gainUi, 0);
+      expect(muted.panUi, 1);
+      const left = MidiInitialMix(volume: 127, pan: 0, events: 2);
+      expect(left.gainUi, 2);
+      expect(left.panUi, 0);
+    },
+  );
+
+  test(
     'reads a selected MIDI file and preserves source metadata in project JSON',
     () async {
       final input = Uint8List.fromList([77, 84, 104, 100]);
@@ -186,6 +217,43 @@ void main() {
     expect(result['tempo'], 500000);
     expect(result['numerator'], 7);
     expect(result['denominator'], 8);
+  });
+
+  test('source-clock notes export at their real duration after project tempo changes', () {
+    final result = prepareMidiExport(
+      [
+        MidiExportTrack(
+          name: 'Piano',
+          defaultChannel: 1,
+          clips: [
+            MidiExportClip(
+              offsetBeat: 2,
+              trimStartBeat: 1,
+              trimEndBeat: 4,
+              projectBeatsPerSourceBeat: 90 / 120,
+              notes: [
+                MidiNote(
+                  id: 'source',
+                  pitch: 60,
+                  startBeat: 2,
+                  lengthBeats: 1,
+                  velocity: 1,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+      bpm: 90,
+      numerator: 4,
+      denominator: 4,
+    );
+    final ppq = result['ppq'] as int;
+    final track = (result['tracks'] as List).single as Map;
+    expect(track['end'], (4.25 * ppq).round());
+    expect(track['notes'], [
+      [60, (2.75 * ppq).round(), (3.5 * ppq).round(), 127, 1, -1],
+    ]);
   });
 
   test('empty export fails before the picker or native writer is needed', () {

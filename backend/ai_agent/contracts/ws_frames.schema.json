@@ -319,6 +319,40 @@
             },
             "playhead_beat": {
               "type": "number"
+            },
+            "reference_expires_at_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reference_revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "references": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["project_id", "clip_id", "fingerprint", "role", "read_only", "range"],
+                "properties": {
+                  "project_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                  "clip_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                  "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "role": {"enum": ["unspecified", "melody", "lead", "chords", "bass", "drums", "pad", "arp"]},
+                  "read_only": {"const": true},
+                  "range": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["start_beat", "end_beat"],
+                    "properties": {
+                      "start_beat": {"type": "number", "minimum": 0, "maximum": 100000},
+                      "end_beat": {"type": "number", "minimum": 0, "maximum": 100000}
+                    }
+                  }
+                }
+              }
             }
           }
         }

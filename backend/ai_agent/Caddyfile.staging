@@ -1,0 +1,31 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$STAGING_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+
+	# The health probe shares Caddy's network namespace and verifies public TLS.
+	@smoke {
+		remote_ip 127.0.0.1
+		path /readyz /v1/ai/ws /v1/ai/me/quota
+	}
+	handle @smoke {
+		reverse_proxy gateway:8000
+	}
+
+	@testers {
+		remote_ip {$TESTER_CIDRS}
+		path /readyz /v1/ai/*
+	}
+	handle @testers {
+		reverse_proxy gateway:8000
+	}
+
+	respond 404
+}

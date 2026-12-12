@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     env: Literal["local", "staging", "prod"] = "local"
     log_level: str = "INFO"
     role: Literal["gateway", "worker"] = "gateway"
+    dictation_enabled: bool = False
 
     database_url: str = "postgresql+asyncpg://ai:ai@localhost:5432/ai_agent"
     database_url_sync: str = "postgresql://ai:ai@localhost:5432/ai_agent"
@@ -43,6 +44,12 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
 
+    # Shared host fence used by the staging deployment before replacing services.
+    staging_admission_lock: str = ""
+    worker_heartbeat_file: str = ""
+    apigw_management_url: str = ""
+    apigw_bridge_secret: SecretStr = SecretStr("")
+
     # protocol / limits
     ws_token_recheck_seconds: int = 300
     command_timeout_seconds: float = 30.0
@@ -55,8 +62,9 @@ class Settings(BaseSettings):
     doc_min_similarity: float = Field(default=0.25, ge=0, le=1)
     example_embedding_model: str = "lexical-v1"
     pattern_embedding_model: str = "lexical-v1"
-    composer_provider: Literal["llm", "rules", "midi_llm", "hybrid"] = "llm"
+    composer_provider: Literal["llm", "rules", "midi_llm", "hybrid", "direct_midi"] = "llm"
     composer_midi_llm_enabled: bool = False
+    composer_joint_core_enabled: bool = False
     composer_whole_song_peak_enabled: bool = False
     composer_harmonic_refinement_enabled: bool = False
     composer_whole_song_peak_candidates: int = Field(default=2, ge=1, le=2)
@@ -85,6 +93,12 @@ class Settings(BaseSettings):
     @property
     def is_local(self) -> bool:
         return self.env == "local"
+
+    @model_validator(mode="after")
+    def default_to_direct_midi_locally(self) -> Self:
+        if self.is_local and "composer_provider" not in self.model_fields_set:
+            self.composer_provider = "direct_midi"
+        return self
 
 
 @lru_cache

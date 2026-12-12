@@ -14,6 +14,7 @@ list(APPEND PLUGIN_SOURCES
   "../ios/Classes/JuceEngine.cpp"
   "../ios/Classes/NativeEffects.cpp"
   "../ios/Classes/InstrumentRenderers.cpp"
+  "../native/GeneralMidiPreview.cpp"
   "../android/src/main/cpp/juce/modules/juce_core/juce_core.cpp"
   "../android/src/main/cpp/juce/modules/juce_core/juce_core_CompilationTime.cpp"
   "../android/src/main/cpp/juce/modules/juce_events/juce_events.cpp"

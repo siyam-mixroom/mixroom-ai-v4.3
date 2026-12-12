@@ -5,6 +5,7 @@ x-app: &app
   build:
     context: ../..
     dockerfile: backend/ai_agent/Dockerfile
+    target: development
   env_file: .env
   # Root so the first boot can fill the Linux venv volume. The entrypoint
   # execs the service command after that.

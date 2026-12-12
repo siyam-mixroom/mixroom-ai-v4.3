@@ -1,9 +1,20 @@
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
+#import <TargetConditionals.h>
 
 @interface JuceBridge : NSObject
 
-+ (NSData * _Nonnull)processStandardMidiFileObjC:(NSData * _Nonnull)data importing:(BOOL)importing;
++ (NSData * _Nonnull)processStandardMidiFileObjC:(NSData * _Nonnull)data
+                                      importing:(BOOL)importing
+                             includePerformance:(BOOL)includePerformance;
+#if TARGET_OS_OSX
++ (NSData * _Nonnull)renderGeneralMidiPreviewObjC:(NSString * _Nonnull)inputPath
+                                        bankPath:(NSString * _Nonnull)bankPath
+                                      outputPath:(NSString * _Nonnull)outputPath
+                                      projectBpm:(double)projectBpm
+                                        reuseBank:(BOOL)reuseBank;
++ (void)releaseGeneralMidiPreviewBankObjC:(NSString * _Nullable)bankPath;
+#endif
 
 + (void)initialiseEngineObjC;
 // "V2" denotes Mixroom's coordinator-owned, verified route lifecycle, not a
@@ -206,7 +217,11 @@
                 startSec:(double)startSec
                lengthSec:(double)lengthSec
          inFileOffsetSec:(double)inFileOffsetSec
-           loadRequestId:(int64_t)loadRequestId;
+           loadRequestId:(int64_t)loadRequestId
+      preparedAudioPath:(nullable NSString *)preparedAudioPath
+             generalMidi:(nullable NSData *)generalMidi
+         generalMidiBank:(nullable NSString *)generalMidiBank
+      generalMidiBankKey:(nullable NSString *)generalMidiBankKey;
 + (BOOL)cancelMidiClipLoadObjC:(NSInteger)clipIndex
                  requestId:(int64_t)loadRequestId;
 + (BOOL)updateMidiClipObjC:(NSInteger)clipIndex

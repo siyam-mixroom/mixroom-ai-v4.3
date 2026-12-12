@@ -1,5 +1,6 @@
 #include "JuceEngine.h"
 #include "ProducerPluginIdentity.h"
+#include "../../native/GeneralMidiClipProcessor.h"
 #include "../../native/HostedMidiPauseRelease.h"
 #if JUCE_MAC && !JUCE_IOS
 #include "../../native/PluginScanProcessQueue.h"
@@ -2022,6 +2023,8 @@ struct JuceEngine::PreparedMidiClipLoad
     double inFileOffsetSec = 0.0;
     std::int64_t loadRequestId = 0;
     std::uint64_t engineGeneration = 0;
+    std::shared_ptr<DecodedClipAudioAsset> audio;
+    mixroom::midi::ClipSchedulePtr generalMidi;
     std::unique_ptr<juce::AudioProcessor> processor;
 };
 
@@ -2557,7 +2560,9 @@ void JuceEngine::armOutputSafetyForCurrentRouteLocked() noexcept
 
 void JuceEngine::recordRealtimeAudioCallback(int numSamples,
                                              double sampleRate,
-                                             std::int64_t elapsedTicks) noexcept
+                                             std::int64_t startTicks,
+                                             std::int64_t elapsedTicks,
+                                             std::int64_t graphTicks) noexcept
 {
     if (elapsedTicks <= 0)
         return;
@@ -2588,11 +2593,17 @@ void JuceEngine::recordRealtimeAudioCallback(int numSamples,
             (std::int64_t)(((double)ticksPerSecond * (double)numSamples) / sampleRate);
         if (budgetTicks > 0 && elapsedTicks > budgetTicks)
             realtimeCallbackOverBudgetCount.fetch_add(1, std::memory_order_relaxed);
+        realtimeCallbackProfile.record(startTicks, elapsedTicks, graphTicks,
+                                       budgetTicks, ticksPerSecond);
     }
 }
 
 void JuceEngine::resetRealtimePerformanceStats() noexcept
 {
+#if JUCE_MAC && !JUCE_IOS && JUCE_DEBUG
+    const auto* profile = std::getenv("MIXROOM_MIDI_CALLBACK_PROFILE");
+    realtimeCallbackProfile.reset(profile != nullptr && profile[0] == '1' && profile[1] == '\0');
+#endif
     realtimeTicksPerSecond.store(
         (std::int64_t)juce::Time::getHighResolutionTicksPerSecond(),
         std::memory_order_relaxed);
@@ -2794,7 +2805,7 @@ void JuceEngine::initialiseEngine(const juce::String &v2OutputDeviceName,
         else
         {
             deviceError = deviceManager.initialise(
-#if JUCE_MAC && !JUCE_IOS
+#if (JUCE_MAC && !JUCE_IOS) || JUCE_WINDOWS
                 0, // numInputChannels
 #else
                 2, // numInputChannels
@@ -4314,6 +4325,8 @@ JuceEngine::MutationResult JuceEngine::loadClipWithPreparedAudioAssetDetailed(
         c.fadeOutSec = 0.0;
         c.fadeCurve = 0;
         c.sourceFilePath = file.getFullPathName();
+        c.preparedMidiAudio.reset();
+        c.generalMidi.reset();
         c.midiInstrumentId = {};
         c.midiInstrumentName = {};
         c.midiNotes.clear();
@@ -4456,7 +4469,11 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
     double startSec,
     double lengthSec,
     double inFileOffsetSec,
-    std::int64_t loadRequestId)
+    std::int64_t loadRequestId,
+    const juce::File &preparedAudioFile,
+    const juce::MemoryBlock &generalMidi,
+    const juce::File &generalMidiBank,
+    const juce::String &generalMidiBankKey)
 {
     const auto requestLabel =
         "clip=" + juce::String(clipId) +
@@ -4482,7 +4499,33 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
     juce::String preparationStage = "sample assets";
     try
     {
-        if (!prepareMidiClipSampleAssets(instrumentId, instrumentName, notes))
+        std::shared_ptr<DecodedClipAudioAsset> audio;
+        mixroom::midi::ClipSchedulePtr sequence;
+        if (generalMidi.getSize() > 0)
+        {
+            preparationStage = "General MIDI schedule";
+            sequence = mixroom::midi::prepareClipSchedule(
+                generalMidi.getData(), generalMidi.getSize(), generalMidiBank, generalMidiBankKey);
+            if (sequence == nullptr)
+                return nullptr;
+        }
+        else if (preparedAudioFile.getFullPathName().isNotEmpty())
+        {
+#if JUCE_MAC && !JUCE_IOS && defined(DEBUG)
+            constexpr int maxFrames = 123 * 48000;
+            constexpr auto maxWavBytes = static_cast<juce::int64>(maxFrames) * 6 + 4096;
+            if (!preparedAudioFile.hasFileExtension("wav") ||
+                preparedAudioFile.getSize() > maxWavBytes)
+                return nullptr;
+            audio = prepareClipAudioAsset(preparedAudioFile);
+            if (audio == nullptr || audio->sampleRate != 48000 ||
+                audio->audio.getNumSamples() > maxFrames)
+                return nullptr;
+#else
+            return nullptr;
+#endif
+        }
+        else if (!prepareMidiClipSampleAssets(instrumentId, instrumentName, notes))
             return nullptr;
 
         if (isApplicationTerminating() ||
@@ -4504,7 +4547,8 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
                       notes, params, safeSourceTempo, safeOffsetSec);
 
         preparationStage = "instrument resolution";
-        if (!TimelineMidiClipProcessor::canResolveSampledInstrument(
+        if (audio == nullptr && sequence == nullptr &&
+            !TimelineMidiClipProcessor::canResolveSampledInstrument(
                 instrumentId, instrumentName))
         {
             juce::Logger::writeToLog(
@@ -4515,19 +4559,29 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
         }
 
         preparationStage = "processor construction";
-        auto processor = std::make_unique<TimelineMidiClipProcessor>(
-            &blockTransportStartSec,
-            &hostSampleRateAtomic,
-            &blockIsPlayingAtomic);
-        preparationStage = "processor state";
-        processor->setMidiData(
-            notes,
-            instrumentId,
-            instrumentName,
-            params,
-            safeSourceTempo);
-        processor->setTimeline(safeStartSec, resolvedLengthSec, safeOffsetSec);
-        processor->setStretchOptions(1.0, true);
+        std::unique_ptr<juce::AudioProcessor> processor;
+        if (sequence != nullptr)
+        {
+            processor = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
+                sequence, &blockTransportStartSec, &hostSampleRateAtomic, &blockIsPlayingAtomic);
+        }
+        else
+        if (audio != nullptr)
+        {
+            processor = std::make_unique<TimelineClipProcessor>(
+                audio, juce::File{}, &blockTransportStartSec,
+                &hostSampleRateAtomic, &blockIsPlayingAtomic);
+        }
+        else
+        {
+            auto midi = std::make_unique<TimelineMidiClipProcessor>(
+                &blockTransportStartSec, &hostSampleRateAtomic, &blockIsPlayingAtomic);
+            midi->setMidiData(notes, instrumentId, instrumentName, params, safeSourceTempo);
+            processor = std::move(midi);
+        }
+        auto &timeline = dynamic_cast<TimelineClipProcessorBase &>(*processor);
+        timeline.setTimeline(safeStartSec, resolvedLengthSec, safeOffsetSec);
+        timeline.setStretchOptions(1.0, true);
 
         const double prepareSampleRate = juce::jmax(
             1.0,
@@ -4564,6 +4618,8 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
         prepared->inFileOffsetSec = safeOffsetSec;
         prepared->loadRequestId = loadRequestId;
         prepared->engineGeneration = engineGeneration;
+        prepared->audio = std::move(audio);
+        prepared->generalMidi = std::move(sequence);
         prepared->processor = std::move(processor);
         return prepared;
     }
@@ -4759,6 +4815,15 @@ bool JuceEngine::installPreparedMidiClipLoad(
             return false;
         }
 
+        if (preparedLoad->generalMidi != nullptr)
+        {
+            const auto resident = std::count_if(clips.begin(), clips.end(), [clipId](const auto &clip)
+            {
+                return clip.alive && clip.clipId != clipId && clip.generalMidi != nullptr;
+            });
+            if (resident >= mixroom::midi::maxRealtimeClips)
+                return false;
+        }
         if (clipId >= (int)clips.size())
             clips.resize((size_t)clipId + 1);
         if (rows.empty() && addRow("Row 1", 0) < 0)
@@ -4797,6 +4862,8 @@ bool JuceEngine::installPreparedMidiClipLoad(
         c.extraGainLinear = 1.0f;
         c.panNormalized = 0.0f;
         c.sourceFilePath = {};
+        c.preparedMidiAudio = preparedLoad->audio;
+        c.generalMidi = preparedLoad->generalMidi;
         c.midiInstrumentId = preparedLoad->instrumentId;
         c.midiInstrumentName = preparedLoad->instrumentName;
         c.midiNotes = preparedLoad->notes;
@@ -5883,6 +5950,8 @@ bool JuceEngine::playPreviewMidiNote(int clipId,
 
     auto enqueueLiveEvent = [&](bool noteOn, int midiPitch, float midiVelocity)
     {
+        if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(routedItem->processor.get()))
+            return sendLiveMidiInputEventForClip(clipId, noteOn, 1, midiPitch, midiVelocity);
         if (auto *timelineProc =
                 dynamic_cast<TimelineMidiClipProcessor *>(routedItem->processor.get()))
         {
@@ -5939,6 +6008,11 @@ bool JuceEngine::playPreviewMidiNote(int clipId,
                         currentProcessor != expectedProcessor)
                         return;
 
+                    if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(currentProcessor.get()))
+                    {
+                        engine.sendLiveMidiInputEventForClip(clipId, false, 1, safePitch, 0.0f);
+                        return;
+                    }
                     if (auto *timelineProc = dynamic_cast<TimelineMidiClipProcessor *>(
                             currentProcessor.get()))
                     {
@@ -6214,6 +6288,8 @@ bool JuceEngine::prepareLiveMidiInputEventForAudioQueue(
     event.routedProcessorIdentity = routedProcessor.get();
     if (!event.noteOn || event.velocity <= 0.0f)
         return true;
+    if (dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(routedProcessor.get()))
+        return true;
 
     if (auto *timelineProc =
             dynamic_cast<TimelineMidiClipProcessor *>(routedProcessor.get()))
@@ -6398,6 +6474,12 @@ void JuceEngine::dispatchQueuedLiveMidiInputEventsForAudioThread()
 
         if (event.routedProcessorIdentity != item->processor.get())
             continue;
+
+        if (auto *gm = dynamic_cast<mixroom::midi::GeneralMidiClipProcessor *>(item->processor.get()))
+        {
+            gm->liveNote(event.noteOn, event.pitch, event.velocity);
+            continue;
+        }
 
         if (auto *timelineProc =
                 dynamic_cast<TimelineMidiClipProcessor *>(item->processor.get()))
@@ -6964,6 +7046,8 @@ bool JuceEngine::moveClipToRow(int clipId, int newRowId)
         nextProcessor = std::shared_ptr<juce::AudioProcessor>(std::move(player));
         c.midiInstrumentId = destinationId;
         c.midiInstrumentName = destinationName;
+        c.preparedMidiAudio.reset();
+        c.generalMidi.reset();
         if (auto *timeline = dynamic_cast<TimelineClipProcessorBase *>(nextProcessor.get()))
         {
             timeline->setTimeline(c.startSec, c.lengthSec, c.inFileOffsetSec);
@@ -7234,6 +7318,8 @@ struct ExportClipSnapshot
     double fadeOutSec = 0.0;
     int fadeCurve = 0;
     juce::String sourceFilePath;
+    std::shared_ptr<DecodedClipAudioAsset> preparedMidiAudio;
+    mixroom::midi::ClipSchedulePtr generalMidi;
     juce::String midiInstrumentId;
     juce::String midiInstrumentName;
     juce::Array<TimelineMidiNote> midiNotes;
@@ -7905,8 +7991,31 @@ bool mergeExportClipSnapshotsIntoProject(std::vector<ExportClipSnapshot> &projec
             // graph, but its UI row cache can briefly lag a row insertion or
             // reorder. Letting that stale rowId replace the snapshot row makes
             // the offline graph impossible to construct.
-            overrideClip.rowId = projectClips[projectIt->second].rowId;
-            projectClips[projectIt->second] = std::move(overrideClip);
+            auto &live = projectClips[projectIt->second];
+            overrideClip.rowId = live.rowId;
+            if ((live.preparedMidiAudio != nullptr || live.generalMidi != nullptr) &&
+                overrideClip.alive && overrideClip.isMidi)
+            {
+                const bool sameNotes = live.midiNotes.size() == overrideClip.midiNotes.size() &&
+                    std::equal(live.midiNotes.begin(), live.midiNotes.end(),
+                               overrideClip.midiNotes.begin(), [](const auto &a, const auto &b)
+                               {
+                                   constexpr double precision = 1.0e-9;
+                                   return a.pitch == b.pitch &&
+                                          std::abs(a.startBeat - b.startBeat) <= precision &&
+                                          std::abs(a.lengthBeats - b.lengthBeats) <= precision &&
+                                          std::abs(a.velocity - b.velocity) <= precision;
+                               });
+                if (!sameNotes || live.midiInstrumentId != overrideClip.midiInstrumentId ||
+                    live.midiSourceTempoBpm != overrideClip.midiSourceTempoBpm)
+                {
+                    error = "Timeline MIDI changed while its audio was preparing.";
+                    return false;
+                }
+                overrideClip.preparedMidiAudio = live.preparedMidiAudio;
+                overrideClip.generalMidi = live.generalMidi;
+            }
+            live = std::move(overrideClip);
             continue;
         }
 
@@ -8344,7 +8453,29 @@ bool buildOfflineExportContext(
             clipSnapshot.sourceFilePath.isNotEmpty() &&
             renderedSourceFile.existsAsFile();
 
-        if (canUseRenderedSource || !clipSnapshot.isMidi)
+        if (clipSnapshot.generalMidi != nullptr)
+        {
+            auto processor = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
+                clipSnapshot.generalMidi, &context.blockTransportStartSec,
+                &context.hostSampleRate, &context.blockIsPlaying);
+            applyClipSnapshotToProcessor(clipSnapshot, *processor);
+            clip.processor = processor.get();
+            clip.playerNode = context.graph.addNode(
+                std::move(processor), std::nullopt, kBatchGraphUpdate);
+        }
+        else
+        if (clipSnapshot.preparedMidiAudio != nullptr)
+        {
+            auto processor = std::make_unique<TimelineClipProcessor>(
+                clipSnapshot.preparedMidiAudio, juce::File{},
+                &context.blockTransportStartSec, &context.hostSampleRate,
+                &context.blockIsPlaying);
+            applyClipSnapshotToProcessor(clipSnapshot, *processor);
+            clip.processor = processor.get();
+            clip.playerNode = context.graph.addNode(
+                std::move(processor), std::nullopt, kBatchGraphUpdate);
+        }
+        else if (canUseRenderedSource || !clipSnapshot.isMidi)
         {
             const juce::File sourceFile =
                 canUseRenderedSource ? renderedSourceFile
@@ -8828,7 +8959,9 @@ juce::String renderOfflineSnapshotToFile(
         ? (int64)std::llround(options.timelineStartSeconds * sampleRate) : 0;
     const int64 firstWrittenSample = prerollSamples + projectPrefixSamples;
     const int64 totalRenderSamples = firstWrittenSample + totalSamples;
-    if (options.analysisWithProjectHistory && totalRenderSamples > (int64)(30.0 * sampleRate))
+    // An extended prefix requires a cancellable native deadline.
+    const auto maxHistorySamples = (int64)((bounded ? 61.0 : 30.0) * sampleRate);
+    if (options.analysisWithProjectHistory && totalRenderSamples > maxHistorySamples)
     {
         releaseContext();
         return {};
@@ -8978,7 +9111,24 @@ void JuceEngine::rebuildClipProcessorsFromStoredStateLocked(
 
         std::unique_ptr<juce::AudioProcessor> rebuiltPlayer;
 
-        if (clip.isMidi)
+        if (clip.generalMidi != nullptr)
+        {
+            auto player = std::make_unique<mixroom::midi::GeneralMidiClipProcessor>(
+                clip.generalMidi, &blockTransportStartSec, &hostSampleRateAtomic,
+                &blockIsPlayingAtomic);
+            applyClipProcessorState(clip, *player);
+            rebuiltPlayer = std::move(player);
+        }
+        else
+        if (clip.preparedMidiAudio != nullptr)
+        {
+            auto player = std::make_unique<TimelineClipProcessor>(
+                clip.preparedMidiAudio, juce::File{}, &blockTransportStartSec,
+                &hostSampleRateAtomic, &blockIsPlayingAtomic);
+            applyClipProcessorState(clip, *player);
+            rebuiltPlayer = std::move(player);
+        }
+        else if (clip.isMidi)
         {
             juce::String createError;
             auto player = createRowMidiClipProcessor(
@@ -9111,7 +9261,8 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
         return {};
     if (options.analysisWithProjectHistory && (!isolated || !analysis ||
             !std::isfinite(options.timelineStartSeconds) ||
-            options.timelineStartSeconds + options.analysisDurationSeconds > 26.0))
+            options.timelineStartSeconds + options.analysisDurationSeconds >
+                (options.renderBudgetMs > 0 ? 57.0 : 26.0)))
         return {};
     if (rowTrial && (!options.preserveRealtimePlayback || options.bypassMasterProcessing ||
                      options.bypassGroupProcessing || options.dryClipRender ||
@@ -9329,6 +9480,8 @@ juce::String JuceEngine::exportMix(const juce::File &outFile, const ExportOption
             clipSnapshot.fadeOutSec = clip.fadeOutSec;
             clipSnapshot.fadeCurve = clip.fadeCurve;
             clipSnapshot.sourceFilePath = clip.sourceFilePath;
+            clipSnapshot.preparedMidiAudio = clip.preparedMidiAudio;
+            clipSnapshot.generalMidi = clip.generalMidi;
             clipSnapshot.midiInstrumentId = clip.midiInstrumentId;
             clipSnapshot.midiInstrumentName = clip.midiInstrumentName;
             clipSnapshot.midiNotes = clip.midiNotes;
@@ -9615,6 +9768,8 @@ juce::String JuceEngine::exportTrack(int trackIndex,
             clipSnapshot.fadeOutSec = clip.fadeOutSec;
             clipSnapshot.fadeCurve = clip.fadeCurve;
             clipSnapshot.sourceFilePath = clip.sourceFilePath;
+            clipSnapshot.preparedMidiAudio = clip.preparedMidiAudio;
+            clipSnapshot.generalMidi = clip.generalMidi;
             clipSnapshot.midiInstrumentId = clip.midiInstrumentId;
             clipSnapshot.midiInstrumentName = clip.midiInstrumentName;
             clipSnapshot.midiNotes = clip.midiNotes;
@@ -10363,6 +10518,25 @@ juce::NamedValueSet JuceEngine::getEngineDiagnostics()
                 : 0.0);
     out.set("realtimeCallbackOverBudgetCount", juce::var((juce::int64)overBudgetCount));
     out.set("realtimeCallbackMaxSamples", maxSamples);
+    if (realtimeCallbackProfile.isEnabled())
+    {
+        juce::Array<juce::var> buckets;
+        for (const auto& count : realtimeCallbackProfile.buckets)
+            buckets.add((juce::int64)count.load(std::memory_order_relaxed));
+        out.set("callbackProfileBuckets", juce::var(buckets));
+        out.set("callbackProfileBucketWidthMs", RealtimeCallbackProfile::bucketWidthMs);
+        out.set("callbackProfileLongestMs", ticksToMilliseconds(
+            realtimeCallbackProfile.longestTicks.load(std::memory_order_acquire), ticksPerSecond));
+        out.set("callbackProfileLongestGraphMs", ticksToMilliseconds(
+            realtimeCallbackProfile.longestGraphTicks.load(std::memory_order_relaxed), ticksPerSecond));
+        out.set("callbackProfileLongestDeadlineMs", ticksToMilliseconds(
+            realtimeCallbackProfile.longestDeadlineTicks.load(std::memory_order_relaxed), ticksPerSecond));
+        out.set("callbackProfileInvalidShape", (juce::int64)
+            realtimeCallbackProfile.invalidShapeCount.load(std::memory_order_relaxed));
+        out.set("callbackProfileLateStarts", (juce::int64)
+            realtimeCallbackProfile.gapCount.load(std::memory_order_relaxed));
+        out.set("callbackProfileDeviceXruns", device != nullptr ? device->getXRunCount() : -1);
+    }
     out.set("realtimeGraphRebuildCommittedCount", juce::var((juce::int64)committedRebuilds));
     out.set("realtimeGraphRebuildImmediateCount", juce::var((juce::int64)immediateRebuilds));
     out.set("realtimeGraphRebuildDeferredCount", juce::var((juce::int64)deferredRebuilds));

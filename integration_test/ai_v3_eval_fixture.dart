@@ -19,9 +19,10 @@ class DevelopmentEvalFixture {
 Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   String fixtureId, {
   int refinementVariant = 0,
+  String? projectName,
 }) async {
   final directory = await ProjectManager.createNewProjectDir(
-    name: 'AI Eval $fixtureId',
+    name: projectName ?? 'AI Eval $fixtureId',
   );
   final audioDirectory = ProjectManager.audioDir(directory);
   await audioDirectory.create(recursive: true);
@@ -91,7 +92,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       withBoundarySilence: withBoundarySilence,
       durationMs: durationMs,
     );
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -121,7 +122,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       throw StateError('Missing bundled audio fixture: $assetPath');
     }
     await source.copy(p.join(audioDirectory.path, fileName));
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -140,7 +141,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     double offset = 0,
     int durationMs = 1200,
   }) {
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -162,19 +163,24 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     case 'midi_bass_v21':
     case 'midi_chord_v21':
     case 'midi_register_v4':
+    case 'midi_register_late_v4':
     case 'midi_stale_v21':
       const piano = 'sfz.vsco.upright_piano';
       const pianoName = 'Upright Piano';
       const drum = 'sfz.virtuosity.mixroom_drum_kit';
       const drumName = 'Mixroom Acoustic Drum Kit';
       final bass = fixtureId == 'midi_bass_v21';
-      final register = fixtureId == 'midi_register_v4';
+      final register = fixtureId == 'midi_register_v4' || fixtureId == 'midi_register_late_v4';
       final chords = fixtureId == 'midi_chord_v21' || register;
       final transpose = [0, 2, -2, 3][refinementVariant];
       addRow(chords ? 'Chords' : bass ? 'Bass' : 'Melody',
           kind: 'instrument', instrumentId: piano, instrumentName: pianoName);
       addRow('Original backing audio');
-      final onset = fixtureId == 'midi_stale_v21' ? 0.0 : bass && refinementVariant == 0 ? 2.05 : 2.0;
+      final onset = switch (fixtureId) {
+        'midi_register_late_v4' => 32.0,
+        'midi_stale_v21' => 0.0,
+        _ => bass && refinementVariant == 0 ? 2.05 : 2.0,
+      };
       Map<String, dynamic> note(int pitch, double beat, double length, double velocity) => {
         'id': 'fixture-${pitch}_$beat',
         'pitch': pitch,
@@ -1135,7 +1141,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       'effects': const <Map<String, dynamic>>[],
     },
   );
-  final refinementFixture = fixtureId == 'midi_register_v4' ||
+  final refinementFixture = fixtureId == 'midi_register_v4' || fixtureId == 'midi_register_late_v4' ||
       (fixtureId.startsWith('midi_') && fixtureId.endsWith('_v21'));
   final eq = {'effectId': 'EQ 3-Band', 'bypassed': false, 'params': <String, dynamic>{}};
   final gain = {'effectId': 'Gain', 'bypassed': false, 'params': <String, dynamic>{'volume': .57}};
@@ -1190,7 +1196,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   );
 }
 
-Map<String, dynamic> _track({
+Map<String, dynamic> developmentEvalTrack({
   required String clipId,
   required String label,
   required int row,

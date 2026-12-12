@@ -18,17 +18,22 @@ String aiAgentConversationId(String sessionId) =>
 
 /// Messages typed while a turn runs. They are sent in order after it ends.
 class AiAgentFollowUps {
-  final List<String> _items = <String>[];
+  final _items = <({String text, bool midiReference})>[];
 
   bool get isEmpty => _items.isEmpty;
   int get length => _items.length;
 
-  void add(String text) {
+  void add(String text, {bool midiReference = false}) {
     final trimmed = text.trim();
-    if (trimmed.isNotEmpty) _items.add(trimmed);
+    if (trimmed.isNotEmpty) {
+      _items.add((text: trimmed, midiReference: midiReference));
+    }
   }
 
-  String? take() => _items.isEmpty ? null : _items.removeAt(0);
+  ({String text, bool midiReference})? takePrompt() =>
+      _items.isEmpty ? null : _items.removeAt(0);
+
+  String? take() => takePrompt()?.text;
 
   void clear() => _items.clear();
 }
@@ -261,11 +266,42 @@ Map<String, dynamic> _agentSelection(
   };
 }
 
+/// Read-only musical context attached explicitly to a chat draft.
+class AiAgentMidiReference {
+  const AiAgentMidiReference({
+    required this.projectId,
+    required this.clipId,
+    required this.fingerprint,
+    required this.startBeat,
+    required this.endBeat,
+    this.role = 'unspecified',
+  });
+
+  final String projectId;
+  final String clipId;
+  final String fingerprint;
+  final double startBeat;
+  final double endBeat;
+  final String role;
+
+  Map<String, dynamic> toJson() => {
+    'project_id': projectId,
+    'clip_id': clipId,
+    'fingerprint': fingerprint,
+    'role': role,
+    'read_only': true,
+    'range': {'start_beat': startBeat, 'end_beat': endBeat},
+  };
+}
+
 /// What the user had selected when they sent a message, as stable ids.
 Map<String, dynamic>? aiAgentMessageSelection({
   int? rowId,
   List<String> clipIds = const <String>[],
   double? playheadBeat,
+  List<AiAgentMidiReference> references = const [],
+  String? referenceRevision,
+  DateTime? referencesExpireAt,
 }) {
   final clips = <String>[];
   for (final id in clipIds) {
@@ -276,6 +312,11 @@ Map<String, dynamic>? aiAgentMessageSelection({
   return <String, dynamic>{
     'row_ids': <int>[if (rowId != null) rowId],
     'clip_ids': clips,
+    if (references.isNotEmpty) ...{
+      'references': references.map((reference) => reference.toJson()).toList(),
+      'reference_revision': referenceRevision,
+      'reference_expires_at_ms': referencesExpireAt?.millisecondsSinceEpoch,
+    },
     if (playheadBeat != null && playheadBeat.isFinite && playheadBeat >= 0)
       'playhead_beat': playheadBeat,
   };
@@ -520,7 +561,10 @@ String aiAgentQuestionText(Map<String, dynamic> frame) {
   final sections = plan['sections'];
   if (sections is! List || sections.isEmpty) return prompt;
   final lines = <String>[prompt, ''];
-  for (final section in sections.whereType<Map>().take(8)) {
+  final visibleSections = plan['composer_workflow'] == 'direct_song_v1'
+      ? 24
+      : 8;
+  for (final section in sections.whereType<Map>().take(visibleSections)) {
     final name = section['name']?.toString().trim() ?? 'Section';
     final parts = section['parts'];
     final roles = parts is List

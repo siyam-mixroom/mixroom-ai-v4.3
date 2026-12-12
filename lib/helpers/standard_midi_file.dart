@@ -5,10 +5,13 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:juce_audio_engine/juce_audio_engine.dart';
+import 'package:mixroom/ai/ai_gain_units.dart';
+import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:path/path.dart' as p;
 
 const midiFileExtensions = ['mid', 'midi'];
+const maxArchivedMidiSourceBytes = 64 * 1024;
 const _maxBytes = 8 * 1024 * 1024;
 const _maxNotes = 50000;
 const _maxTick = 0x0fffffff;
@@ -22,13 +25,62 @@ class MidiFileException implements Exception {
   final String message;
 }
 
+class MidiInitialMix {
+  const MidiInitialMix({
+    required this.volume,
+    required this.pan,
+    required this.events,
+  });
+
+  final int? volume;
+  final int? pan;
+  final int events;
+
+  static MidiInitialMix? fromJson(Object? json) {
+    if (json is! Map) return null;
+    int? controller(Object? value) =>
+        value is int && value >= 0 && value <= 127 ? value : null;
+    final volume = controller(json['volume']);
+    final pan = controller(json['pan']);
+    final events = json['events'];
+    if (events is! int || events <= 0 || (volume == null && pan == null)) {
+      return null;
+    }
+    return MidiInitialMix(volume: volume, pan: pan, events: events);
+  }
+
+  double? get gainUi {
+    final value = volume;
+    if (value == null) return null;
+    if (value == 0) return 0;
+    return rowGainDbToUi(40 * math.log(value / 127) / math.ln10);
+  }
+
+  double? get panUi {
+    final value = pan;
+    if (value == null) return null;
+    return 0.5 + (value - 64) / (value <= 64 ? 128 : 126);
+  }
+}
+
 class MidiFilePart {
+  MidiFilePart._({
+    required this.name,
+    required this.sourceTrack,
+    required this.channel,
+    required this.program,
+    required this.endBeat,
+    required this.initialMix,
+    required this.notes,
+  });
+
   MidiFilePart.fromJson(Map<String, dynamic> data, int ppq)
     : name = data['name'] as String,
       sourceTrack = data['track'] as int,
       channel = data['channel'] as int,
       program = (data['program'] as int) < 0 ? null : data['program'] as int,
       endBeat = (data['end'] as int) / ppq,
+      initialMix = MidiInitialMix.fromJson(data['initialMix']),
       notes = List.unmodifiable([
         for (final (index, List<dynamic> note)
             in (data['notes'] as List).indexed)
@@ -51,11 +103,61 @@ class MidiFilePart {
   final int channel;
   final int? program;
   final double endBeat;
+  final MidiInitialMix? initialMix;
   final List<MidiNote> notes;
+
+  String get requestedSound => generalMidiSoundName(channel, program);
+
+  String? get exactBundledInstrument => channel == 10
+      ? null
+      : switch (program) {
+          9 when notes.every((note) => note.pitch >= 67 && note.pitch <= 96) =>
+            'sfz.vsco.glockenspiel',
+          45 when notes.every((note) => note.pitch >= 55 && note.pitch <= 86) =>
+            'sfz.vsco.violin_ens_pizz',
+          _ => null,
+        };
+
+  /// Project the original clock into ordinary editor beats at import.
+  /// The returned notes keep their original channel and program. Export can
+  /// use its normal high resolution for the projected beats.
+  MidiFilePart preserveTiming(MidiPerformance performance, double projectBpm) {
+    if (performance.conflictingMetadata ||
+        !projectBpm.isFinite ||
+        projectBpm <= 0) {
+      throw const MidiFileException('The source MIDI timing is unavailable.');
+    }
+    double projectBeat(double sourceBeat) =>
+        performance.secondsAtTick((sourceBeat * performance.ppq).round()) *
+        projectBpm /
+        60;
+    return MidiFilePart._(
+      name: name,
+      sourceTrack: sourceTrack,
+      channel: channel,
+      program: program,
+      endBeat: projectBeat(endBeat),
+      initialMix: initialMix,
+      notes: List.unmodifiable([
+        for (final note in notes)
+          MidiNote(
+            id: note.id,
+            pitch: note.pitch,
+            startBeat: projectBeat(note.startBeat),
+            lengthBeats:
+                projectBeat(note.startBeat + note.lengthBeats) -
+                projectBeat(note.startBeat),
+            velocity: note.velocity,
+            midiChannel: note.midiChannel,
+            midiProgram: note.midiProgram,
+          ),
+      ]),
+    );
+  }
 }
 
 class MidiFilePreview {
-  MidiFilePreview.fromJson(Map<String, dynamic> data)
+  MidiFilePreview.fromJson(Map<String, dynamic> data, {this.originalSmfBase64})
     : parts = List.unmodifiable([
         for (final part in data['parts'] as List)
           MidiFilePart.fromJson(
@@ -69,7 +171,8 @@ class MidiFilePreview {
       denominator = data['denominator'] as int,
       hasMapChanges = data['mapChanges'] as bool,
       incompleteNotes = data['unmatched'] as int,
-      ignoredEvents = data['ignored'] as int;
+      ignoredEvents = data['ignored'] as int,
+      performance = MidiPerformance.tryRead(data['performance']);
 
   final List<MidiFilePart> parts;
   final double durationSeconds;
@@ -79,12 +182,31 @@ class MidiFilePreview {
   final bool hasMapChanges;
   final int incompleteNotes;
   final int ignoredEvents;
+  final MidiPerformance? performance;
+  final String? originalSmfBase64;
 
   int get musicalTrackCount =>
       parts.map((part) => part.sourceTrack).toSet().length;
 }
 
-Future<MidiFilePreview> readStandardMidiFile(String path) async {
+String generalMidiSoundName(int channel, int? program) => channel == 10
+    ? 'General MIDI drums'
+    : switch (program) {
+        0 => 'Acoustic Grand Piano',
+        8 => 'Celesta',
+        9 => 'Glockenspiel',
+        32 => 'Acoustic Bass',
+        45 => 'Pizzicato Strings',
+        48 => 'String Ensemble',
+        final int value => 'GM program ${value + 1}',
+        null => 'Default General MIDI piano',
+      };
+
+Future<MidiFilePreview> readStandardMidiFile(
+  String path, {
+  bool includePerformance = false,
+  bool includeOriginal = false,
+}) async {
   if (!isStandardMidiPath(path)) {
     throw const MidiFileException('Choose a .mid or .midi file.');
   }
@@ -105,10 +227,17 @@ Future<MidiFilePreview> readStandardMidiFile(String path) async {
   final output = await JuceAudioEngine.processStandardMidiFile(
     input,
     importing: true,
+    includePerformance: includePerformance,
   );
   return Isolate.run(() {
     final data = _decodeMidiResponse(output);
-    return MidiFilePreview.fromJson(data);
+    return MidiFilePreview.fromJson(
+      data,
+      originalSmfBase64:
+          includeOriginal && input.length <= maxArchivedMidiSourceBytes
+          ? base64Encode(input)
+          : null,
+    );
   });
 }
 
@@ -124,16 +253,20 @@ Map<String, dynamic> _decodeMidiResponse(Uint8List? output) {
 
 class MidiExportClip {
   const MidiExportClip({
+    this.program,
     required this.offsetBeat,
     required this.trimStartBeat,
     required this.trimEndBeat,
     required this.notes,
+    this.projectBeatsPerSourceBeat = 1,
   });
 
   final double offsetBeat;
+  final int? program;
   final double trimStartBeat;
   final double trimEndBeat;
   final List<MidiNote> notes;
+  final double projectBeatsPerSourceBeat;
 }
 
 class MidiExportTrack {
@@ -225,7 +358,11 @@ Map<String, dynamic> prepareMidiExport(
       if (clip.notes.isEmpty) continue;
       final duration = clip.trimEndBeat - clip.trimStartBeat;
       if (duration <= 0) continue;
-      end = math.max(end, tick(clip.offsetBeat + duration));
+      int projectTick(double sourceBeat) => tick(
+        clip.offsetBeat +
+            (sourceBeat - clip.trimStartBeat) * clip.projectBeatsPerSourceBeat,
+      );
+      end = math.max(end, projectTick(clip.trimEndBeat));
       for (final note in clip.notes) {
         final start = math.max(note.startBeat, clip.trimStartBeat);
         final stop = math.min(
@@ -233,8 +370,8 @@ Map<String, dynamic> prepareMidiExport(
           clip.trimEndBeat,
         );
         if (stop <= start || note.velocity <= 0) continue;
-        final first = tick(clip.offsetBeat + (start - clip.trimStartBeat));
-        final next = tick(clip.offsetBeat + (stop - clip.trimStartBeat));
+        final first = projectTick(start);
+        final next = projectTick(stop);
         if (next <= first) {
           throw const MidiFileException(
             'A MIDI note is shorter than the export timing resolution.',
@@ -251,7 +388,7 @@ Map<String, dynamic> prepareMidiExport(
           next,
           (note.velocity * 127).round().clamp(1, 127),
           note.midiChannel ?? track.defaultChannel,
-          note.midiProgram ?? -1,
+          clip.program ?? note.midiProgram ?? -1,
         ]);
       }
     }

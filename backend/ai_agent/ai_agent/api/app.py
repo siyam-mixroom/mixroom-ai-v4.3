@@ -17,7 +17,10 @@ from ..contracts import get_contracts
 from ..observability.logging import configure_logging, get_logger
 from ..quota.service import QuotaService
 from ..storage import db as database
+from .apigw import ApiGatewayBridge
+from .apigw import router as apigw_router
 from .deps import Runtime
+from .dictation import router as dictation_router
 from .routes import router
 from .ws import websocket_endpoint
 
@@ -36,10 +39,17 @@ async def lifespan(app: FastAPI):
         instance_id=f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}",
     )
     database.engine()
+    if settings.apigw_management_url:
+        secret = settings.apigw_bridge_secret.get_secret_value()
+        if settings.env != "staging" or len(secret) < 32:
+            raise RuntimeError("API Gateway requires a protected staging configuration")
+        app.state.apigw = ApiGatewayBridge(app, settings.apigw_management_url, secret)
     log.info("gateway.start", version=__version__, env=settings.env, commands=len(app.state.runtime.contracts.commands))
     try:
         yield
     finally:
+        if bridge := getattr(app.state, "apigw", None):
+            await bridge.close()
         await redis.aclose()
         await database.dispose()
 
@@ -47,6 +57,8 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Mixroom AI Agent", version=__version__, lifespan=lifespan, docs_url="/docs" if get_settings().is_local else None)
     app.include_router(router)
+    app.include_router(dictation_router)
+    app.include_router(apigw_router)
     app.add_api_websocket_route("/v1/ai/ws", websocket_endpoint)
 
     @app.get("/healthz", include_in_schema=False)
