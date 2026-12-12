@@ -9,6 +9,7 @@
 #include "../../../../native/RecordingTimelineClock.h"
 #include "../../../../native/SampledPitchSemantics.h"
 #include "../../../../native/TimelineMidiBoundary.h"
+#include "../../../../native/GeneralMidiRuntime.h"
 
 #include <array>
 #include <atomic>
@@ -4882,7 +4883,10 @@ public:
         double startSec,
         double lengthSec,
         double inFileOffsetSec,
-        std::int64_t loadRequestId);
+        std::int64_t loadRequestId,
+        const juce::MemoryBlock &generalMidi = {},
+        const juce::File &generalMidiBank = {},
+        const juce::String &generalMidiBankKey = {});
     bool installPreparedMidiClipLoad(
         const PreparedMidiClipLoadPtr &preparedLoad);
     bool cancelMidiClipLoad(int clipId, std::int64_t loadRequestId);
@@ -5485,6 +5489,7 @@ private:
         juce::NamedValueSet midiParams;
         double midiSourceTempoBpm = 120.0;
         std::int64_t midiLoadRequestId = 0;
+        mixroom::midi::ClipSchedulePtr generalMidi;
 
         // nodes/processors
         std::shared_ptr<juce::AudioProcessor> playerProcessor; // live timeline processor, mixed by row input

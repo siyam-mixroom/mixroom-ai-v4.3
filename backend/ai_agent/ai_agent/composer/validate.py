@@ -77,7 +77,8 @@ def validate(spec: dict[str, Any], brief: dict[str, Any], manifest: dict[str, An
 
 
 def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest: dict[str, Any],
-                   instrument: dict[str, Any] | None, *, pitched: bool = True) -> Validation:
+                   instrument: dict[str, Any] | None, *, pitched: bool = True,
+                   enforce_style_heuristics: bool = True) -> Validation:
     errors = []
     try:
         validated = parse_notes(notes, _length(brief))
@@ -111,7 +112,7 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
     bars = max(1.0, _length(brief) / beats_per_bar(project["meter"]))
     per_bar = len(validated) / bars
     density = brief.get("density") or "med"
-    if len(validated) > density_note_limit(brief):
+    if enforce_style_heuristics and len(validated) > density_note_limit(brief):
         errors.append(f"density {density} but the part has {per_bar:.1f} notes per bar")
     in_key = 1.0
     if pitched and constraints.get("diatonic_only") and not project.get("key_known", True):
@@ -124,7 +125,7 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
     role = brief["role"]
     harmony_roles = {"bass", "chords", "pad", "arp"}
     background_motif = role in {"melody", "lead"} and (brief.get("song_direction") or {}).get("intended_use") == "background"
-    if pitched and (role in harmony_roles or background_motif):
+    if enforce_style_heuristics and pitched and (role in harmony_roles or background_motif):
         if brief.get("harmony_origin") in {"explicit", "approved_plan"}:
             spans = harmony_spans(brief["harmony"], _length(brief))
         elif any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):

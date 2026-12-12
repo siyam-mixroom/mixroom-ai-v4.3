@@ -10,6 +10,7 @@ typedef MidiImportOptions = ({
   bool adoptTempo,
   bool keepFileTiming,
   bool prepareAiReference,
+  bool useGeneralMidiPlayback,
   Map<int, String> instrumentOverrides,
 });
 
@@ -23,6 +24,8 @@ Future<MidiImportOptions?> showMidiImportOptions(
   required int? preferredRowId,
   required bool canAdoptTempo,
   bool canPrepareAiReference = false,
+  bool allowGeneralMidiPlayback = false,
+  String? generalMidiUnavailableReason,
   Future<({String id, String name})?> Function()? chooseInstrument,
   Future<String> Function(bool fileTiming)? auditionOriginal,
 }) {
@@ -35,6 +38,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
   var position = startBeat;
   var useSourceTempo = false;
   var keepFileTiming = false;
+  var useGeneralMidiPlayback = false;
   final supportsFileTiming = preview.performance?.conflictingMetadata == false;
   final overrides = <int, ({String id, String name})>{};
   var auditionRunning = false;
@@ -56,6 +60,11 @@ Future<MidiImportOptions?> showMidiImportOptions(
             position >= 0 &&
             selected.isNotEmpty &&
             (destination == null || selected.length == 1);
+        final canUseGeneralMidi =
+            allowGeneralMidiPlayback &&
+            destination == null &&
+            selected.length == parts.length &&
+            overrides.isEmpty;
         void accept({required bool prepareAiReference}) =>
             Navigator.pop(dialogContext, (
               partIndices: selected.toList()..sort(),
@@ -64,6 +73,10 @@ Future<MidiImportOptions?> showMidiImportOptions(
               adoptTempo: useSourceTempo,
               keepFileTiming: keepFileTiming,
               prepareAiReference: prepareAiReference,
+              useGeneralMidiPlayback:
+                  !prepareAiReference &&
+                  canUseGeneralMidi &&
+                  useGeneralMidiPlayback,
               instrumentOverrides: {
                 for (final index in selected)
                   if (overrides[index] case final choice?) index: choice.id,
@@ -239,6 +252,16 @@ Future<MidiImportOptions?> showMidiImportOptions(
                       double.tryParse(value.replaceAll(',', '.')) ?? double.nan;
                 }),
               ),
+              if (canUseGeneralMidi)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: useGeneralMidiPlayback,
+                  title: Text(local('Use General MIDI instruments')),
+                  onChanged: (value) =>
+                      setState(() => useGeneralMidiPlayback = value == true),
+                ),
+              if (generalMidiUnavailableReason != null)
+                Text(local(generalMidiUnavailableReason)),
               if (supportsFileTiming)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,

@@ -133,6 +133,9 @@ object JuceBridge {
         lengthSec: Double,
         inFileOffsetSec: Double,
         loadRequestId: Long,
+        generalMidi: ByteArray?,
+        generalMidiBank: String?,
+        generalMidiBankKey: String?,
     ): Boolean
 
     @JvmStatic external fun cancelMidiClipLoadJNI(

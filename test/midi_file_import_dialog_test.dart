@@ -13,6 +13,7 @@ void main() {
     void Function(MidiImportOptions?) receive, {
     bool hasMapChanges = false,
     bool canPrepareAiReference = false,
+    bool allowGeneralMidiPlayback = false,
     Map<String, dynamic>? data,
     Future<({String id, String name})?> Function()? chooseInstrument,
   }) async {
@@ -35,6 +36,7 @@ void main() {
                     preferredRowId: null,
                     canAdoptTempo: !hasMapChanges,
                     canPrepareAiReference: canPrepareAiReference,
+                    allowGeneralMidiPlayback: allowGeneralMidiPlayback,
                     chooseInstrument: chooseInstrument,
                   ),
                 );
@@ -48,6 +50,45 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('General MIDI requires an explicit choice and all parts', (
+    tester,
+  ) async {
+    MidiImportOptions? result;
+    await open(tester, (value) => result = value);
+    final option = find.widgetWithText(
+      CheckboxListTile,
+      'Use General MIDI instruments',
+    );
+    expect(option, findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await open(
+      tester,
+      (value) => result = value,
+      allowGeneralMidiPlayback: true,
+    );
+    await tester.ensureVisible(option);
+    expect(tester.widget<CheckboxListTile>(option).value, isFalse);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import'));
+    await tester.pumpAndSettle();
+    expect(result?.useGeneralMidiPlayback, isTrue);
+
+    await open(
+      tester,
+      (value) => result = value,
+      allowGeneralMidiPlayback: true,
+    );
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Drums'));
+    await tester.pumpAndSettle();
+    expect(option, findsNothing);
+    await tester.tap(find.text('Import'));
+    await tester.pumpAndSettle();
+    expect(result?.useGeneralMidiPlayback, isFalse);
+  });
 
   testWidgets(
     'selects a MIDI part, destination, and exact arrangement position',

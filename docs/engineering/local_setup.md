@@ -70,6 +70,29 @@ as `No member named 'releaseRenderingSequencesAfterStop'` means the local
 xcframework still predates that source change; updating only the header would
 leave the build with a missing symbol at link time.
 
+## General MIDI Platform Fixtures
+
+Android builds use Java 17 and SDK 36. The pinned `better_player` namespace is
+set from its own legacy manifest. The Windows x64 app uses a checksummed ONNX
+Runtime 1.22.0 archive and includes the vendor notices. Set an explicit system
+SDK path if your Windows build already provides that dependency.
+
+Copy the approved iOS JUCE framework into the checkout before rebuilding it
+with the repository script. If the standard CocoaPods source is unavailable,
+prepare the exact ONNX Runtime C and Objective-C pods from the pinned Microsoft
+artifacts. The minimal audio fixture supports a native Apple Silicon simulator.
+The full app currently needs a Rosetta simulator for its FFmpeg plugin.
+
+```sh
+python3 tool/test/prepare_midi_ios_onnxruntime.py /tmp/mixroom-ort-pods \
+  --downloads /tmp/mixroom-ort-downloads
+MIXROOM_IOS_ONNXRUNTIME_PODS=/tmp/mixroom-ort-pods \
+  tool/test/run_midi_native_codec_fixture.sh ios '<simulator-id>' graph
+```
+
+Device requirements and repeatable test commands are in the
+[General MIDI acceptance record](midi-production/IMPLEMENTATION_STATUS.md).
+
 ## Common App Commands
 
 The optional native owner-cloud verification uses the same Flutter/Dart SDK,
@@ -246,3 +269,6 @@ still apply; rebuilding the macOS host includes its optional system TTS bridge.
 ### V4 assistant
 
 Use the [AI agent local setup](../../backend/ai_agent/README.md) for the gateway, worker, disposable Postgres and persistent Redis. Run backend checks with Python 3.12 and the locked development dependencies.
+
+
+The disposable native MIDI codec harness uses the installed Flutter SDK and the repository's JUCE plugin. The Android harness requires JDK 17 and an Android API 29 or newer target. The iOS harness uses the same pinned CocoaPods dependencies as the plugin. [MIDI verification](midi-production/IMPLEMENTATION_STATUS.md)
