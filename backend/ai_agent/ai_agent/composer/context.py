@@ -292,11 +292,19 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
     requested_count = max(len(required), len(requested)) if include_note_events else len(requested)
     read_limit = max(MAX_CONTEXT_CLIPS, min(8, requested_count))
     for clip in candidates[:read_limit]:
+        origin = clip["start_beat"]
+        reference_only = not overlaps(clip)
+        relations = [item["relation"] for item in requested if related(clip, item)]
+        reference_end = origin + (clip["length_beats"] if production_context and relations else min(length, clip["length_beats"]))
+        window = (origin, reference_end) if reference_only else (left, right)
+        binding = bindings.get(clip["clip_id"])
+        if binding:
+            span = binding["range"]
+            window = (span["start_beat"], span["end_beat"])
         try:
             explicit = any(related(clip, item) for item in requested)
             if explicit and include_note_events:
-                origin = clip["start_beat"]
-                first, last = (max(0., left - origin), min(clip["length_beats"], right - origin)) if overlaps(clip) else (0., min(clip["length_beats"], length))
+                first, last = max(0., window[0] - origin), min(clip["length_beats"], window[1] - origin)
                 notes = await reference_window(clip, first, last, read_window, read_notes, snapshot.get("state_digest"))
             else:
                 notes = await source_notes(clip, read_notes)
@@ -304,14 +312,7 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
             unavailable += 1
             continue
         role = clip_role(clip)
-        reference_only = not overlaps(clip)
-        origin = clip["start_beat"]
-        relations = [item["relation"] for item in requested if related(clip, item)]
-        reference_end = origin + (clip["length_beats"] if production_context and relations else min(length, clip["length_beats"]))
-        window = (origin, reference_end) if reference_only else (left, right)
-        if binding := bindings.get(clip["clip_id"]):
-            span = binding["range"]
-            window = (span["start_beat"], span["end_beat"])
+        if binding:
             notes = [note.model_copy(update={"start_beat": max(note.start_beat, window[0] - origin),
                                             "length_beats": min(note.end_beat, window[1] - origin)
                                             - max(note.start_beat, window[0] - origin)})
@@ -330,7 +331,7 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
             # Keep the original clip-relative timing, including held notes. For an
             # extension, the most recent notes are the relevant end of the phrase.
             ordered = sorted(notes, key=lambda note: (note.start_beat, note.pitch))
-            if not reference_only:
+            if not reference_only and not binding:
                 ordered = [note for note in ordered if note.end_beat + origin > left and note.start_beat + origin < right]
             limit = 256
             part["note_events"] = [note.model_dump() for note in
