@@ -21,6 +21,7 @@ def arguments():
     parser.add_argument("--expect-gm", type=int)
     parser.add_argument("--ordinary", action="store_true")
     parser.add_argument("--reopen", action="store_true")
+    parser.add_argument("--offline", action="store_true", help="Deny network access to the test app.")
     return parser.parse_args()
 
 
@@ -62,8 +63,14 @@ def run(args):
 
     samples = []
     with (output / "app.log").open("wb") as app_log:
-        app = subprocess.Popen([str(executable)], env=env, stdout=app_log, stderr=app_log)
-        power = subprocess.Popen(["caffeinate", "-i", "-w", str(app.pid)])
+        command = [str(executable)]
+        if args.offline:
+            command[:0] = [
+                "/usr/bin/sandbox-exec", "-p", "(version 1) (allow default) (deny network*)",
+            ]
+        app = subprocess.Popen(command, env=env, stdout=app_log, stderr=app_log)
+        # Keep the foreground display and system awake for this test process.
+        power = subprocess.Popen(["caffeinate", "-di", "-w", str(app.pid)])
         started = time.monotonic()
         next_sample = 0
         try:

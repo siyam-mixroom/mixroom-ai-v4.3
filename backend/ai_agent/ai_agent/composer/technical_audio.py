@@ -112,7 +112,7 @@ def measure_wav(path: Path, *, revision: str, range_beats: tuple[float, float], 
 
 
 def compare_peak_safety(original: dict[str, Any], trial: dict[str, Any], *,
-                        expected_revisions: tuple[str, str], ceiling_dbtp: float = -1.) -> dict[str, Any]:
+                        expected_revisions: tuple[str, str], ceiling_dbtp: float = -1., target_lufs: float | None = None) -> dict[str, Any]:
     """Compare isolated renders against a stated true-peak ceiling."""
     levels = [take.get("loudness") or {} for take in (original, trial)]
     conditions = ("version", "range_beats", "sample_rate", "channels", "frames")
@@ -131,6 +131,10 @@ def compare_peak_safety(original: dict[str, Any], trial: dict[str, Any], *,
             return {"choose": "original", "reason": "incomplete_peak_or_loudness_evidence"}
         metrics.append((peak, loudness))
     (before_peak, before_lufs), (after_peak, after_lufs) = metrics
+    if target_lufs is not None:
+        improvement = abs(target_lufs - before_lufs) - abs(target_lufs - after_lufs)
+        if after_peak <= ceiling_dbtp and improvement >= .5:
+            return {"choose": "trial", "reason": "closer_to_loudness_target_with_safe_peak"}
     if before_peak > ceiling_dbtp >= after_peak and abs(after_lufs - before_lufs) <= 1.:
         return {"choose": "trial", "reason": "ceiling_met_with_comparable_loudness"}
     return {"choose": "original", "reason": "no_verified_improvement_for_peak_objective"}

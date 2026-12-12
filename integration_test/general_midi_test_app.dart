@@ -83,7 +83,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
   }
 
   Future<void> _openProject({
-    void Function(AudioEditorEvaluationController)? onOpen,
+    void Function(AudioEditorEvaluationController, Route<void>)? onOpen,
   }) async {
     final editor = AudioEditorEvaluationController();
     Set<String> lastPrepared = {};
@@ -109,23 +109,22 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
       }
     });
     try {
-      final route = Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => AudioEditorScreen(
-            mode: 'edit',
-            projectDir: widget.project,
-            isProEntitled: true,
-            evaluationController: editor,
-          ),
+      final route = MaterialPageRoute<void>(
+        builder: (_) => AudioEditorScreen(
+          mode: 'edit',
+          projectDir: widget.project,
+          isProEntitled: true,
+          evaluationController: editor,
         ),
       );
-      onOpen?.call(editor);
+      final closed = Navigator.of(context).push(route);
+      onOpen?.call(editor, route);
       final soakMidi = Platform.environment['MIXROOM_MIDI_SOAK_INPUT'];
       if (soakMidi != null && !_soakStarted) {
         _soakStarted = true;
         unawaited(_runSoak(editor, soakMidi, route));
       }
-      await route;
+      await closed;
     } finally {
       observer.cancel();
     }
@@ -136,7 +135,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
   Future<void> _runSoak(
     AudioEditorEvaluationController editor,
     String midiPath,
-    Future<void> route,
+    Route<void> route,
   ) async {
     final evidence = File('${widget.project.parent.path}/midi-soak.jsonl')
         .openWrite();
@@ -169,8 +168,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
         if (!mounted) {
           throw StateError('The test editor closed before reopening');
         }
-        Navigator.of(context).pop();
-        await route;
+        await _closeSoakProject(editor, route);
         await Future<void>.delayed(const Duration(seconds: 1));
         evidence.writeln(
           jsonEncode({
@@ -180,10 +178,13 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
           }),
         );
         for (var attempt = 1; attempt <= 2; attempt++) {
-          final opened = Completer<AudioEditorEvaluationController>();
+          final opened =
+              Completer<(AudioEditorEvaluationController, Route<void>)>();
           final elapsed = Stopwatch()..start();
-          final reopened = _openProject(onOpen: opened.complete);
-          final reloaded = await opened.future.timeout(
+          final reopened = _openProject(
+            onOpen: (controller, route) => opened.complete((controller, route)),
+          );
+          final (reloaded, loadedRoute) = await opened.future.timeout(
             const Duration(seconds: 5),
           );
           while (!reloaded.isAttached ||
@@ -209,7 +210,7 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
           if (!mounted) {
             throw StateError('The reopened editor closed unexpectedly');
           }
-          Navigator.of(context).pop();
+          await _closeSoakProject(reloaded, loadedRoute);
           await reopened;
         }
       }
@@ -220,6 +221,23 @@ class _MidiTestHomeState extends State<_MidiTestHome> {
     } finally {
       await evidence.close();
     }
+  }
+
+  Future<void> _closeSoakProject(
+    AudioEditorEvaluationController editor,
+    Route<void> route,
+  ) async {
+    // This test needs teardown even when AppKit pauses window animations.
+    Navigator.of(context).removeRoute(route);
+    await route.popped;
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (editor.isAttached) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw StateError('The editor route did not dispose.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await editor.waitForEditorShutdown().timeout(const Duration(seconds: 30));
   }
 
   @override

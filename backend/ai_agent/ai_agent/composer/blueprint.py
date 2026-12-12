@@ -1,7 +1,18 @@
 """Bounded song intent and phrase geometry shared by production parts."""
 from __future__ import annotations
 
+import re
 from typing import Any
+
+SONG_USES = ("background", "featured", "loop", "accompaniment")
+
+
+def requested_song_use(value: Any, request: str) -> str | None:
+    """Retain a clear narration or underscore request across planner handoffs."""
+    if re.search(r"\b(?:(?:background|bg)\s+(?:music|track|bed|musinc)|under\s+(?:speech|narration|dialogue)|underscor(?:e|ing))\b",
+                 request, re.IGNORECASE) and not re.search(r"\b(?:not|no)\s+(?:as\s+)?background\b", request, re.IGNORECASE):
+        return "background"
+    return value if value in SONG_USES else None
 
 
 def normalize_blueprint(raw: dict[str, Any], title: str) -> dict[str, Any]:
@@ -9,11 +20,13 @@ def normalize_blueprint(raw: dict[str, Any], title: str) -> dict[str, Any]:
     constraints = raw.get("constraints")
     return {
         "objective": str(raw.get("objective") or title).strip()[:240] or title,
-        "intended_use": use if use in ("background", "featured", "loop", "accompaniment") else "featured",
+        "intended_use": use if use in SONG_USES else "featured",
         "theme": str(raw.get("theme") or "").strip()[:160],
         "phrase_bars": int(raw["phrase_bars"]) if raw.get("phrase_bars") in (2, 4, 8) else 4,
         "transition": str(raw.get("transition") or "").strip()[:160],
         "ending": str(raw.get("ending") or "").strip()[:160],
+        **{field: raw[field].strip()[:160] for field in ("groove", "dynamics")
+           if isinstance(raw.get(field), str) and raw[field].strip()},
         "constraints": [item.strip()[:120] for item in constraints[:8] if isinstance(item, str) and item.strip()]
         if isinstance(constraints, list) else [],
     }

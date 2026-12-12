@@ -87,7 +87,10 @@ void main() {
     );
     final followUp = editor.substring(followUpStart, followUpEnd);
     expect(followUp, contains('_aiAgentSession?.steer(text)'));
-    expect(followUp, contains('_queueAiAgentFollowUp(text)'));
+    expect(
+      followUp,
+      contains('_queueAiAgentFollowUp(text, midiReference: midiReference)'),
+    );
   });
 
   test('finishing or stopping a request does not erase a typed draft', () {
