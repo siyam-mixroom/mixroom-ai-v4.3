@@ -134,8 +134,19 @@ extension on _AudioEditorScreenState2 {
           code: 'render_unavailable',
         );
       }
-      final waveform = await measureNativeMaster(output, revision: revision,
-          endBeat: endBeat, seconds: seconds, budget: budget);
+      final meterStarted = clock.elapsedMilliseconds;
+      final waveform = await AiAgentWaveformEvaluator.measure(
+        output,
+        gateway: LlmConfig.aiAgentBaseUrl.trim(),
+        revision: revision,
+        startBeat: 0.0,
+        endBeat: endBeat,
+        durationSeconds: seconds,
+        sampleRate: 48000,
+        configuration: 'juce_whole_song_master_pcm16_v1',
+        wholeSong: true,
+        budget: budget,
+      );
       check();
       if (waveform == null) {
         throw const AiAgentQueryException(
