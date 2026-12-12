@@ -29,6 +29,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:archive/archive_io.dart';
 import 'package:mixroom/ffmpeg/ffmpeg.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
+import 'package:mixroom/helpers/midi_project_safety.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_bundle_limits.dart';
@@ -210,6 +211,18 @@ class ProjectManager {
     _rootDirectoryOverrideForTesting = directory;
     _libraryAccount = null;
     _libraryRoot = null;
+  }
+
+  /// Experimental formats may only write to the disposable fixture library.
+  static bool isInTestLibrary(Directory project) {
+    final root = _rootDirectoryOverrideForTesting;
+    if (root == null) return false;
+    try {
+      return p.dirname(project.resolveSymbolicLinksSync()) ==
+          root.resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return false;
+    }
   }
 
   static String _nextProjectId() =>
@@ -880,7 +893,7 @@ class ProjectManager {
   /// must not change the identity used by the working copy and published music.
   static Future<void> prepareFirstPublicationClipIdentities(
     Directory dir, {required void Function() requireWrite}) =>
-      ProjectFileOperations.exclusive(dir, () async {
+      ProjectFileOperations.exclusiveWrite(dir, () async {
         requireWrite();
         if (SharedCloudCachePaths.isManaged(dir)) return;
         // Let each publication caller retain its existing missing-source error.
@@ -908,7 +921,11 @@ class ProjectManager {
     Directory dir,
     Map<String, dynamic> json, {
     void Function()? requireWrite,
-  }) => ProjectFileOperations.exclusive(dir, () => _writeProjectJson(dir, json, requireWrite: requireWrite));
+  }) => ProjectFileOperations.exclusiveWrite(
+    dir,
+    () => _writeProjectJson(dir, json, requireWrite: requireWrite),
+    synchronousIo: _rootDirectoryOverrideForTesting != null,
+  );
 
   static Future<void> _writeProjectJson(
     Directory dir,
@@ -922,6 +939,7 @@ class ProjectManager {
       try {
         final current = jsonDecode(synchronousIo ? f.readAsStringSync() : await f.readAsString());
         if (current is Map) {
+          MidiProjectSafety.guardMetadataWrite(json, current);
           final owner = current['libraryAccountId'] ?? current['cloudAccountId'];
           if (owner is String && owner.isNotEmpty) json['libraryAccountId'] = owner;
           if ((current['cloudPublicationId'] ?? '').toString().isNotEmpty) {
@@ -945,7 +963,7 @@ class ProjectManager {
   static Future<void> mergeCloudPublication(Directory dir,
       FutureOr<void> Function(Map<String,dynamic>) merge, {required void Function() requireWrite,
       bool skipIfUnchanged = false}) =>
-    ProjectFileOperations.exclusive(dir, () async {
+    ProjectFileOperations.exclusiveWrite(dir, () async {
       requireWrite();
       final json = await readProjectJson(dir);
       final before = skipIfUnchanged ? jsonEncode(json) : null;
@@ -1382,6 +1400,7 @@ class ProjectBundle {
     required BundleAudioMode audioMode,
     bool requireCurrentCompatibility = true,
     bool independent = false,
+    MidiProjectBundleMode? midiMode,
     Directory? outputDirectory,
     ProjectCommentsPortableSnapshot? commentsSnapshot,
     bool detachedCloudSource = false,
@@ -1396,6 +1415,15 @@ class ProjectBundle {
     final jsonMap =
         jsonDecode(await projectJson.readAsString()) as Map<String, dynamic>;
     commentsSnapshot?.validateProject(jsonMap);
+    if (MidiProjectSafety.protects(jsonMap) && (!independent || midiMode == null)) {
+      throw StateError(
+        'This MIDI performance needs an independent local bundle before sharing.',
+      );
+    }
+    if (midiMode == MidiProjectBundleMode.compatibleCopy) {
+      if (!independent) throw ArgumentError('A compatible MIDI bundle must be independent.');
+      MidiProjectSafety.makeCompatibleCopy(jsonMap);
+    }
     final commentCloudProjectId = detachedCloudSource ? null :
         (jsonMap['cloudProjectId'] ?? jsonMap['cloud_project_id'])?.toString();
     final projectName = (jsonMap["name"] as String?) ?? "Mixroom Project";
@@ -1518,6 +1546,9 @@ class ProjectBundle {
       if (await projectionFile.exists()) {
         final projection = Map<String, dynamic>.from(jsonDecode(await projectionFile.readAsString()) as Map);
           ProjectManager.stripCloudSyncMetadata(projection);
+          if (midiMode == MidiProjectBundleMode.compatibleCopy) {
+            MidiProjectSafety.makeCompatibleCopy(projection);
+          }
           if (independent) {
             ProjectManager.stripFamilyMetadata(projection);
             projection.remove('undoHistory');
@@ -1785,6 +1816,7 @@ class ProjectBundleImport {
     await recoverInterruptedUpdate(projectDir);
 
     final localJson = await ProjectManager.readProjectJson(projectDir);
+    _requireMidiSafeReplacement(localJson);
     final liveAudioDir = ProjectManager.audioDir(projectDir);
     final liveCompatibilityDir = ProjectCompatibilityService.directoryFor(
       projectDir,
@@ -1807,6 +1839,7 @@ class ProjectBundleImport {
         unpackDir: stagingDir,
       );
       final jsonMap = await _readIncomingProjectJson(stagingDir);
+      _requireMidiSafeReplacement(jsonMap);
       if (cloudContext != null) {
         await _validateIncomingCompatibility(stagingDir);
       }
@@ -1869,9 +1902,10 @@ class ProjectBundleImport {
       }
       await incomingJsonFile.writeAsString(jsonEncode(jsonMap), flush: true);
 
-      await ProjectFileOperations.exclusive(projectDir, () async {
+      await ProjectFileOperations.exclusiveWrite(projectDir, () async {
         try {
           await cloudContext?.checkLocal(projectDir);
+          _requireMidiSafeReplacement(await ProjectManager.readProjectJson(projectDir));
           await _swapDirectory(incoming: stagedAudioDir, dest: liveAudioDir);
           await _swapDirectory(
             incoming: Directory(
@@ -1947,6 +1981,14 @@ class ProjectBundleImport {
           await stagingDir.delete(recursive: true);
         }
       } catch (_) {}
+    }
+  }
+
+  static void _requireMidiSafeReplacement(Map<String, dynamic> document) {
+    if (MidiProjectSafety.protects(document)) {
+      throw StateError(
+        'Import this bundle as a new project to preserve the MIDI performance revision.',
+      );
     }
   }
 

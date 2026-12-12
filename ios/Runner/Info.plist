@@ -113,7 +113,7 @@
 		<key>LSSupportsOpeningDocumentsInPlace</key>
 		<true/>
 		<key>NSMicrophoneUsageDescription</key>
-		<string>We need access to the microphone for audio processing.</string>
+		<string>Mixroom uses the microphone to record tracks, monitor input, and dictate chat drafts when you choose.</string>
 		<key>NSUserTrackingUsageDescription</key>
 		<string>We use this permission to measure the effectiveness of our marketing campaigns and improve Mixroom.</string>
 		<key>NSLocationWhenInUseUsageDescription</key>

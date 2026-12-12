@@ -20,6 +20,9 @@
 #include "JuceHeader.h"
 #import "JuceAudioEnginePlugin.h" // To access debugLogChannel
 #import <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include "../../native/GeneralMidiPreview.h"
+#endif
 #if __has_include(<Flutter/Flutter.h>)
 #import <Flutter/Flutter.h>
 #elif __has_include(<FlutterMacOS/FlutterMacOS.h>)
@@ -3785,11 +3788,48 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 
 @implementation JuceBridge
 
-+ (NSData *)processStandardMidiFileObjC:(NSData *)data importing:(BOOL)importing
++ (NSData *)processStandardMidiFileObjC:(NSData *)data
+                             importing:(BOOL)importing
+                    includePerformance:(BOOL)includePerformance
 {
-    const auto output = mixroom::smf::process(data.bytes, data.length, importing);
+    const auto output = mixroom::smf::process(data.bytes, data.length, importing, includePerformance);
     return [NSData dataWithBytes:output.getData() length:output.getSize()];
 }
+
+#if TARGET_OS_OSX
++ (NSData *)renderGeneralMidiPreviewObjC:(NSString *)inputPath
+                               bankPath:(NSString *)bankPath
+                             outputPath:(NSString *)outputPath
+                             projectBpm:(double)projectBpm
+                               reuseBank:(BOOL)reuseBank
+{
+    juce::var result;
+    try
+    {
+        auto stream = juce::File(juce::String::fromUTF8(inputPath.UTF8String)).createInputStream();
+        mixroom::smf::require(stream != nullptr && stream->openedOk(),
+                              "Could not read the selected MIDI file.");
+        juce::MemoryBlock input;
+        stream->readIntoMemoryBlock(input, mixroom::smf::maxBytes + 1);
+        result = mixroom::midi::renderGeneralMidiPreview(
+            input.getData(), input.getSize(),
+            juce::File(juce::String::fromUTF8(bankPath.UTF8String)),
+            juce::File(juce::String::fromUTF8(outputPath.UTF8String)), projectBpm, reuseBank);
+    }
+    catch (const std::exception& error)
+    {
+        result = mixroom::smf::object({{"error", juce::String(error.what())}});
+    }
+    const auto json = juce::JSON::toString(result, true);
+    return [NSData dataWithBytes:json.toRawUTF8() length:json.getNumBytesAsUTF8()];
+}
+
++ (void)releaseGeneralMidiPreviewBankObjC:(NSString *)bankPath
+{
+    mixroom::midi::releaseGeneralMidiPreviewBank(
+        bankPath == nil ? juce::File{} : juce::File(juceStringFromNSString(bankPath)));
+}
+#endif
 
 
 + (void)setFlutterAssetRootObjC:(NSString *)rootPath
@@ -4432,7 +4472,9 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 
 + (void)pauseObjC
 {
-    juce::MessageManager::callAsync([]
+    // Flutter awaits pause before it seeks or resumes. Commit it before
+    // returning so a delayed pause cannot stop the next playback.
+    juce::MessageManager::callSync([]
                                     { JuceEngine::get().pause(); });
 }
 
@@ -5260,7 +5302,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 
 + (void)setTransportSecondsObjC:(double)seconds
 {
-    juce::MessageManager::callAsync([seconds]
+    juce::MessageManager::callSync([seconds]
                                     { JuceEngine::get().setTransportSeconds(seconds); });
 }
 
@@ -5917,6 +5959,10 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
                lengthSec:(double)lengthSec
          inFileOffsetSec:(double)inFileOffsetSec
            loadRequestId:(int64_t)loadRequestId
+      preparedAudioPath:(NSString *)preparedAudioPath
+             generalMidi:(NSData *)generalMidi
+         generalMidiBank:(NSString *)generalMidiBank
+      generalMidiBankKey:(NSString *)generalMidiBankKey
 {
     const juce::String iid =
         instrumentId != nil ? juceStringFromNSString(instrumentId)
@@ -5940,7 +5986,15 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
             startSec,
             lengthSec,
             inFileOffsetSec,
-            (std::int64_t)loadRequestId);
+            (std::int64_t)loadRequestId,
+            preparedAudioPath == nil
+                ? juce::File{}
+                : juce::File(juceStringFromNSString(preparedAudioPath)),
+            juce::MemoryBlock(generalMidi.bytes, generalMidi.length),
+            generalMidiBank == nil
+                ? juce::File{}
+                : juce::File(juceStringFromNSString(generalMidiBank)),
+            juceStringFromNSString(generalMidiBankKey));
         if (prepared == nullptr)
             return NO;
 

@@ -1284,7 +1284,7 @@ void setJuceAndroidContext(JNIEnv *env, jobject context)
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_mixroom_juce_1audio_1engine_JuceBridge_processStandardMidiFileJNI(
-    JNIEnv* env, jclass, jbyteArray bytes, jboolean importing)
+    JNIEnv* env, jclass, jbyteArray bytes, jboolean importing, jboolean includePerformance)
 {
     if (bytes == nullptr) return nullptr;
     const auto count = env->GetArrayLength(bytes);
@@ -1294,7 +1294,7 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_processStandardMidiFileJNI(
         std::vector<jbyte> input(static_cast<size_t>(count));
         if (count > 0) env->GetByteArrayRegion(bytes, 0, count, input.data());
         if (env->ExceptionCheck()) return nullptr;
-        const auto output = mixroom::smf::process(input.data(), input.size(), importing);
+        const auto output = mixroom::smf::process(input.data(), input.size(), importing, includePerformance);
         const auto outputSize = static_cast<jsize>(output.getSize());
         auto result = env->NewByteArray(outputSize);
         if (result != nullptr)
@@ -1991,12 +1991,29 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_loadMidiClipJNI(JNIEnv *env,
                                                                  jdouble startSec,
                                                                  jdouble lengthSec,
                                                                  jdouble inFileOffsetSec,
-                                                                 jlong loadRequestId)
+                                                                 jlong loadRequestId,
+                                                                 jbyteArray generalMidi,
+                                                                 jstring generalMidiBank,
+                                                                 jstring generalMidiBankKey)
 {
     const juce::String id = juceStringFromJString(env, instrumentId);
     const juce::String name = juceStringFromJString(env, instrumentName);
     const auto notes = parseTimelineMidiNotes(env, notesList);
     const auto params = parseNamedValueSet(env, paramsMap);
+
+    const auto bank = juceStringFromJString(env, generalMidiBank);
+    const auto bankKey = juceStringFromJString(env, generalMidiBankKey);
+    juce::MemoryBlock midi;
+    if (generalMidi != nullptr)
+    {
+        const auto size = env->GetArrayLength(generalMidi);
+        if (size <= 0 || size > mixroom::smf::maxBytes ||
+            !juce::File::isAbsolutePath(bank) || bankKey.length() != 64)
+            return JNI_FALSE;
+        midi.setSize(static_cast<size_t>(size));
+        env->GetByteArrayRegion(generalMidi, 0, size, static_cast<jbyte*>(midi.getData()));
+        if (env->ExceptionCheck()) return JNI_FALSE;
+    }
 
     const auto prepared = JuceEngine::get().prepareBuiltInMidiClipLoad(
         (int)clipIndex,
@@ -2009,7 +2026,10 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_loadMidiClipJNI(JNIEnv *env,
         (double)startSec,
         (double)lengthSec,
         (double)inFileOffsetSec,
-        (std::int64_t)loadRequestId);
+        (std::int64_t)loadRequestId,
+        midi,
+        bank.isEmpty() ? juce::File{} : juce::File(bank),
+        bankKey);
     if (prepared == nullptr)
         return JNI_FALSE;
 

@@ -19,9 +19,10 @@ class DevelopmentEvalFixture {
 Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   String fixtureId, {
   int refinementVariant = 0,
+  String? projectName,
 }) async {
   final directory = await ProjectManager.createNewProjectDir(
-    name: 'AI Eval $fixtureId',
+    name: projectName ?? 'AI Eval $fixtureId',
   );
   final audioDirectory = ProjectManager.audioDir(directory);
   await audioDirectory.create(recursive: true);
@@ -91,7 +92,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       withBoundarySilence: withBoundarySilence,
       durationMs: durationMs,
     );
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -121,7 +122,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
       throw StateError('Missing bundled audio fixture: $assetPath');
     }
     await source.copy(p.join(audioDirectory.path, fileName));
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -140,7 +141,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     double offset = 0,
     int durationMs = 1200,
   }) {
-    tracks.add(_track(
+    tracks.add(developmentEvalTrack(
       clipId: id,
       label: label,
       row: row,
@@ -1195,7 +1196,7 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
   );
 }
 
-Map<String, dynamic> _track({
+Map<String, dynamic> developmentEvalTrack({
   required String clipId,
   required String label,
   required int row,

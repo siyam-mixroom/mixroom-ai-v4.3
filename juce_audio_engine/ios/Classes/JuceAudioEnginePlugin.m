@@ -314,6 +314,33 @@ static dispatch_queue_t MixroomBuiltInMidiClipPreparationQueue(void) {
     return queue;
 }
 
+#if TARGET_OS_OSX
+static dispatch_queue_t MixroomGeneralMidiPreviewQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("mixroom.general-midi-preview", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+// The normal scope closes its bank explicitly. This also releases it if the
+// Dart caller disappears or stops submitting jobs.
+static void MixroomScheduleGeneralMidiBankRelease(void) {
+    static dispatch_source_t timer;
+    if (timer == nil) {
+        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                       MixroomGeneralMidiPreviewQueue());
+        dispatch_source_set_event_handler(timer, ^{
+            [JuceBridge releaseGeneralMidiPreviewBankObjC:nil];
+        });
+        dispatch_resume(timer);
+    }
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC),
+                              DISPATCH_TIME_FOREVER, NSEC_PER_SEC);
+}
+#endif
+
 #if MIXROOM_ENABLE_TEST_HOOKS
 static NSCondition *MixroomMidiClipLoadTestCondition(void) {
     static NSCondition *condition;
@@ -8351,13 +8378,58 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         }
         NSData *input = bytes.data;
         const BOOL importing = [args[@"importing"] boolValue];
+        const BOOL includePerformance = [args[@"includePerformance"] boolValue];
         FlutterResult completion = [result copy];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSData *output = [JuceBridge processStandardMidiFileObjC:input importing:importing];
+            NSData *output = [JuceBridge processStandardMidiFileObjC:input
+                                                           importing:importing
+                                                  includePerformance:includePerformance];
             dispatch_async(dispatch_get_main_queue(), ^{
                 completion([FlutterStandardTypedData typedDataWithBytes:output]);
             });
         });
+#if TARGET_OS_OSX
+    } else if ([call.method isEqualToString:@"renderGeneralMidiPreview"]) {
+        NSString *input = args[@"input"];
+        NSString *bank = args[@"bank"];
+        NSString *output = args[@"output"];
+        NSNumber *projectBpm = args[@"projectBpm"];
+        if (![input isKindOfClass:[NSString class]] ||
+            ![bank isKindOfClass:[NSString class]] ||
+            ![output isKindOfClass:[NSString class]] ||
+            ![projectBpm isKindOfClass:[NSNumber class]]) {
+            result([FlutterError errorWithCode:@"invalid_midi_preview" message:nil details:nil]);
+            return;
+        }
+        FlutterResult completion = [result copy];
+        NSNumber *reuse = args[@"reuseBank"];
+        const BOOL reuseBank = [reuse isKindOfClass:[NSNumber class]] && reuse.boolValue;
+        dispatch_async(MixroomGeneralMidiPreviewQueue(), ^{
+            if (!reuseBank)
+                [JuceBridge releaseGeneralMidiPreviewBankObjC:nil];
+            NSData *response = [JuceBridge renderGeneralMidiPreviewObjC:input
+                                                              bankPath:bank
+                                                            outputPath:output
+                                                            projectBpm:projectBpm.doubleValue
+                                                              reuseBank:reuseBank];
+            if (reuseBank)
+                MixroomScheduleGeneralMidiBankRelease();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion([FlutterStandardTypedData typedDataWithBytes:response]);
+            });
+        });
+    } else if ([call.method isEqualToString:@"releaseGeneralMidiPreviewBank"]) {
+        NSString *bank = args[@"bank"];
+        if (![bank isKindOfClass:[NSString class]] || bank.length == 0) {
+            result([FlutterError errorWithCode:@"invalid_midi_preview_bank" message:nil details:nil]);
+            return;
+        }
+        FlutterResult completion = [result copy];
+        dispatch_async(MixroomGeneralMidiPreviewQueue(), ^{
+            [JuceBridge releaseGeneralMidiPreviewBankObjC:bank];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+        });
+#endif
     } else if ([call.method isEqualToString:@"supportsLiveMidiClipPlayback"]) {
         result(@([JuceBridge supportsLiveMidiClipPlaybackObjC]));
     } else if ([call.method isEqualToString:@"loadMidiClip"]) {
@@ -8373,6 +8445,32 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         double lengthSec = [args[@"lengthSec"] doubleValue];
         double inFileOffsetSec = [args[@"inFileOffsetSec"] doubleValue];
         int64_t loadRequestId = [args[@"loadRequestId"] longLongValue];
+        NSString *preparedAudioPath = nil;
+        NSData *generalMidi = nil;
+        NSString *generalMidiBank = nil;
+        NSString *generalMidiBankKey = nil;
+        if (args[@"generalMidi"] != nil || args[@"generalMidiBank"] != nil ||
+            args[@"generalMidiBankKey"] != nil) {
+            if (![args[@"generalMidi"] isKindOfClass:[FlutterStandardTypedData class]] ||
+                ![args[@"generalMidiBank"] isKindOfClass:[NSString class]] ||
+                ![args[@"generalMidiBankKey"] isKindOfClass:[NSString class]]) {
+                result(@(NO));
+                return;
+            }
+            generalMidi = [args[@"generalMidi"] data];
+            generalMidiBank = args[@"generalMidiBank"];
+            generalMidiBankKey = args[@"generalMidiBankKey"];
+            if (generalMidi.length == 0 || generalMidi.length > 8 * 1024 * 1024 ||
+                generalMidiBankKey.length != 64) {
+                result(@(NO));
+                return;
+            }
+        }
+#if defined(DEBUG) && TARGET_OS_OSX
+        if ([args[@"preparedAudioPath"] isKindOfClass:[NSString class]]) {
+            preparedAudioPath = [args[@"preparedAudioPath"] copy];
+        }
+#endif
         FlutterResult loadResult = [result copy];
         const BOOL builtInInstrument =
             [JuceBridge isBuiltInMidiInstrumentObjC:instrumentId];
@@ -8401,7 +8499,11 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                                           startSec:startSec
                                          lengthSec:lengthSec
                                    inFileOffsetSec:inFileOffsetSec
-                                     loadRequestId:loadRequestId];
+                                     loadRequestId:loadRequestId
+                                preparedAudioPath:preparedAudioPath
+                                       generalMidi:generalMidi
+                                   generalMidiBank:generalMidiBank
+                                generalMidiBankKey:generalMidiBankKey];
             dispatch_async(dispatch_get_main_queue(), ^{
                 loadResult(@(ok));
             });

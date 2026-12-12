@@ -27,7 +27,77 @@ The backend command catalog includes `midi.import_file`, and the fake DAW implem
 
 ## Verification and rollback
 
+### General MIDI development audition
+
+macOS debug builds can show **Audition original MIDI** and **Audition at project tempo** in the import dialog. The audition renders the selected file through a pinned General MIDI reference bank in a native preparation worker. It plays a disposable WAV and leaves the project edit path on ordinary instrument lanes. A single source port and up to two minutes of content are supported. Program changes, standard percussion, starting and changing volume and pan, sustain, expression and pitch bend are audible in this path. The dialog counts unsupported device messages and controls, including modulation and extended banks.
+
+The same debug workflow offers **Keep file note timing**. It projects the file's tempo map into editable note positions at the current project BPM and time-locks the new clips. The ordinary MIDI export writes the projected timing in the project grid. The audition uses the original timed controllers and notes from the selected file.
+
+Set up the reference bank from the upstream distribution and verify the digest before passing its path to the debug build. The exact input is selected on the Mac and also checked before the editor worker loads it. [Sound bank provenance](../../juce_audio_engine/native/third_party/GENERAL_MIDI_PROVENANCE.md)
+
+```bash
+bank_dir=$(mktemp -d)
+curl --fail --location --output "$bank_dir/MuseScore_General.sf3" \
+  https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3
+shasum -a 256 "$bank_dir/MuseScore_General.sf3"
+# Expected 5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3
+flutter test -d macos \
+  --dart-define="MIXROOM_DEV_GM_BANK=$bank_dir/MuseScore_General.sf3" \
+  integration_test/general_midi_preview_macos_test.dart
+```
+
+Use the same Dart define with `flutter run -d macos` to audition from the MIDI import dialog. Production creation requires an approved bank and the live General MIDI flag. The current release bank list is empty.
+
+### Isolated performance save fixture
+
+Run the native interchange fixture with the same reference-bank define and the additional test switch.
+
+```sh
+flutter test -d macos \
+  --dart-define="MIXROOM_DEV_GM_BANK=$bank_dir/MuseScore_General.sf3" \
+  --dart-define=MIXROOM_TEST_MIDI_PERFORMANCE_SAVE=true \
+  integration_test/midi_file_interchange_macos_test.dart
+```
+
+The editor accepts new archives only in a debug project immediately inside the disposable library installed by the fixture, with no cloud project or workspace metadata. The full-file import shares one source archive across its new clips and links it to stable clip IDs and the original projected note IDs. The undo command also carries the archive for redo across reopen when it fits the existing 256 KiB persisted command limit. Multiple clips can refer to the same source channel. The archive carries the source tempo map, selected timing mode and reference-bank digest. The fixture exercises both timing choices. A changing-tempo file includes sustain and a bend placed in a separate source track from the notes.
+
+### Prepared timeline playback
+
+Add `--dart-define=MIXROOM_TEST_GM_TIMELINE=true` to the isolated integration build to exercise prepared General MIDI audio. Select the source-clock case with `--plain-name performance_source_clock`. The optional `MIXROOM_TEST_GM_PRIVATE_MIDI` define points the `private_general_midi` case at the original seven-part Jingle Bells file. The fixture copies the file into a disposable project library and removes the copy after the run. To exercise the compatible instrument path, point the bank define at a missing file and add `--dart-define=MIXROOM_TEST_GM_EXPECT_FALLBACK=true`.
+
+The pilot renders the current notes and supported source controller events to a temporary stereo WAV with the same worker used for the audition. JUCE decodes the WAV off the audio callback, then uses the same in-memory audio in its timeline and export graphs. The editor keeps ordinary MIDI notes as the editable source. Static volume and pan transferred to the row mixer are neutralized in the synth, so the controls apply once. The export snapshot checks the identity of the installed notes and source tempo before reusing the prepared audio.
+
+Import, redo and project reopen verify and stage one private SoundFont copy for the clips prepared together. The serial native worker keeps one decoded sample bank for that batch and starts each clip with independent voices and channel state. The editor releases the bank at the end of the batch. The worker also releases it after 30 seconds of inactivity if a batch ends without cleanup. A single note edit or preview can prepare audio independently. The native worker fixture compares hashes of the cold and reused WAVs and verifies that closing the batch forces a fresh load.
+
+This development build supports a single archived arrangement with up to eight separately owned channels and files up to two minutes. Unsupported events, overlapping notes of the same pitch, shared playable channels and missing banks use the compatible Mixroom instruments. Source timing remains anchored to its imported clock for note edits and project reopen, including when the bank is unavailable. Live keyboard audition for prepared clips and full event remapping for split and duplicate remain separate work. Keep release and shared-project acceptance on the ordinary contract until those gates pass.
+
+
+### Edited MIDI export with source controls
+
+In the opted-in MIDI library, **Source controls**, **Track with source controls** and **Project with source controls** export current notes and supported channel events. Clip scope starts at beat zero. Track and project scopes use the arrangement position. A common source clock reconstructs the tempo and meter map through the exported window. Independent clocks use the project tempo and preserve elapsed timing.
+
+On macOS, the piano roll header for an archived clip shows General MIDI playback and the source program when the bank is active. If the clip plays its assigned Mixroom fallback, the header identifies that instrument. The instrument picker continues to manage the Mixroom assignment.
+
+Left trim restores the applicable source channel setup. Right trim ends the selected channel's voices. Splits and copies use a reference to the original immutable source lane and keep their own note identities. The exporter allocates independent output channels to prevent controls in one clip from cutting voices in another. The MIDI 1.0 channel budget, independent drum-channel collisions and ambiguous repeated-pitch release order can require a smaller selection. The original-file choice is available for captured inputs up to 64 KiB.
+
+Prepared playback and edited export share a frame-ordered lane projection.
+At the same frame, existing key releases precede source controls and new
+attacks. All Sound Off ends existing notes. All Notes Off releases the keys
+and keeps sounding pedal-held notes until the damper lifts. Subsequent notes
+of the same pitch retain their own releases. A trimmed export restores the
+program in use at each held note's original attack, then restores the current
+program. Percussion attacks before the trim are left out, as they are on a
+playback seek. The original-file choice preserves the original byte ordering
+when it is available. [Shared lane projection](../../lib/helpers/midi_performance_channel.dart)
+
 The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
+
+On macOS, **Project Settings → Export WAV stems** creates one 48 kHz, 24-bit WAV
+per populated track in a new folder. All files share the project start and
+full arrangement length. Stems follow the source track's mix state and
+bypass master processing. The renderer masks other tracks in the offline
+snapshot and keeps the live mixer state and undo history. The normal **Export**
+action saves the mix through the native format-specific panel.
 
 ```sh
 cd backend/ai_agent
@@ -50,3 +120,14 @@ For manual QA on a supported native build:
 5. Test picker cancellation, malformed input, an inaccessible export destination, a file with changing tempo or meter, and selecting the source tempo in a project with audio. Run the picker and export workflow on Windows, iOS, and Android and confirm the mobile save flow.
 
 Roll back by reverting the MIDI interchange commits in reverse order. Projects keep their imported MIDI clips as ordinary Mixroom tracks and notes. Builds predating this feature ignore the added note metadata and may discard it if they rewrite the project.
+
+
+### Real-time General MIDI rollout candidate
+
+Add `MIXROOM_TEST_GM_REALTIME=true` to the isolated test app to render MIDI in the native timeline and offline graphs. The native preparation worker verifies the bank, shares decoded samples and schedules the current notes and source controls. Playback instances keep independent voices and row mixing. Read the implementation status for platform evidence, acceptance gates, and the isolated launch command. [General MIDI implementation status](midi-production/IMPLEMENTATION_STATUS.md)
+
+Edited performance export can allocate up to 127 clips with one conductor
+track. A melodic or percussion channel can be reused after an idle MIDI tick.
+Concurrent use of the same percussion channel and more than 15 independent
+melodic channels get separate diagnostics. Keep the original-file export for
+source order or routing that an edited one-port file cannot express.

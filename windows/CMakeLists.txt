@@ -55,6 +55,7 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+include(prepare_onnxruntime.cmake)
 include(flutter/generated_plugins.cmake)
 
 
@@ -88,6 +89,14 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/resources/mixroom_document.ico
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
+if(MIXROOM_ONNXRUNTIME_RUNTIME_FILES)
+  install(FILES ${MIXROOM_ONNXRUNTIME_RUNTIME_FILES}
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+  install(FILES ${MIXROOM_ONNXRUNTIME_NOTICES}
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/licenses/onnxruntime"
     COMPONENT Runtime)
 endif()
 

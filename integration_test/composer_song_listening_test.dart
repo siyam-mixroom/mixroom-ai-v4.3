@@ -12,7 +12,7 @@ import 'test_harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
-      LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   const artifacts = String.fromEnvironment('COMPOSER_SONG_ARTIFACTS');
   const captureStems = bool.fromEnvironment('COMPOSER_SONG_STEMS');
   const cancelDuringRender = bool.fromEnvironment('COMPOSER_SONG_ABORT');
@@ -25,7 +25,7 @@ void main() {
         .cast<Map>()
         .where((trial) => selectedTake.isEmpty || trial['id'] == selectedTake)
         .toList();
-    expect(cases.length, inInclusiveRange(1, 16));
+    expect(cases.length, inInclusiveRange(1, 48));
     for (final trial in cases) {
       final id = trial['id'] as String;
       expect(id, matches(r'^[a-z0-9-]+$'));
@@ -44,7 +44,9 @@ void main() {
     Future<void> closeEditor() async {
       final editor = activeEditor;
       if (editor == null) return;
-      if (editor.isAttached) await tester.pumpWidget(const SizedBox.shrink());
+      if (editor.isAttached) {
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
       await tester.runAsync(
         () =>
             editor.waitForEditorShutdown().timeout(const Duration(seconds: 30)),
@@ -83,13 +85,15 @@ void main() {
             ),
           ),
         );
-        await tester.runAsync(() async {
-          final deadline = DateTime.now().add(const Duration(seconds: 30));
-          while (!editor.isAttached ||
-              editor.snapshot()['project_ready'] != true) {
-            if (DateTime.now().isAfter(deadline)) fail('Could not open $id.');
-            await Future<void>.delayed(const Duration(milliseconds: 50));
+        final startup = Stopwatch()..start();
+        while (!editor.isAttached ||
+            editor.snapshot()['project_ready'] != true) {
+          if (startup.elapsed > const Duration(seconds: 30)) {
+            fail('Could not open $id.');
           }
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.runAsync(() async {
           final clips = (editor.snapshot()['clips'] as List).cast<Map>();
           expect(clips, hasLength(trial['clips'] as int));
           expect(
@@ -101,6 +105,35 @@ void main() {
             clips.every((clip) => (clip['midi_notes'] as List).isNotEmpty),
             isTrue,
           );
+          if (trial['clip_evidence'] case final List expected) {
+            for (final source in expected.cast<Map>()) {
+              final actual = clips.singleWhere(
+                (clip) =>
+                    clip['row_id'] == source['row_id'] &&
+                    ((clip['start_ms'] as num) - (source['start_ms'] as num))
+                            .abs() <
+                        2,
+              );
+              final original = (source['notes'] as List).cast<Map>();
+              final notes = (actual['midi_notes'] as List).cast<Map>()
+                ..sort(_compareNotes);
+              expect(notes, hasLength(original.length), reason: id);
+              for (var i = 0; i < notes.length; i++) {
+                expect(notes[i]['pitch'], original[i]['pitch'], reason: id);
+                for (final field in [
+                  'start_beat',
+                  'length_beats',
+                  'velocity',
+                ]) {
+                  expect(
+                    notes[i][field],
+                    closeTo(original[i][field] as num, 0.000001),
+                    reason: '$id $field',
+                  );
+                }
+              }
+            }
+          }
           final end = clips
               .map(
                 (clip) =>
@@ -133,8 +166,9 @@ void main() {
                       !entity.path
                           .split('/')
                           .last
-                          .startsWith('.composer-pending-'))
+                          .startsWith('.composer-pending-')) {
                     continue;
+                  }
                   final wave = File('${entity.path}/master.wav');
                   if (wave.existsSync() && wave.lengthSync() > 4096) {
                     sawPcm = true;
@@ -203,6 +237,7 @@ void main() {
                 ),
               ),
             );
+            debugPrint('Composer native evidence completed for $id');
             return;
           }
           final output = await JuceAudioEngine.exportMix(
@@ -236,4 +271,12 @@ void main() {
       }
     }
   }, skip: artifacts.isEmpty || !Platform.isMacOS);
+}
+
+int _compareNotes(Map a, Map b) {
+  for (final key in ['start_beat', 'pitch', 'length_beats', 'velocity']) {
+    final order = (a[key] as num).compareTo(b[key] as num);
+    if (order != 0) return order;
+  }
+  return 0;
 }

@@ -52,6 +52,18 @@ advisory diagnosis of legacy syncing; this increment does not rewrite Auto/Manua
 defaults, unassociated uploads, or other legacy behavior. Grouped/managed/pending
 publication paths retain their stronger no-fallback guards.
 
+### Experimental General MIDI projects
+
+General MIDI performance archive creation uses an opt-in disposable debug
+library. A portable performance bundle retains the archive. A detached
+compatible copy uses ordinary instruments and editable notes under a new
+project ID. The older-source editor round trip changed and saved the detached
+copy with the canonical checksum intact. An older binary with direct write
+access to the original local directory can still erase archive data. Canonical
+cloud publication stays gated until the server rejects every incompatible
+writer and the oldest supported released clients pass the round trip.
+[General MIDI acceptance](midi-production/IMPLEMENTATION_STATUS.md#concurrent-writers-and-release-packaging)
+
 ## Release provenance and limits
 
 The [official appcast](https://www.mixroom.ai/downloads/appcast.xml) identifies
@@ -389,3 +401,5 @@ write. Cloud comments stay default-off; released-binary/device gates remain.
 ## Workspace sharing (PRO-214)
 
 PRO-214 workspace sharing uses explicit discovery opt-in (`include_workspace=true`). Older clients keep Personal sharing results and their ordinary ungrouped workspace workflows; workspace grouped results must not enter an older parser or invalidate a mixed discovery page. Legacy grouped writes remain blocked with update guidance. Updated clients validate workspace identity through descriptors, receipts, cache provenance and recovery. Local tests do not establish exact released-binary, physical-device or live-service compatibility.
+
+Advanced local MIDI performance is restricted to independent portable bundles while released-client round trips are pending. A compatible copy retains editable notes and Mixroom instruments under a new project identity.

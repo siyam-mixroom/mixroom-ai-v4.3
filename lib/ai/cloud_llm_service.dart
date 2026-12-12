@@ -21,15 +21,18 @@ class AiPromptRateLimitWindow {
   final int limit;
   final int remaining;
   final DateTime? resetsAt;
+  final bool unlimited;
 
   const AiPromptRateLimitWindow({
     required this.used,
     required this.limit,
     required this.remaining,
     required this.resetsAt,
+    this.unlimited = false,
   });
 
   double get remainingFraction {
+    if (unlimited) return 1.0;
     if (limit <= 0) return remaining > 0 ? 1.0 : 0.0;
     return (remaining / limit).clamp(0.0, 1.0).toDouble();
   }
@@ -43,6 +46,7 @@ class AiPromptRateLimitWindow {
       used: (data['used'] as num?)?.toInt() ?? 0,
       limit: (data['limit'] as num?)?.toInt() ?? 0,
       remaining: (data['remaining'] as num?)?.toInt() ?? 0,
+      unlimited: data['unlimited'] == true,
       resetsAt: resetsAtRaw.isEmpty ? null : DateTime.tryParse(resetsAtRaw),
     );
   }
@@ -52,6 +56,7 @@ class AiPromptRateLimitWindow {
       'used': used,
       'limit': limit,
       'remaining': remaining,
+      if (unlimited) 'unlimited': true,
       if (resetsAt != null) 'resets_at': resetsAt!.toIso8601String(),
     };
   }
@@ -111,6 +116,17 @@ class AiPromptRateLimitStatus {
         return null;
     }
   }
+
+  factory AiPromptRateLimitStatus.fromAgentQuota(Map<String, dynamic> data) =>
+      AiPromptRateLimitStatus.fromJson({
+        ...data,
+        'extra_prompt_bank': {'remaining': data['extra_prompts_remaining'], 'consumed_first': false},
+        'blocked_by': switch (data['blocked_by']) {
+          'daily_prompt_limit' => 'daily_prompts',
+          'weekly_prompt_limit' => 'weekly_prompts',
+          final value => value,
+        },
+      });
 
   factory AiPromptRateLimitStatus.fromJson(Map<String, dynamic>? json) {
     final data = json ?? const <String, dynamic>{};

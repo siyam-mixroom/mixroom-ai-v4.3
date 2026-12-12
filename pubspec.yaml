@@ -83,7 +83,6 @@ dependencies:
   in_app_purchase_android: ^0.5.2
   in_app_purchase_storekit: ^0.4.8
   video_thumbnail: ^0.5.3
-  easy_video_editor: ^0.1.2
 
   googleapis: ^15.0.0
   googleapis_auth: ^2.0.0
@@ -101,7 +100,6 @@ dependencies:
   connectivity_plus: ^6.1.5
   http: ^1.5.0
   image: ^4.5.4
-  image_gallery_saver: ^2.0.3
   material_symbols_icons: ^4.2874.0
   flutter_svg: ^2.2.3
   flutter_webrtc: ^1.2.1

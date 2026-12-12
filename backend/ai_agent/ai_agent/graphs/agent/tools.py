@@ -53,7 +53,7 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "brief": {
             "type": "string",
             "maxLength": 1000,
-            "description": "What the part should sound like and do, in your words: feel, rhythm, register, what to keep and what to change. The composer reads only this, not the chat.",
+            "description": "What the part should sound like and do, in your words: feel, rhythm, register, what to keep and what to change. Always include this for the notation provider.",
         },
         "clip_id": {
             "type": "string",
@@ -92,7 +92,7 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "constraints": {
             "type": "object", "additionalProperties": False,
             "properties": {
-                key: value for key, value in get_contracts().schemas["composition.schema.json"]["$defs"]["CompositionBrief"]
+                key: value for key, value in _COMPOSITION["CompositionBrief"]
                 ["properties"]["constraints"]["properties"].items()
                 if key in {"pitch_range", "avoid_pitch_classes", "max_notes", "diatonic_only"}
             },
@@ -120,6 +120,14 @@ def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
         properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
     settings = get_settings()
     choices = ["llm", "rules", "hybrid"]
+    if settings.is_local:
+        choices.append("direct_midi")
+        constraint_schema = properties["constraints"]
+        direct_constraints = _COMPOSITION["CompositionBrief"]["properties"]["constraints"]["properties"]
+        properties["constraints"] = {**constraint_schema, "properties": {
+            **constraint_schema["properties"],
+            **{name: direct_constraints[name] for name in ("preserve_pitch_sequence", "exact_harmony")},
+        }}
     if settings.is_local and settings.composer_midi_llm_enabled:
         choices.append("midi_llm")
     properties["provider"] = {"type": "string", "enum": choices,
@@ -153,6 +161,15 @@ _PRODUCE_SCHEMA: dict[str, Any] = {
             "minimum": 10,
             "maximum": 1200,
             "description": "Only when the user asked for a length: 180 for '3 min', 90 for 'a minute and a half'.",
+        },
+        "intended_use": {
+            "type": "string", "enum": ["background", "featured", "loop", "accompaniment"],
+            "description": "Preserve the user's intended use. Music under narration or speech is background. New parts under a selected melody are accompaniment.",
+        },
+        "reference_clip_ids": {
+            "type": "array", "maxItems": 8, "uniqueItems": True,
+            "items": {"type": "string", "minLength": 1, "maxLength": 160},
+            "description": "Known MIDI clips to keep as read-only references. For accompaniment use kind new_song and the user's selected clip IDs.",
         },
         "continue_after_build": {
             "type": "boolean",

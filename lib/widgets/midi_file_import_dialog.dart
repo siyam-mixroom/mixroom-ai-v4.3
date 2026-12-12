@@ -8,7 +8,9 @@ typedef MidiImportOptions = ({
   int? destinationRowId,
   double startBeat,
   bool adoptTempo,
+  bool keepFileTiming,
   bool prepareAiReference,
+  bool useGeneralMidiPlayback,
   Map<int, String> instrumentOverrides,
 });
 
@@ -22,7 +24,10 @@ Future<MidiImportOptions?> showMidiImportOptions(
   required int? preferredRowId,
   required bool canAdoptTempo,
   bool canPrepareAiReference = false,
+  bool allowGeneralMidiPlayback = false,
+  String? generalMidiUnavailableReason,
   Future<({String id, String name})?> Function()? chooseInstrument,
+  Future<String> Function(bool fileTiming)? auditionOriginal,
 }) {
   final parts = preview.parts;
   final selected = {for (var index = 0; index < parts.length; index++) index};
@@ -32,7 +37,12 @@ Future<MidiImportOptions?> showMidiImportOptions(
       : null;
   var position = startBeat;
   var useSourceTempo = false;
+  var keepFileTiming = false;
+  var useGeneralMidiPlayback = false;
+  final supportsFileTiming = preview.performance?.conflictingMetadata == false;
   final overrides = <int, ({String id, String name})>{};
+  var auditionRunning = false;
+  var auditionMessage = '';
   return showEditorGlassDialog<MidiImportOptions>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -50,18 +60,43 @@ Future<MidiImportOptions?> showMidiImportOptions(
             position >= 0 &&
             selected.isNotEmpty &&
             (destination == null || selected.length == 1);
+        final canUseGeneralMidi =
+            allowGeneralMidiPlayback &&
+            destination == null &&
+            selected.length == parts.length &&
+            overrides.isEmpty;
         void accept({required bool prepareAiReference}) =>
             Navigator.pop(dialogContext, (
               partIndices: selected.toList()..sort(),
               destinationRowId: destination,
               startBeat: position,
               adoptTempo: useSourceTempo,
+              keepFileTiming: keepFileTiming,
               prepareAiReference: prepareAiReference,
+              useGeneralMidiPlayback:
+                  !prepareAiReference &&
+                  canUseGeneralMidi &&
+                  useGeneralMidiPlayback,
               instrumentOverrides: {
                 for (final index in selected)
                   if (overrides[index] case final choice?) index: choice.id,
               },
             ));
+        Future<void> playAudition(bool fileTiming) async {
+          final play = auditionOriginal;
+          if (play == null || auditionRunning) return;
+          setState(() {
+            auditionRunning = true;
+            auditionMessage = local('Preparing MIDI audition');
+          });
+          final result = await play(fileTiming);
+          if (!context.mounted) return;
+          setState(() {
+            auditionRunning = false;
+            auditionMessage = local(result);
+          });
+        }
+
         return buildMidiFileDialog(
           title: local('Import MIDI file'),
           content: Column(
@@ -87,7 +122,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
                   'Mixroom preserves note timing in beats and keeps the project time signature.',
                 ),
               ),
-              if (preview.hasMapChanges)
+              if (preview.hasMapChanges && !keepFileTiming)
                 Text(
                   local(
                     'Tempo and time-signature changes in this file will be skipped.',
@@ -95,6 +130,25 @@ Future<MidiImportOptions?> showMidiImportOptions(
                 ),
               if (preview.incompleteNotes > 0)
                 Text(local('Unpaired and zero-length notes will be skipped.')),
+              if (auditionOriginal != null) ...[
+                Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: auditionRunning
+                          ? null
+                          : () => playAudition(true),
+                      child: Text(local('Audition original MIDI')),
+                    ),
+                    TextButton(
+                      onPressed: auditionRunning
+                          ? null
+                          : () => playAudition(false),
+                      child: Text(local('Audition at project tempo')),
+                    ),
+                  ],
+                ),
+                if (auditionMessage.isNotEmpty) Text(auditionMessage),
+              ],
               if (usedMixEvents > 0)
                 Text(
                   local(
@@ -198,7 +252,32 @@ Future<MidiImportOptions?> showMidiImportOptions(
                       double.tryParse(value.replaceAll(',', '.')) ?? double.nan;
                 }),
               ),
-              if (canAdoptTempo)
+              if (canUseGeneralMidi)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: useGeneralMidiPlayback,
+                  title: Text(local('Use General MIDI instruments')),
+                  onChanged: (value) =>
+                      setState(() => useGeneralMidiPlayback = value == true),
+                ),
+              if (generalMidiUnavailableReason != null)
+                Text(local(generalMidiUnavailableReason)),
+              if (supportsFileTiming)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: keepFileTiming,
+                  title: Text(local('Keep file note timing')),
+                  subtitle: Text(
+                    local(
+                      'Place the notes at their original times and keep the project tempo.',
+                    ),
+                  ),
+                  onChanged: (value) => setState(() {
+                    keepFileTiming = value == true;
+                    if (keepFileTiming) useSourceTempo = false;
+                  }),
+                ),
+              if (canAdoptTempo && !keepFileTiming)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   value: useSourceTempo,
@@ -206,7 +285,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
                   onChanged: (value) =>
                       setState(() => useSourceTempo = value == true),
                 )
-              else
+              else if (!keepFileTiming)
                 Text(local('Keep the current project tempo')),
             ],
           ),
