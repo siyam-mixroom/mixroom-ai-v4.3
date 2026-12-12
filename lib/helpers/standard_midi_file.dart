@@ -253,6 +253,7 @@ Map<String, dynamic> _decodeMidiResponse(Uint8List? output) {
 
 class MidiExportClip {
   const MidiExportClip({
+    this.program,
     required this.offsetBeat,
     required this.trimStartBeat,
     required this.trimEndBeat,
@@ -261,6 +262,7 @@ class MidiExportClip {
   });
 
   final double offsetBeat;
+  final int? program;
   final double trimStartBeat;
   final double trimEndBeat;
   final List<MidiNote> notes;
@@ -386,7 +388,7 @@ Map<String, dynamic> prepareMidiExport(
           next,
           (note.velocity * 127).round().clamp(1, 127),
           note.midiChannel ?? track.defaultChannel,
-          note.midiProgram ?? -1,
+          clip.program ?? note.midiProgram ?? -1,
         ]);
       }
     }

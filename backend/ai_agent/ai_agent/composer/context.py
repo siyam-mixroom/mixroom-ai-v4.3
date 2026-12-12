@@ -7,7 +7,7 @@ from itertools import pairwise
 from typing import Any
 
 from .models import MidiNote, contract_problems
-from .source import IncompleteSource, NoteReader, source_notes
+from .source import IncompleteSource, NoteReader, reference_window, source_notes
 from .theory import beats_per_bar, chord_classes, degree_class
 
 MAX_CONTEXT_CLIPS = 3
@@ -210,7 +210,7 @@ def _existing_harmony(notes: list[MidiNote], offset: float, length: float) -> li
 
 async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_notes: NoteReader | None,
                         staged: list[dict[str, Any]] | None = None, *, include_note_events: bool = False,
-                        production_context: bool = False) -> dict[str, Any]:
+                        production_context: bool = False, read_window=None) -> dict[str, Any]:
     left = brief["target"]["start_beat"]
     length = brief_length(brief)
     right = left + length
@@ -256,10 +256,19 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
     measured: list[dict[str, Any]] = []
     explicit_harmony_ref = any(item["relation"] == "follow_harmony" for item in relationships)
     requested = list(relationships)
-    read_limit = max(MAX_CONTEXT_CLIPS, min(8, len(requested)))
+    required = {clip["clip_id"] for clip in candidates for item in requested if related(clip, item)
+                and ("clip_id" in item["target"] or overlaps(clip))}
+    requested_count = max(len(required), len(requested)) if include_note_events else len(requested)
+    read_limit = max(MAX_CONTEXT_CLIPS, min(8, requested_count))
     for clip in candidates[:read_limit]:
         try:
-            notes = await source_notes(clip, read_notes)
+            explicit = any(related(clip, item) for item in requested)
+            if explicit and include_note_events:
+                origin = clip["start_beat"]
+                first, last = (max(0., left - origin), min(clip["length_beats"], right - origin)) if overlaps(clip) else (0., min(clip["length_beats"], length))
+                notes = await reference_window(clip, first, last, read_window, read_notes, snapshot.get("state_digest"))
+            else:
+                notes = await source_notes(clip, read_notes)
         except IncompleteSource:
             unavailable += 1
             continue
@@ -304,6 +313,9 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
     incomplete_required: list[str] = []
     if production_context:
         parts, omitted, incomplete_required = _bound_song_parts(parts)
+    if include_note_events:
+        included = {part.get("clip_id") for part in parts}
+        incomplete_required.extend(f"clip {clip_id}" for clip_id in sorted(required - included))
     bounded = unavailable or len(candidates) > read_limit or any(part.get("note_events_truncated") for part in parts)
     return {
         "coverage": "bounded" if bounded or omitted or incomplete_required else "complete",

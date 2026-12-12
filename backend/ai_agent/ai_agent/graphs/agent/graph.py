@@ -456,8 +456,12 @@ def _whole_song_approval(ctx: dispatch.JobContext, call: dict[str, Any], round_n
 
     original, trial = (result[key]["loudness"] for key in ("baseline", "candidate"))
     text = (f"I rendered the whole song twice. The original measured {original['true_peak_dbtp']:.1f} dBTP "
-            f"and {original['integrated_lufs']:.1f} LUFS. The isolated master trim measured "
-            f"{trial['true_peak_dbtp']:.1f} dBTP and {trial['integrated_lufs']:.1f} LUFS. Apply that master gain?")
+            f"and {original['integrated_lufs']:.1f} LUFS. The isolated master gain adjustment measured "
+            f"{trial['true_peak_dbtp']:.1f} dBTP and {trial['integrated_lufs']:.1f} LUFS.")
+    if (target := result.get("target_lufs")) is not None:
+        text += (f" This meets the {target:g} LUFS target." if abs(trial["integrated_lufs"] - target) <= 1
+                 else f" This still misses the {target:g} LUFS target.")
+    text += " Apply that master gain?"
     return {"kind": "confirm", "question_id": stable_id(ctx.run_id, f"whole-song-peak:{round_no}"),
             "prompt": text, "commands": [{"name": MASTER_GAIN_COMMAND, "args": result["proposal"]}],
             "digest": result["revision_before"], "label": "Apply verified master gain", "round": round_no, "calls": [call],
@@ -519,9 +523,13 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
         proof["decision"] = "applied_readback_unavailable"
     if verified:
         levels = proof["final"]["loudness"]
-        lead = "I built the arrangement and verified the master gain" if pending.get("production_peak") else "I applied and verified the master gain"
+        lead = "I applied and verified the master gain"
         text = (f"{lead} at {levels['true_peak_dbtp']:.1f} dBTP "
                 f"and {levels['integrated_lufs']:.1f} LUFS. The edit is available in Undo.")
+        if (objective := pending["whole_song_trial"].get("target_lufs")) is not None:
+            status = "met" if abs(levels["integrated_lufs"] - objective) <= 1 else "unmet"
+            proof.update(loudness_status=status, target_lufs=objective, peak_status="met")
+            text += f" Loudness target {status} ({objective:g} LUFS)."
     else:
         text = "The master gain was saved. The final native render could not verify the approved comparison. Review the result before keeping it."
     payload = {"ok": verified, "applied": True, "verified": verified, **proof,
@@ -530,7 +538,7 @@ async def _commit_whole_song_peak(ctx: dispatch.JobContext, pending: dict[str, A
     return {**applied, "messages": _answer_calls(calls, payload), "stop": True, "result_text": text,
             "whole_song_verification": {"scope": "whole_song", **{name: payload[name] for name in (
                 "applied", "verified", "decision", "baseline", "candidate", "receipt_ids")},
-                **({"final": proof["final"]} if "final" in proof else {})}}
+                **{key: proof[key] for key in ("final", "loudness_status", "peak_status", "target_lufs") if key in proof}}}
 
 
 async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
@@ -960,10 +968,12 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         **({"midi_refinement_outcome": applied["midi_refinement_outcome"]} if applied.get("midi_refinement_outcome") else {}),
     }
     if pending.get("production_peak") and (verification := applied.get("whole_song_verification")):
+        outcome = state.get("production_outcome") or {}
+        complete = (verification["verified"] and (outcome.get("arrangement_verification") or {}).get("complete")
+                    and verification.get("loudness_status", "met") == "met")
         update["production_outcome"] = {
-            **(state.get("production_outcome") or {}),
-            "audio_verification": verification,
-            **({"status": "completed", "verified_revision": applied["revision_after"]} if verification["verified"] else {}),
+            **outcome, "audio_verification": verification, "status": "completed" if complete else "partial",
+            **({"verified_revision": applied["revision_after"]} if verification["verified"] else {}),
         }
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
@@ -1034,10 +1044,7 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
 
     if supports_whole_song_peak(ctx.manifest):
         settings = get_settings()
-        ctx.meta["whole_song_selection_deadline"] = min(
-            _cfg()["started"] + settings.agent_production_timeout_seconds,
-            time.monotonic() + settings.composer_whole_song_refinement_seconds,
-        ) - settings.composer_whole_song_render_seconds
+        ctx.meta["production_deadline"] = _cfg()["started"] + settings.agent_production_timeout_seconds
     ctx.meta.pop("goal_verified_revision", None)
     goal_ctx = dataclasses.replace(ctx, payload=payload)
     return await _detached(invoke_goal(goal_ctx, resume_value=resume_value))
@@ -1078,7 +1085,7 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
     text = (outcome.text or "").strip() or "Done."
     details = dict(outcome.details or {})
     audio = dict(details.get("audio_verification") or {})
-    if candidate := audio.pop("pending_native_peak", None):
+    if (candidate := audio.pop("pending_native_peak", None)) and (details.get("arrangement_verification") or {}).get("complete"):
         details["audio_verification"] = audio
         if not await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
             return {"pending": _whole_song_approval(ctx, call, int(state.get("tool_rounds") or 0), candidate, production=True),
@@ -1233,6 +1240,7 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
             commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=str(ctx.payload.get("text") or said),
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
             read_notes=reader, evidence=composition,
+            read_window=(lambda args: ctx.bridge.query("clip.reference_notes", args)) if "clip.reference_notes" in ctx.manifest.get("queries", []) else None,
         )
         if error:
             code = error.partition(":")[0]

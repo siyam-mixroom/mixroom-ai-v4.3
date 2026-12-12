@@ -98,7 +98,20 @@ Future<void> main() async {
     );
     stdout.writeln('Approved the production plan without prior project edits.');
     await editor.submit('Build it');
-    await submission.timeout(const Duration(minutes: 7));
+    var finished = false;
+    final result = submission.whenComplete(() => finished = true);
+    if (const bool.fromEnvironment('AI_AGENT_WHOLE_SONG_PEAK')) {
+      await _until(() {
+        final state = editor.snapshot();
+        return finished || (state['waiting_for_ai_choice'] == true &&
+            state['has_verified_master_trial'] == true);
+      }, const Duration(minutes: 7), 'No master decision arrived.');
+      if (!finished) {
+        stdout.writeln('Approved the verified isolated master trial.');
+        await editor.submit('Apply');
+      }
+    }
+    await result.timeout(const Duration(minutes: 7));
     final clips = (editor.snapshot()['clips'] as List).cast<Map>();
     _require(
       clips.length >= 4 &&
@@ -106,6 +119,15 @@ Future<void> main() async {
           clips.every((clip) => (clip['midi_notes'] as List).isNotEmpty),
       'Expected an editable multi-track arrangement.',
     );
+    if (const bool.fromEnvironment('MIXROOM_TEST_GM_REALTIME')) {
+      final installed = editor.snapshot()['realtime_midi_clips'] as Map;
+      final gm = clips.where((clip) =>
+          clip['instrument_id'].toString().startsWith('mixroom.gm.'));
+      _require(
+        gm.isNotEmpty && gm.every((clip) => installed.containsKey(clip['clip_id'])),
+        'The approved GM instruments must use the native GM renderer.',
+      );
+    }
     final end = clips
         .map((clip) => (clip['start_ms'] as num) + (clip['length_ms'] as num))
         .reduce((a, b) => a > b ? a : b);

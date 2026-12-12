@@ -1361,7 +1361,8 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         name: clip.label,
         archive: archive,
         binding: binding,
-        notes: copyMidiNotesForEditing(clip.midiNotes),
+        notes: [for (final note in clip.midiNotes)
+          note.copy(programOverride: ComposerGmPatch.resolve(clip.instrumentId)?.program)],
         startSec: scope == _MidiExportScope.clipPerformance ? 0.0 : clip.offset,
         trimSec: clip.trimStart.inMicroseconds / 1000000 / ratio,
         lengthSec: _clipTimelineDurationSec(clip),
@@ -1541,6 +1542,7 @@ extension _AudioEditorMidiFiles on _AudioEditorScreenState2 {
         final sourceBeatsPerSecond = _resolvedClipSourceTempoBpm(clip) / 60;
         clips.add(
           MidiExportClip(
+            program: ComposerGmPatch.resolve(clip.instrumentId)?.program,
             offsetBeat: clip.offset * _tempo / 60,
             trimStartBeat:
                 clip.trimStart.inMicroseconds / 1e6 * sourceBeatsPerSecond,
