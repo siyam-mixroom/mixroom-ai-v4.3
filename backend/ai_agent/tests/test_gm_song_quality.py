@@ -52,13 +52,19 @@ async def test_locked_window_keeps_held_note_and_refuses_incomplete_or_stale_dat
             await reference_window(clip, 8., 12., read, None, "r1")
 
 
-@pytest.mark.parametrize("headroom,expected", [(0., "loudness_target_unmet"), (11., "approval_required")])
-async def test_quiet_vlog_accepts_only_safe_measured_gain(headroom, expected):
+@pytest.mark.parametrize("headroom,remaining,expected", [
+    (0., 20., "loudness_target_unmet"),
+    (11., 20., "approval_required"),
+    (11., 10., "budget_exhausted"),
+])
+async def test_quiet_vlog_accepts_only_safe_measured_gain(headroom, remaining, expected):
     revision, after = "a" * 64, "b" * 64
+    sent = []
 
     class Bridge:
         async def query(self, name, args, *, timeout_s):
             gain = args["gain_db"]
+            sent.append(gain)
             changed = gain is not None or args["expected_state_digest"] == after
             wave = _waveform(args["expected_state_digest"], gain, low=changed)
             level = 6. if changed else 0.
@@ -69,13 +75,17 @@ async def test_quiet_vlog_accepts_only_safe_measured_gain(headroom, expected):
         async def steering(self, _):
             return []
 
-    result = await choose_whole_song_peak(Bridge(), revision, [], deadline=monotonic() + 10., target_lufs=-14.)
+    result = await choose_whole_song_peak(Bridge(), revision, [], deadline=monotonic() + remaining, target_lufs=-14.)
     assert result["decision"] == expected
-    if headroom:
+    if expected == "approval_required":
         assert result["proposal"]["gain_db"] == 6.
+        assert result["verification_seconds"] >= 3.
         assert result["candidate"]["loudness"]["integrated_lufs"] == pytest.approx(-25.1)
         proof = await verify_whole_song_peak(Bridge(), result, after, deadline=monotonic() + 10.)
         assert proof["decision"] == "verified_applied"
+    elif expected == "budget_exhausted":
+        assert result["reason"] == "verification_reserve"
+        assert sent == [None]
 
 
 async def test_windowed_vlog_measurements_do_not_certify_the_master(monkeypatch):
@@ -160,8 +170,8 @@ async def test_approved_master_requires_both_arrangement_and_loudness(monkeypatc
     assert result["production_outcome"]["verified_revision"] == "verified"
 
 
-@pytest.mark.parametrize("remaining,should_render", [(350., True), (20., False)])
-async def test_master_budget_begins_at_mastering_and_reserves_final_readback(monkeypatch, remaining, should_render):
+@pytest.mark.parametrize("remaining,should_render", [(350., True), (20., True), (.5, False)])
+async def test_master_budget_begins_at_mastering_and_stays_within_turn(monkeypatch, remaining, should_render):
     from types import SimpleNamespace
 
     from ai_agent.composer import peak_refinement
@@ -176,12 +186,15 @@ async def test_master_budget_begins_at_mastering_and_reserves_final_readback(mon
     monkeypatch.setattr(peak_refinement, "choose_whole_song_peak", choose)
     now = monotonic()
     ctx = SimpleNamespace(bridge=AsyncMock(), manifest={}, payload={"ask_via_agent": True},
-                          meta={"production_deadline": now + remaining})
+                          meta={"production_turn_deadline": now + remaining})
     ctx.bridge.snapshot.return_value = {"state_digest": "arranged"}
     result = await graph._master_batch({"plan": {"mix": {"targets": {"true_peak_dbtp": -1., "integrated_lufs": -14.}}},
                                         "arrangement_verification": {"end_beat": 128}}, ctx)
     if should_render:
-        assert choose.await_count == 1 and now + 109 < choose.await_args.kwargs["deadline"] < now + 111
+        assert choose.await_count == 1
+        deadline = choose.await_args.kwargs["deadline"]
+        assert now + min(remaining, 155.) <= deadline < now + min(remaining, 155.) + 1.
+        assert deadline <= ctx.meta["production_turn_deadline"]
     else:
         assert choose.await_count == 0 and "budget" in result["error"]
 
@@ -238,7 +251,7 @@ async def test_vlog_mix_stages_only_owned_rows_from_a_current_whole_song_render(
     manifest = {"commands": ["mix.apply_goal", "row.adjust_gain_db", "project.set_master_gain_db"],
                 "queries": ["analysis.rows", "analysis.whole_song_peak", "project.snapshot"], "access": {"can_mutate": True}}
     ctx = SimpleNamespace(run_id="song", payload={"ask_via_agent": True}, manifest=manifest,
-                          meta={"production_deadline": monotonic() + 600., "goal_verified_revision": "r"},
+                          meta={"production_turn_deadline": monotonic() + 600., "goal_verified_revision": "r"},
                           bridge=SimpleNamespace(snapshot=AsyncMock(return_value=snapshot), query=AsyncMock(return_value={})))
     wave = {"scope": "project", "project_revision": "r", "render_config": "juce_whole_song_master_pcm16_v1",
             "range_beats": [0, 240], "pcm_sha256": "a" * 64, "trial_gain_db": None,
@@ -258,6 +271,12 @@ async def test_vlog_mix_stages_only_owned_rows_from_a_current_whole_song_render(
     batch.assert_awaited_once()
     await graph._mix_batch({**state, **result}, ctx)
     batch.assert_awaited_once()
+
+    ctx.meta["production_turn_deadline"] = monotonic() + 20.
+    assert not (await graph._mix_batch(state, ctx))["receipts"]
+    render.assert_awaited_once()
+    batch.assert_awaited_once()
+    ctx.meta["production_turn_deadline"] = monotonic() + 600.
 
     for override in ({"project_revision": "old"}, {"range_beats": [0, 32]}, {"scope": None}, {"trial_gain_db": 6.},
                      {"loudness": {"integrated_lufs": -38., "true_peak_dbtp": -1.4}},
