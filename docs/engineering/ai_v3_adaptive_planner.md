@@ -28,7 +28,11 @@ PRO-11 local comments add a separate composer and draft store. They do not enter
 planning or alter the immutable V3 snapshot. Existing planner guidance and gates
 remain applicable until the separate comment-assistance increment.
 
-File-picker and Finder MIDI import resolve the source instrument and starting mixer values through the local editor. The planner accesses imported material through the existing editor capabilities after import. [Standard MIDI files](standard_midi_files.md)
+File-picker and Finder MIDI import resolve the source instrument and starting mixer values through the local editor. The planner accesses imported material through the existing editor capabilities after import. The debug General MIDI audition and performance export are local editor actions. [Standard MIDI files](standard_midi_files.md) The bank provider belongs to the local editor import and playback path. Project-write permissions still apply to deterministic edits of imported source notes. Imported notes keep their existing local edit capabilities when the creation flag is off.
+
+An edited imported MIDI clip retains its immutable source events while exposing its current notes through the existing editor snapshot.
+
+The timed General MIDI schedule is derived by the editor from local archive data and current notes. Playback and export use the same admitted native schedule.
 
 ## Objective and evidence
 

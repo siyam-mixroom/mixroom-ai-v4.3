@@ -61,6 +61,7 @@ import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_family.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/midi_project_safety.dart';
 import 'package:mixroom/helpers/project_storage_size.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_version_store.dart';
@@ -6621,6 +6622,40 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         access = DawProjectAccessPolicy.shared(record.context(auth), auth);
         await access.validateProject(meta.dir);
       }
+      MidiProjectBundleMode? midiMode;
+      final source = await ProjectManager.readProjectJson(meta.dir);
+      if (!mounted) return null;
+      if (MidiProjectSafety.protects(source)) {
+        midiMode = await showDialog<MidiProjectBundleMode>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Export MIDI performance'),
+            content: const Text(
+              'A compatible copy keeps editable notes and uses Mixroom instruments. '
+              'A performance copy also retains the original MIDI controls.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  MidiProjectBundleMode.compatibleCopy,
+                ),
+                child: const Text('Compatible copy'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  MidiProjectBundleMode.preserve,
+                ),
+                child: const Text('Performance copy'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || midiMode == null) return null;
+      }
       final audioMode = await _chooseProjectBundleAudioMode();
       if (audioMode == null || !mounted) return null;
 
@@ -6633,7 +6668,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
           projectDir: meta.dir,
           audioMode: audioMode,
           requireCurrentCompatibility: false,
-          independent: access != null,
+          independent: access != null || midiMode != null,
+          midiMode: midiMode,
           commentsSnapshot: operation == null ? null : await _portableCommentsSnapshot(meta.dir, operation, access: access),
         );
         try {

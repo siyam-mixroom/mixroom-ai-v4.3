@@ -59,6 +59,7 @@ set(SRC_FILES
     NativeEffects.cpp
     InstrumentRenderers.cpp
     JuceLogBridge.cpp
+    ../../../../native/GeneralMidiPreview.cpp
 )
 
 # Manually add NDK's cpu-features (JUCE core uses it)

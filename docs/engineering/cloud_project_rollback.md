@@ -175,6 +175,13 @@ after its separate cleanup checks. Record the resulting artifact/configuration
 versions and owner reconciliation results. Public activation requires the live
 provider/IAM, native playback and released-app checks below.
 
+For General MIDI archives, disabling experiment creation preserves existing
+archives for reading and compatible-copy export. Keep advanced canonical cloud
+publication disabled until every server write path rejects incompatible
+clients and the oldest supported installed writers pass acceptance. Project
+archives and original source bytes travel with the suitable portable copy.
+[General MIDI acceptance](midi-production/IMPLEMENTATION_STATUS.md#concurrent-writers-and-release-packaging)
+
 ## Local evidence and limits
 
 The owner Dart → real Worker → actual DynamoDB journey disables downloads,

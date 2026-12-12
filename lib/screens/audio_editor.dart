@@ -1,4 +1,10 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/helpers/general_midi_bank.dart';
+import 'package:mixroom/helpers/midi_performance.dart';
+import 'package:mixroom/helpers/midi_performance_export.dart';
+import 'package:mixroom/helpers/midi_performance_import.dart';
+import 'package:mixroom/helpers/midi_project_safety.dart';
+import 'package:mixroom/helpers/midi_performance_timeline.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/widgets/midi_file_import_dialog.dart';
 import 'package:mixroom/ai/chat_wait_label.dart';
@@ -4333,11 +4339,11 @@ class AudioEditorEvaluationController {
     }
   }
 
-  Future<Map<String, Object?>?> Function(String)? _midiFixture;
-  Future<Map<String, Object?>?> midiFixture(String action) async {
+  Future<Map<String, Object?>?> Function(String, {String? path})? _midiFixture;
+  Future<Map<String, Object?>?> midiFixture(String action, {String? path}) async {
     final callback = _midiFixture;
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
-    return callback(action);
+    return callback(action, path: path);
   }
 
   Future<void> Function(String prompt)? _submit;
@@ -4356,6 +4362,20 @@ class AudioEditorEvaluationController {
   void Function(String? clipId, bool reconciliation)? _selectClipForInspector;
   VoidCallback? _closeClipInspector;
   Future<void> Function(String clipId)? _deleteClip;
+  Future<void> Function(String clipId, int pitch)? _repitchMidiNote;
+  String Function()? _audioExportClipSnapshot;
+
+  Future<void> repitchMidiNote(String clipId, int pitch) async {
+    final callback = _repitchMidiNote;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    await callback(clipId, pitch);
+  }
+
+  String audioExportClipSnapshot() {
+    final callback = _audioExportClipSnapshot;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    return callback();
+  }
   Future<void> Function(String, int, String?, DawPerformanceSpan)?
   _performanceAction;
 
@@ -4456,7 +4476,7 @@ class AudioEditorEvaluationController {
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
-    required Future<Map<String, Object?>?> Function(String) midiFixture,
+    required Future<Map<String, Object?>?> Function(String, {String? path}) midiFixture,
     required Future<void> Function(String prompt) sendChatInput,
     required VoidCallback stopChat,
     required VoidCallback freezeSourceWrites,
@@ -4473,6 +4493,8 @@ class AudioEditorEvaluationController {
     selectClipForInspector,
     required VoidCallback closeClipInspector,
     required Future<void> Function(String clipId) deleteClip,
+    required Future<void> Function(String clipId, int pitch) repitchMidiNote,
+    required String Function() audioExportClipSnapshot,
     required Future<void> Function(String, int, String?, DawPerformanceSpan)
     performanceAction,
   }) {
@@ -4498,6 +4520,8 @@ class AudioEditorEvaluationController {
     _selectClipForInspector = selectClipForInspector;
     _closeClipInspector = closeClipInspector;
     _deleteClip = deleteClip;
+    _repitchMidiNote = repitchMidiNote;
+    _audioExportClipSnapshot = audioExportClipSnapshot;
     _performanceAction = performanceAction;
   }
 
@@ -4524,6 +4548,8 @@ class AudioEditorEvaluationController {
     _selectClipForInspector = null;
     _closeClipInspector = null;
     _deleteClip = null;
+    _repitchMidiNote = null;
+    _audioExportClipSnapshot = null;
   }
 }
 
@@ -4753,6 +4779,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool get _canMutateProject =>
       mounted &&
       _projectAccessPolicy.canEdit &&
+      !_midiPerformanceWriteBlocked &&
       !(_isSharedEditor && _usingCompatibilityAudio);
   SharedCloudCacheRecord? _editorCacheRecord;
   Future<void>? _editorDraftPreservation;
@@ -4921,6 +4948,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _isViewOnly || (_isSharedEditor && _usingCompatibilityAudio);
   void _requireProjectSourceWrite() {
     _projectAccessPolicy.requireSourceWrite();
+    if (_midiPerformanceWriteBlocked) {
+      throw const ProjectAccessDenied(
+        'This MIDI performance opens for listening. Export an independent compatible copy to edit it.',
+      );
+    }
     if (_isSharedEditor && _usingCompatibilityAudio) {
       throw const ProjectAccessDenied(
         'Save an independent rendered copy to edit this project.',
@@ -5111,6 +5143,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         projectDir: _projectDir,
         audioMode: BundleAudioMode.preserveAsIs,
         independent: true,
+        midiMode: MidiProjectBundleMode.preserve,
         requireCurrentCompatibility: false,
         outputDirectory: operation,
         commentsSnapshot: _comments?.isCloud == true && _comments!.ready
@@ -7042,6 +7075,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   };
 
   bool _canUseInstrumentForCurrentPlan(String instrumentId) {
+    if (ComposerGmPatch.resolve(instrumentId) != null) return _canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance;
     if (!_isSubscriptionEnforcementEnabled) return true;
     final normalizedId = instrumentId.trim().toLowerCase();
     if (normalizedId.isNotEmpty &&
@@ -8836,6 +8870,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   late final ChatPipeline _chatPipeline;
   AiAgentSession? _aiAgentSession;
   AiAgentJournal? _aiAgentJournal;
+  bool _midiReferenceDraft = false;
   final AiAgentFollowUps _aiAgentFollowUps = AiAgentFollowUps();
   bool _aiAgentTurnRunning = false;
   Completer<AiAgentUserReply>? _aiAgentChoice;
@@ -9048,6 +9083,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final List<_ProjectLoadIssue> _projectLoadIssues = <_ProjectLoadIssue>[];
   final Map<String, _PreservedProjectTrack> _preservedProjectTracks =
       <String, _PreservedProjectTrack>{};
+  final _midiPerformanceImports = <String, MidiPerformanceImport>{};
+  final _preparedMidiTimelineRequests = <int, Object>{};
+  final _preparedMidiTimelineClips = <int, String>{};
+  File? _composerGmBank;
+  final _realtimeMidiTimelineClips = <int, String>{};
+  Object? _unrecognizedMidiPerformanceImports;
+  bool _inMidiPerformanceTestLibrary = false;
+  bool _midiPerformanceWriteBlocked = false;
+  bool _localMidiPerformanceProject = false;
+  int? _midiPerformanceRevision;
   final SfzDefinitionLoader _sfzDefinitionLoader = SfzDefinitionLoader();
   static final Set<int> _allMidiPitches = Set<int>.unmodifiable(<int>{
     for (var pitch = 0; pitch <= 127; pitch++) pitch,
@@ -9235,6 +9280,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _handleChatTextChanged() {
     final hasText = _chatTextController.text.trim().isNotEmpty;
+    if (!hasText) _midiReferenceDraft = false;
     if (_chatHasText == hasText || !mounted) return;
     setState(() {
       _chatHasText = hasText;
@@ -11157,7 +11203,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final merged = hosted.isEmpty
         ? base
         : _mergeInstrumentCatalogs([base, hosted]);
-    return merged
+    return [...merged, if (_composerGmBank != null && _canCreateLocalTestMidiPerformance)
+      ...ComposerGmPatch.palette.map((patch) => patch.spec)]
         .where((spec) => !_isPitchLabToolSpec(spec))
         .map((spec) => Map<String, dynamic>.from(spec))
         .toList(growable: false);
@@ -12693,9 +12740,175 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       removeSampleFolder: _removeSampleBrowserRoot,
       performanceAction: _runPerformanceTestAction,
       submit: _submitChatPrompt,
-      midiFixture: (action) async {
+      midiFixture: (action, {path}) async {
         if (action == 'save') {
           await _performAutosaveWrite();
+        } else if (action == 'change_midi_fixture_tempo' &&
+            _inMidiPerformanceTestLibrary) {
+          await _applyProjectTempoChange(90, recordUndo: true);
+        } else if (action == 'stage_reference_for_verification' &&
+            _inMidiPerformanceTestLibrary && _canPrepareMidiReference) {
+          final clip = _audioTracks.firstWhere((clip) => clip.clipId == path);
+          _prepareImportedMidiReference(clip);
+        } else if (action == 'configure_mac_midi_fixture_buffer' &&
+            _inMidiPerformanceTestLibrary && Platform.isMacOS) {
+          final frames = int.tryParse(path ?? '');
+          if (frames == null || !_dawBufferSizeOptions.contains(frames)) return null;
+          _safeAudioEditorStateSetter(() => _preferredDawBufferSize = frames);
+          final applied = await _applyAudioEngineSettingsToNative(
+            reason: 'midi_mac_fixture',
+            notifyOnFailure: false,
+          );
+          return {'applied': applied};
+        } else if (action == 'add_mac_midi_fixture_synth' &&
+            _inMidiPerformanceTestLibrary && Platform.isMacOS) {
+          const instrument = 'mixroom.basic_synth';
+          final rowId = await _createAiRow(
+            name: 'QA Basic Synth',
+            midi: true,
+            instrumentId: instrument,
+            position: 'end',
+            referenceRowId: null,
+          );
+          final row = _rowIndexForId(rowId);
+          if (!_isValidRowIndex(row)) return null;
+          await _addMidiTrack(
+            instrumentId: instrument,
+            instrumentName: 'Basic Synth',
+            instrumentParams: {},
+            midiNotes: [
+              for (var i = 0; i < 32; i++)
+                MidiNote(
+                  id: 'qa-synth-$i',
+                  pitch: 43 + i % 4,
+                  startBeat: i * .5,
+                  lengthBeats: .4,
+                  velocity: .33,
+                ),
+            ],
+            row: row,
+            timeMs: 0,
+            trimEndRequested: const Duration(seconds: 8),
+            stretchToProjectTempo: false,
+          );
+          return {'row': row};
+        } else if ((action == 'import_midi_for_verification' ||
+                action == 'import_ordinary_midi_for_verification') &&
+            _inMidiPerformanceTestLibrary &&
+            path != null) {
+          final performance = action == 'import_midi_for_verification';
+          final preview = await readStandardMidiFile(
+            path,
+            includePerformance: performance,
+            includeOriginal: performance,
+          );
+          final bank = performance ? await _refreshMidiCreationBank() : null;
+          await _applyMidiFileImport(
+            preview,
+            (
+              partIndices: [for (var i = 0; i < preview.parts.length; i++) i],
+              destinationRowId: null,
+              startBeat: 0,
+              adoptTempo: false,
+              keepFileTiming: performance,
+              prepareAiReference: false,
+              useGeneralMidiPlayback: performance,
+              instrumentOverrides: const <int, String>{},
+            ),
+            preview.parts.map(_midiImportInstrument).toList(),
+            creationBank: bank,
+          );
+        } else if (action == 'show_midi_import_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null) {
+          await _importMidiFile(droppedPath: path);
+        } else if (action == 'write_midi_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null &&
+            ProjectManager.isInTestLibrary(File(path).parent)) {
+          final bytes = await _buildEditedMidiExport(
+            _MidiExportScope.projectPerformance,
+            null,
+            null,
+          );
+          await File(path).writeAsBytes(bytes, flush: true);
+        } else if (action == 'write_mac_wav_stems_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            path != null &&
+            ProjectManager.isInTestLibrary(Directory(path))) {
+          final files = await _writeMacWavStems(Directory(path));
+          return {'files': files.map((file) => file.path).toList()};
+        } else if (_inMidiPerformanceTestLibrary &&
+            _isValidRowIndex(_selectedRow) &&
+            action.startsWith('verify_midi_row_')) {
+          final row = _selectedRow;
+          switch (action) {
+            case 'verify_midi_row_gain_and_pan':
+              await _commitRowGainFromUi(row, _rowGain[row], 1.25);
+              await _commitRowPanFromUi(row, _rowPan[row], .2);
+            case 'verify_midi_row_mute':
+              await _setRowMutedFromUi(row, !_rowMuted[row]);
+            case 'verify_midi_row_solo':
+              await _setRowSoloedFromUi(row, !_rowSoloed[row]);
+          }
+          return {
+            'gain': _rowGain[row],
+            'pan': _rowPan[row],
+            'muted': _rowMuted[row],
+            'soloed': _rowSoloed[row],
+          };
+        } else if (action == 'edit_midi_arrangement_for_verification' &&
+            _inMidiPerformanceTestLibrary &&
+            _isValidClipIndex(_timelinePrimarySelectedClipIndex)) {
+          final index = _timelinePrimarySelectedClipIndex;
+          final clip = _audioTracks[index];
+          final startMs = clip.offset * 1000.0 + 200;
+          await _handleMoveClips([
+            TimelineClipMoveRequest(
+              clipIndex: index,
+              newStartMs: startMs,
+              newRowIndex: clip.rowIndex,
+            ),
+          ]);
+          final oldStartMs = clipTrimMilliseconds(clip.trimStart, isMidi: true).toDouble();
+          final oldEndMs = clipTrimMilliseconds(clip.trimEnd, isMidi: true).toDouble();
+          await _commitTimelineClipTrim(
+            index,
+            oldStartMs + 25.125,
+            oldEndMs - 15,
+            oldStartMs,
+            oldEndMs,
+            startMs,
+          );
+          await _handleCutClipAt(index, startMs + _clipTimelineDurationMs(clip) / 2);
+          final duplicated = await _handleStepDuplicateClips(
+            [index], startMs + oldEndMs + 200,
+          );
+          return {
+            'startMs': clip.offset * 1000,
+            'trimStartUs': clip.trimStart.inMicroseconds,
+            'duplicated': duplicated,
+          };
+        } else if (action == 'verify_generated_gm' && _inMidiPerformanceTestLibrary && path != null) {
+          final clip = _audioTracks.singleWhere((clip) => clip.clipId == path);
+          final bytes = await _buildMidiNoteExport(_MidiExportScope.clip, clip, clip.rowId);
+          final scratch = await Directory.systemTemp.createTemp('gm-export-check-');
+          try {
+            final file = await File(p.join(scratch.path, 'clip.mid')).writeAsBytes(bytes);
+            final preview = await readStandardMidiFile(file.path);
+            return {'program': preview.parts.single.program, 'notes': preview.parts.single.notes.length,
+                    'audition': await _playPianoRollPreviewForClip(clip, 76, .8)};
+          } finally {
+            await scratch.delete(recursive: true);
+          }
+        } else if (action == 'export_general_midi' &&
+            _inMidiPerformanceTestLibrary) {
+          unawaited(_exportMidiFile());
+        } else if (action == 'audition_general_midi' &&
+            _inMidiPerformanceTestLibrary &&
+            _isValidClipIndex(_timelinePrimarySelectedClipIndex)) {
+          final clip = _audioTracks[_timelinePrimarySelectedClipIndex];
+          return {'played': await _playPianoRollPreviewForClip(clip, 76, .8)};
         } else if (action == 'normalize') {
           await _handleToggleClipNormalize(
             _clipIndexForPersistentId('unrelated_reference'), false,
@@ -12774,6 +12987,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       },
       closeClipInspector: _closeTabletAudioClipOptions,
+      repitchMidiNote: (clipId, pitch) async {
+        final index = _clipIndexForPersistentId(clipId);
+        if (!_isValidClipIndex(index)) throw StateError('missing_midi_clip');
+        final clip = _audioTracks[index];
+        _restoreAiV3ClipSelection(
+          selectedClipIds: [clipId],
+          primaryClipId: clipId,
+          selectedRowId: clip.rowId,
+        );
+        final notes = copyMidiNotesForEditing(clip.midiNotes);
+        notes.first.pitch = pitch;
+        _activeMidiClipEngineId = clip.engineClipId;
+        await _commitMidiClipFromPianoRoll(
+          notes: notes,
+          instrumentParams: clip.instrumentParams,
+          instrumentId: clip.instrumentId,
+          instrumentName: clip.instrumentName,
+        );
+      },
+      audioExportClipSnapshot: _buildNativeExportClipSnapshotJson,
       deleteClip: (clipId) async {
         final clipIndex = _clipIndexForPersistentId(clipId);
         if (_isValidClipIndex(clipIndex)) {
@@ -18762,7 +18995,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<bool> _loadProjectIfAny() async {
+  Future<bool> _loadProjectIfAny() {
+    if (_midiTimelinePreparationEnabled &&
+        ProjectManager.isInTestLibrary(_projectDir)) {
+      return _MidiTimelineBankBatch.run(_loadProject);
+    }
+    return _loadProject();
+  }
+
+  Future<bool> _loadProject() async {
     if (_loadedOnce) return true;
     if (_projectLoadAttempted) return false;
     _projectLoadAttempted = true;
@@ -18870,6 +19111,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .toString()
           .isNotEmpty;
       _usingCompatibilityAudio = compatibilityOpen.usingCompatibleAudio;
+      _restoreMidiPerformanceImports(json);
       _compatibilityAudioRequired =
           !_usingCompatibilityAudio && sourceInspect.needsPluginAudio;
       _compatibilityAudioCurrent =
@@ -19272,12 +19514,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               .toDouble();
           final audioEnhancementPreset =
               (map["audioEnhancementPreset"] as String?)?.trim() ?? '';
+          final midiPerformanceSourceId = clipKind == ClipKind.midi
+              ? _readMidiPerformanceSourceId(map['midiPerformanceSourceClipId'])
+              : null;
           if (clipKind == ClipKind.midi) {
             if (sourceTempoBpm <= 0.0) {
               sourceTempoBpm = _tempo;
             }
-            stretchToProjectTempo = true;
-            tempoStretchPreservePitch = true;
+            final archivedPerformance =
+                _archivedMidiPerformanceForClip(
+                  midiPerformanceSourceId ?? savedClipId,
+                );
+            stretchToProjectTempo = archivedPerformance == null ||
+                !archivedPerformance.keepFileTiming;
+            if (archivedPerformance == null) {
+              tempoStretchPreservePitch = true;
+            }
           }
 
           final automationList = (map["automation"] as List?) ?? [];
@@ -19338,6 +19590,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 deferHostedInstrumentInstantiation:
                     deferHostedInstrumentStateRestore,
                 clipId: savedClipId,
+                midiPerformanceSourceClipId: midiPerformanceSourceId,
               );
               if (_audioTracks.length > beforeCount) {
                 final tr = _audioTracks.last;
@@ -19426,6 +19679,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               deferHostedInstrumentInstantiation:
                   deferHostedInstrumentStateRestore,
               clipId: savedClipId,
+              midiPerformanceSourceClipId: midiPerformanceSourceId,
             );
             _projectLoadTrace(
               '[ProjectLoad] restore MIDI clip $savedClipId add complete',
@@ -23119,6 +23373,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "loopEndMs": _loopEndMs,
       },
     };
+    final performanceImports =
+        _unrecognizedMidiPerformanceImports ?? _encodeMidiPerformanceImports();
+    if (performanceImports != null) {
+      json[MidiPerformanceImport.projectKey] = performanceImports;
+    }
     if (_libraryAccountId.isNotEmpty) {
       json['libraryAccountId'] = _libraryAccountId;
     }
@@ -23183,11 +23442,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _refreshHostedInstrumentStatesForPersistence(captureAll: false);
     final json = await _buildProjectJsonSnapshot();
     _attachPersistedUndoHistoryToProjectJson(json);
-    await _projectPersistence.saveProjectState(
-      projectDir: _projectDir,
-      projectState: json,
-      mode: AudioProjectSaveMode.autosave,
-    );
+    await _saveProjectSnapshot(json, AudioProjectSaveMode.autosave);
     final agentJournal = _aiAgentJournal;
     if (agentJournal != null && mounted) {
       await _acknowledgeSavedAiAgentCompletions(agentJournal, json);
@@ -23206,6 +23461,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     await _persistUndoHistory();
     await _refreshEditorDeviceDraftStatus();
+  }
+
+  Future<void> _saveProjectSnapshot(
+    Map<String, dynamic> json,
+    AudioProjectSaveMode mode,
+  ) async {
+    if (_midiPerformanceRevision != null || MidiProjectSafety.protects(json)) {
+      json[MidiProjectSafety.revisionKey] = _midiPerformanceRevision;
+      // An explicit null archive means the user undid the last import.
+      json.putIfAbsent(MidiPerformanceImport.projectKey, () => null);
+    }
+    try {
+      await _projectPersistence.saveProjectState(
+        projectDir: _projectDir,
+        projectState: json,
+        mode: mode,
+      );
+    } finally {
+      // A primary commit remains current even if its recovery copy failed.
+      final saved = json[MidiProjectSafety.revisionKey] as int?;
+      if (saved != null && saved > (_midiPerformanceRevision ?? 0)) {
+        _midiPerformanceRevision = saved;
+      }
+    }
   }
 
   void _attachPersistedUndoHistoryToProjectJson(Map<String, dynamic> json) {
@@ -23228,7 +23507,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       var history = ProjectUndoHistorySnapshot.fromJsonValue(
         projectJson['undoHistory'],
       );
-      if (history.isEmpty) {
+      if (history.isEmpty && !MidiProjectSafety.protects(projectJson)) {
         history = await _projectUndoHistoryStore.load(_projectDir);
       }
       _undoManager.restoreCommandHistory(
@@ -23243,7 +23522,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _persistUndoHistory() async {
-    if (!_allowProjectMutation()) return;
+    if (!_allowProjectMutation() ||
+        _midiPerformanceRevision != null ||
+        _midiPerformanceImports.isNotEmpty) {
+      return;
+    }
     try {
       await _projectUndoHistoryStore.save(
         projectDir: _projectDir,
@@ -23262,8 +23545,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   ) {
     final command = record.command;
     if (command == null) return null;
-    return _editorUndoActionFromPersistedCommand(
+    final expanded = MidiImportUndoPayload.unpack(
       command,
+      byteLimit: _kMaxPersistedUndoCommandJsonBytes,
+    );
+    if (expanded == null) return null;
+    return _editorUndoActionFromPersistedCommand(
+      expanded,
       fallbackDescription: record.description,
     );
   }
@@ -23298,6 +23586,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               _commandBool(command, 'batchGraphMutations') ?? false,
           atomicRedo: _commandBool(command, 'atomicRedo') ?? false,
         );
+      case 'testMidiPerformanceImport':
+        if (!_localMidiPerformanceProject || _midiPerformanceWriteBlocked) {
+          return null;
+        }
+        final entry = MidiPerformanceImport.tryRead(command['entry']);
+        return entry == null ? null : _midiPerformanceImportAction(entry);
       case 'clipPresenceAdd':
       case 'clipPresenceDelete':
         final rawClip = command['clip'];
@@ -24595,6 +24889,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         hostedInstrumentStateBase64: (payload['hostedInstrumentStateB64'] ?? '')
             .toString(),
         clipId: clipId,
+        midiPerformanceSourceClipId:
+            _readMidiPerformanceSourceId(payload['midiPerformanceSourceClipId']),
         commentSource: ProjectCommentClipSource.tryParse(
           payload['commentSource'],
         ),
@@ -25177,11 +25473,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _refreshHostedInstrumentStatesForPersistence();
       final json = await _buildProjectJsonSnapshot();
       _attachPersistedUndoHistoryToProjectJson(json);
-      await _projectPersistence.saveProjectState(
-        projectDir: _projectDir,
-        projectState: json,
-        mode: AudioProjectSaveMode.checkpoint,
-      );
+      await _saveProjectSnapshot(json, AudioProjectSaveMode.checkpoint);
       _projectAutosaveCoordinator.clearDirty();
       if (!localOnly) {
         await _requestCloudAutoSyncNow('save');
@@ -32239,6 +32531,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (trimmed.isEmpty) return null;
     final lower = trimmed.toLowerCase();
 
+    final gm = ComposerGmPatch.resolve(trimmed);
+    if (gm != null && _canCreateLocalTestMidiPerformance) return gm.spec;
     final aliasId = kLegacySfzInstrumentAliases[lower];
     if (aliasId != null && aliasId.isNotEmpty) {
       for (final spec in _instrumentCatalog) {
@@ -34949,6 +35243,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required double startSec,
     required double lengthSec,
     required double inFileOffsetSec,
+    String? persistentClipId,
+    String? midiPerformanceSourceClipId,
   }) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (engineClipId < 0 || rowId < 0) return false;
@@ -34978,44 +35274,148 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentId,
       instrumentParams,
     );
-    final loadRequestId = ++_nextMidiClipLoadRequestId;
-    final loaded = await runTimedNativeOperation<bool>(
-      'MIDI instrument load $liveInstrumentId '
-      'clip=$engineClipId request=$loadRequestId',
-      () => _runWithAndroidEngineCriticalSection(
-        () => JuceAudioEngine.loadMidiClip(
-          engineClipId,
-          rowId,
-          instrumentId: liveInstrumentId,
-          instrumentName: instrumentName,
-          notes: _midiNotesToEnginePayload(midiNotes),
-          params: normalizedParams,
-          sourceTempoBpm: sourceTempoBpm,
-          startSec: startSec,
-          lengthSec: math.max(0.0, lengthSec),
-          inFileOffsetSec: math.max(0.0, inFileOffsetSec),
-          loadRequestId: loadRequestId,
-        ),
-      ),
-      timeout: _kProjectPluginInstanceRestoreTimeout,
-      logger: _isProjectLoading ? _projectLoadTrace : null,
-      onTimeout: () {
-        // Cancellation must not extend the user-visible timeout if the native
-        // message thread is the component that is stalled.
-        unawaited(
-          JuceAudioEngine.cancelMidiClipLoad(
-            clipIndex: engineClipId,
+    Future<bool> load({
+      String? preparedAudioPath,
+      List<MidiNote>? preparedNotes,
+      ({Uint8List events, String bankPath, String bankKey})? generalMidi,
+    }) async {
+      final loadRequestId = ++_nextMidiClipLoadRequestId;
+      final loaded = await runTimedNativeOperation<bool>(
+        'MIDI instrument load $liveInstrumentId '
+        'clip=$engineClipId request=$loadRequestId',
+        () => _runWithAndroidEngineCriticalSection(
+          () => JuceAudioEngine.loadMidiClip(
+            engineClipId,
+            rowId,
+            instrumentId: liveInstrumentId,
+            instrumentName: instrumentName,
+            notes: _midiNotesToEnginePayload(preparedNotes ?? midiNotes),
+            params: normalizedParams,
+            sourceTempoBpm: sourceTempoBpm,
+            startSec: startSec,
+            lengthSec: math.max(0.0, lengthSec),
+            inFileOffsetSec: math.max(0.0, inFileOffsetSec),
             loadRequestId: loadRequestId,
+            preparedAudioPath: preparedAudioPath,
+            generalMidi: generalMidi,
+          ),
+        ),
+        timeout: _kProjectPluginInstanceRestoreTimeout,
+        logger: _isProjectLoading ? _projectLoadTrace : null,
+        onTimeout: () {
+          // Cancellation must not extend the user-visible timeout if the native
+          // message thread is the component that is stalled.
+          unawaited(
+            JuceAudioEngine.cancelMidiClipLoad(
+              clipIndex: engineClipId,
+              loadRequestId: loadRequestId,
+            ),
+          );
+        },
+      );
+      return loaded ?? false;
+    }
+
+    final patch = ComposerGmPatch.resolve(instrumentId);
+    if (patch != null) {
+      if (!_canCreateLocalTestMidiPerformance || !_usesRealtimeMidiPerformance) {
+        throw const MidiFileException('This project needs its saved General MIDI bank.');
+      }
+      final bank = await _GeneralMidiAudition.prepareBank();
+      final events = buildComposerGmSchedule(midiNotes, sourceTempoBpm, patch.program, patch.drums);
+      if (events == null || !await load(generalMidi: (events: events, bankPath: bank.path,
+          bankKey: GeneralMidiBankDescriptor.referenceDigest))) {
+        throw const MidiFileException('Could not install the saved General MIDI program.');
+      }
+      if (persistentClipId != null) {
+        _preparedMidiTimelineClips[engineClipId] = persistentClipId;
+        _realtimeMidiTimelineClips[engineClipId] = persistentClipId;
+      }
+      return true;
+    }
+    final performanceSource = midiPerformanceSourceClipId ?? persistentClipId;
+    if (persistentClipId == null ||
+        !_trackBelongsToTimelineMidiImport(performanceSource)) {
+      final loaded = await load();
+      if (loaded) {
+        _preparedMidiTimelineClips.remove(engineClipId);
+        _realtimeMidiTimelineClips.remove(engineClipId);
+      }
+      return loaded;
+    }
+    final preparedNotes = copyMidiNotesForEditing(midiNotes);
+    final request = Object();
+    _preparedMidiTimelineRequests[engineClipId] = request;
+    final currentClip = _audioTracks
+        .where((clip) => clip.engineClipId == engineClipId)
+        .firstOrNull;
+    bool current() =>
+        mounted &&
+        identical(_preparedMidiTimelineRequests[engineClipId], request) &&
+        (currentClip == null ||
+            (_audioTracks.contains(currentClip) &&
+                _midiNotesEqual(currentClip.midiNotes, preparedNotes)));
+    try {
+      if (_usesRealtimeMidiPerformance) {
+        final installed = await _prepareAndLoadRealtimeMidi(
+          clipId: performanceSource!,
+          instrumentId: instrumentId,
+          notes: preparedNotes,
+          sourceTempoBpm: sourceTempoBpm,
+          install: (sequence) async => current() && await load(
+            generalMidi: sequence,
+            preparedNotes: preparedNotes,
           ),
         );
-      },
-    );
-    return loaded ?? false;
+        if (!current()) return false;
+        if (installed) {
+          _preparedMidiTimelineClips[engineClipId] = persistentClipId;
+          _realtimeMidiTimelineClips[engineClipId] = persistentClipId;
+          return true;
+        }
+      }
+      final scratch = _usesRealtimeMidiPerformance ? null : await _prepareMidiPerformanceTimelineAudio(
+        clipId: performanceSource,
+        instrumentId: instrumentId,
+        notes: preparedNotes,
+        sourceTempoBpm: sourceTempoBpm,
+      );
+      if (scratch != null) {
+        try {
+          if (!current()) return false;
+          if (await load(
+            preparedAudioPath: p.join(scratch.path, 'performance.wav'),
+            preparedNotes: preparedNotes,
+          )) {
+            if (!current()) return false;
+            _preparedMidiTimelineClips[engineClipId] = persistentClipId;
+            return true;
+          }
+        } finally {
+          await _discardMidiPerformanceAudio(scratch);
+        }
+      }
+      if (!current()) return false;
+      final loaded = await load();
+      if (!current()) return false;
+      if (loaded) {
+        _preparedMidiTimelineClips.remove(engineClipId);
+        _realtimeMidiTimelineClips.remove(engineClipId);
+      }
+      return loaded;
+    } finally {
+      if (identical(_preparedMidiTimelineRequests[engineClipId], request)) {
+        _preparedMidiTimelineRequests.remove(engineClipId);
+      }
+    }
   }
 
   Future<bool> _updateMidiClipEventsLive(AudioTrack clip) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
+    if (ComposerGmPatch.resolve(clip.instrumentId) != null || _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(clip))) {
+      return _reloadMidiTrackLive(clip, resetSourceClock: false);
+    }
     final unavailable =
         _clipUsesExternalPluginInstrument(clip) &&
         _pluginUnavailable(clip.instrumentId);
@@ -35419,7 +35819,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!clip.isMidi || notes.isEmpty) return clip.trimEnd;
     final materialDuration = _estimatedMidiMaterialDuration(
       notes,
-      sourceTempoBpm: _clampTempo(_tempo),
+      sourceTempoBpm: _midiPerformanceSourceId(clip) != null
+          ? _resolvedClipSourceTempoBpm(clip)
+          : _clampTempo(_tempo),
       minimumDuration: Duration.zero,
     );
     final desiredTrimEnd = clip.trimStart + materialDuration;
@@ -35450,9 +35852,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentName: instrumentName,
       instrumentParams: instrumentParams,
     );
-    clip.sourceTempoBpm = _clampTempo(_tempo);
-    clip.stretchToProjectTempo = true;
-    clip.tempoStretchPreservePitch = true;
+    if (_midiPerformanceSourceId(clip) == null) {
+      clip.sourceTempoBpm = _clampTempo(_tempo);
+      clip.stretchToProjectTempo = true;
+      clip.tempoStretchPreservePitch = true;
+    }
     _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
   }
 
@@ -35635,8 +36039,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool deferHostedInstrumentInstantiation = false,
     String hostedInstrumentStateBase64 = '',
     String? clipId,
+    String? midiPerformanceSourceClipId,
     ProjectCommentClipSource? commentSource,
   }) async {
+    if (clipId == null && (midiPerformanceSourceClipId != null || ComposerGmPatch.resolve(instrumentId) != null)) {
+      clipId = const Uuid().v4();
+    }
     if (instrumentId.trim().isEmpty) {
       if (notifyUi && mounted) {
         _showSmallNotice('This MIDI clip is missing its instrument.');
@@ -35748,6 +36156,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           rowId: rowId,
           engineClipId: engineClipId,
           clipId: clipId,
+          midiPerformanceSourceClipId: midiPerformanceSourceClipId,
           commentSource: commentSource,
           label: label ?? instrumentName,
           clipKind: ClipKind.midi,
@@ -35847,6 +36256,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             startSec: startSec,
             lengthSec: requestedLengthSec,
             inFileOffsetSec: requestedInFileOffsetSec,
+            persistentClipId: clipId,
+            midiPerformanceSourceClipId: midiPerformanceSourceClipId,
           ),
         );
       } catch (e, st) {
@@ -35854,6 +36265,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         loadedLiveMidi = false;
       }
       admittedToEngine = loadedLiveMidi;
+      if (!loadedLiveMidi && ComposerGmPatch.resolve(instrumentId) != null) {
+        if (_isProjectLoading) {
+          unavailableInstrument = true;
+          await retainHostedInstrumentClip();
+          return;
+        }
+        throw const MidiFileException('The selected General MIDI sound could not be loaded.');
+      }
       if (!loadedLiveMidi && _instrumentIdUsesExternalPlugin(instrumentId)) {
         unavailableInstrument = true;
         _failedHostedInstrumentIds.add(instrumentId);
@@ -35904,6 +36323,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             rowId: rowId,
             engineClipId: engineClipId,
             clipId: clipId,
+            midiPerformanceSourceClipId: midiPerformanceSourceClipId,
             commentSource: commentSource,
             label: label ?? instrumentName,
             clipKind: ClipKind.midi,
@@ -35978,6 +36398,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         rowId: rowId,
         engineClipId: engineClipId,
         clipId: clipId,
+        midiPerformanceSourceClipId: midiPerformanceSourceClipId,
         commentSource: commentSource,
         label: label ?? instrumentName,
         clipKind: ClipKind.midi,
@@ -36083,6 +36504,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       tempoWarpMode: clip.tempoWarpMode,
       hostedInstrumentStateBase64: clip.hostedInstrumentStateBase64,
       clipId: clipId,
+      midiPerformanceSourceClipId: _midiPerformanceSourceId(clip),
       commentSource: commentSource,
     );
   }
@@ -36115,6 +36537,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool deferHostedInstrumentInstantiation = false,
     String hostedInstrumentStateBase64 = '',
     String? clipId,
+    String? midiPerformanceSourceClipId,
   }) async {
     await _addMidiTrack(
       instrumentId: instrumentId,
@@ -36144,6 +36567,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       deferHostedInstrumentInstantiation: deferHostedInstrumentInstantiation,
       hostedInstrumentStateBase64: hostedInstrumentStateBase64,
       clipId: clipId,
+      midiPerformanceSourceClipId: midiPerformanceSourceClipId,
     );
   }
 
@@ -36170,7 +36594,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _clipFollowsProjectTempo(AudioTrack clip) {
-    if (clip.isMidi) return true;
+    if (clip.isMidi) return !_midiClipKeepsFileTiming(clip);
     if (!_tempoStretchEnabled) return false;
     return clip.stretchToProjectTempo;
   }
@@ -36665,7 +37089,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'lengthSec': math.max(0.0, _clipTimelineDurationSec(clip)),
         'inFileOffsetSec': math.max(
           0.0,
-          clip.trimStart.inMilliseconds / 1000.0,
+          clip.trimStart.inMicroseconds / 1000000.0,
         ),
         'pitchSemitones': _effectiveClipPitchSemitones(clip),
         'reversed': !clip.isMidi && clip.isReversed,
@@ -37615,18 +38039,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<bool> _reloadMidiTrackLive(AudioTrack clip) async {
+  Future<bool> _reloadMidiTrackLive(
+    AudioTrack clip, {
+    bool resetSourceClock = true,
+  }) async {
     if (!clip.isMidi || clip.engineClipId < 0) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
-    clip.sourceTempoBpm = _clampTempo(_tempo);
-    clip.stretchToProjectTempo = true;
-    clip.tempoStretchPreservePitch = true;
+    if (resetSourceClock &&
+        _midiPerformanceSourceId(clip) == null) {
+      clip.sourceTempoBpm = _clampTempo(_tempo);
+      clip.stretchToProjectTempo = true;
+      clip.tempoStretchPreservePitch = true;
+    }
 
     final rowId = clip.rowId >= 0 ? clip.rowId : _rowIdAt(clip.rowIndex);
     if (rowId < 0) return false;
     final startSec = clip.offset;
     final lengthSec = _clipTimelineDurationSec(clip);
-    final inFileOffsetSec = clip.trimStart.inMilliseconds.toDouble() / 1000.0;
+    final inFileOffsetSec = clip.trimStart.inMicroseconds / Duration.microsecondsPerSecond;
 
     final reloaded = await _loadMidiClipIntoEngineLive(
       engineClipId: clip.engineClipId,
@@ -37639,6 +38069,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       startSec: startSec,
       lengthSec: lengthSec,
       inFileOffsetSec: inFileOffsetSec,
+      persistentClipId: clip.clipId,
+      midiPerformanceSourceClipId: clip.midiPerformanceSourceClipId,
     );
     if (!reloaded) return false;
     await _syncClipEngineStateAfterLoad(clip);
@@ -38784,11 +39216,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       baseName: _projectName,
       extension: ext,
     );
-    final savedPath = await ExportSaveDialog.saveExportedFile(
+    Future<String?> saveExport() => ExportSaveDialog.saveExportedFile(
       sourceFilePath: completedExportPath,
       suggestedFileName: suggestedFileName,
       desktopDialogTitle: L10n.translate(context, 'Save export'),
     );
+    final savedPath = Platform.isMacOS
+        ? await _runFilePickerRequest(saveExport)
+        : await saveExport();
 
     if (savedPath != null) {
       String? resolvedSavedDisplayName;
@@ -49095,6 +49530,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         clip.engineClipId >= 0 ? clip.engineClipId : idx,
                       ),
                       clip: clip,
+                      playbackInstrumentLabel: _macMidiPlaybackLabel(clip),
                       initialTab: _pianoRollRequestedTab,
                       tabRequestRevision: _pianoRollTabRequestRevision,
                       availableInstruments: _instrumentCatalogForCurrentPlan(
@@ -49778,6 +50214,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           }
                                         : null,
                                     child: Text(L10n.translate(context, 'Export MIDI file')),
+                                  ),
+                                if (!kIsWeb && Platform.isMacOS)
+                                  EditorPopupButton(
+                                    key: const ValueKey('editor_export_mac_wav_stems'),
+                                    onPressed: _canExportMacWavStems
+                                        ? () async {
+                                            await _closeProjectSettings();
+                                            if (mounted) await _exportMacWavStems();
+                                          }
+                                        : null,
+                                    child: Text(L10n.translate(context, 'Export WAV stems')),
                                   ),
                                 const SizedBox(height: 10),
                               ],
@@ -77805,9 +78252,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _editorSessionReady &&
         !_isProjectLoading &&
         !_isLoadingNextScreen,
+    'midi_file_import_running': _midiImportApplying,
+    if (_timelineMidiPerformanceImport != null)
+      'prepared_midi_clips': <String, int>{
+        for (final clip in _audioTracks)
+          if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId)
+            clip.clipId: clip.engineClipId,
+      },
+    'realtime_midi_clips': <String, int>{
+      for (final clip in _audioTracks)
+        if (_realtimeMidiTimelineClips[clip.engineClipId] == clip.clipId)
+          clip.clipId: clip.engineClipId,
+    },
     'tempo_bpm': _tempo,
     'crossfade_mode': _projectCrossfadeMode,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
+    'has_verified_master_trial': _verifiedMasterGainCandidate != null &&
+        _verifiedMasterGainCandidate!.revision == _freshAiV3StateFingerprint(),
     'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
       for (var index = 0; index < _rows.length; index++)
@@ -86257,6 +86718,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<bool> _submitAiAgentPrompt(
     String userText, {
+    bool midiReference = false,
     String? displayText,
   }) async {
     if (_isThinking) return false;
@@ -86266,7 +86728,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!mounted || _isThinking) return false;
       if (await session.hasSavedRun(conversationId)) {
         if (!mounted || _isThinking) return false;
-        _queueAiAgentFollowUp(userText);
+        _queueAiAgentFollowUp(userText, midiReference: midiReference);
         final ok = await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
         if (ok) unawaited(_sendAiAgentFollowUps());
         return ok;
@@ -86278,22 +86740,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _reportAiChatFailure(error, stackTrace, stage: 'ai_agent_recovery');
       return false;
     }
-    final ok = await _runAiAgentTurn(userText, displayText: displayText);
+    final ok = await _runAiAgentTurn(
+      userText,
+      displayText: displayText,
+      midiReference: midiReference,
+    );
     unawaited(_sendAiAgentFollowUps());
     return ok;
   }
 
   /// Text typed while a turn runs is shown now and sent after the turn ends.
-  void _queueAiAgentFollowUp(String text) {
-    _aiAgentFollowUps.add(text);
+  void _queueAiAgentFollowUp(String text, {bool midiReference = false}) {
+    _aiAgentFollowUps.add(text, midiReference: midiReference);
     _insertUserChatText(text);
   }
 
   Future<void> _sendAiAgentFollowUps() async {
     while (mounted && !_isThinking && !_aiAgentTurnRunning) {
-      final next = _aiAgentFollowUps.take();
+      final next = _aiAgentFollowUps.takePrompt();
       if (next == null) return;
-      await _runAiAgentTurn(next, bubbleShown: true);
+      await _runAiAgentTurn(
+        next.text,
+        bubbleShown: true,
+        midiReference: next.midiReference,
+      );
     }
   }
 
@@ -86301,6 +86771,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String userText, {
     String? displayText,
     bool bubbleShown = false,
+    bool midiReference = false,
     String? resumedConversation,
   }) async {
     _aiAgentStatusPhase = null;
@@ -86323,6 +86794,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               userText,
               conversationId: conversationId,
               selection: _aiAgentSelection(),
+              midiReference: midiReference,
             );
       final completion = session.lastCompletion;
       if (completion != null) {
@@ -86452,6 +86924,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<AiAgentSession> _ensureAiAgentSession() async {
     final existing = _aiAgentSession;
     if (existing != null) return existing;
+    if (_canCreateLocalTestMidiPerformance && _usesRealtimeMidiPerformance) {
+      try {
+        _composerGmBank = await _GeneralMidiAudition.prepareBank();
+      } on Exception {
+        _composerGmBank = null;
+      }
+    }
     final facts = await _loadAiAgentFacts(force: true);
     final catalog = facts.context.data['instrument_catalog'];
     // A V4 session can start before V3 has indexed the sample library. Resolve
@@ -86528,6 +87007,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final instrumentId = item['instrument_id'] as String;
     final spec = _findInstrumentSpecById(instrumentId);
     if (spec == null) return null;
+    final patch = ComposerGmPatch.resolve(instrumentId);
+    if (patch != null) {
+      return {...item, 'playable_pitch_ranges': compactMidiPitchRanges(
+        {for (var i = patch.lowKey; i <= patch.highKey; i++) i}),
+        if (patch.drums) 'note_names': {'36':'Kick','38':'Snare','42':'Closed Hi-Hat','46':'Open Hi-Hat','49':'Crash','45':'Tom'}};
+    }
     final pitches = await _playableMidiPitchesForInstrument(
       instrumentId,
       _instrumentParamsFromSpec(spec),
@@ -86598,6 +87083,32 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String name,
     Map<String, dynamic> args,
   ) async {
+    if (name == 'clip.reference_notes') {
+      final revision = _freshAiV3StateFingerprint();
+      final clip = _audioTracks.where((c) => c.clipId == args['clip_id'] && c.isMidi).firstOrNull;
+      final left = args['start_beat'], right = args['end_beat'];
+      if (clip == null || revision != args['revision'] || left is! num || right is! num || left < 0 || right <= left) {
+        throw const AiAgentQueryException('The requested MIDI reference changed or is unavailable.');
+      }
+      if (clip.isReversed || _effectiveClipPitchSemitones(clip).abs() > .0001) {
+        throw const AiAgentQueryException('Exact MIDI reference playback is unavailable for this clip transform.');
+      }
+      final bpm = _resolvedClipSourceTempoBpm(clip);
+      final scale = _midiClipKeepsFileTiming(clip) ? _tempo / bpm : 1.0;
+      final trim = clip.trimStart.inMicroseconds / 1e6 * bpm / 60;
+      final length = _clipTimelineDurationSec(clip) * _tempo / 60;
+      final notes = <List<num>>[];
+      var count = 0;
+      for (final n in clip.midiNotes) {
+        final start = math.max(0.0, (n.startBeat - trim) * scale);
+        final end = math.min(length, (n.startBeat + n.lengthBeats - trim) * scale);
+        if (end <= start || end <= left || start >= right) continue;
+        count++;
+        if (count <= 512) notes.add([n.pitch, start, end - start, n.velocity]);
+      }
+      return {'clip_id': clip.clipId, 'revision': revision, 'window': [left, right],
+        'length_beats': length, 'note_count': count, 'truncated': count > notes.length, 'notes': notes};
+    }
     if (name == 'analysis.midi_trial') {
       return _measureAiAgentMidiTrial(args);
     }
@@ -87786,6 +88297,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<bool> _submitChatPrompt(
     String userText, {
+    bool midiReference = false,
     CommentSuggestionIntent? commentSuggestion,
     ValueChanged<CommentSuggestionUseResult>? onSuggestionResult,
     String? displayText,
@@ -87796,7 +88308,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (trimmed.isEmpty) return false;
     if (_completePendingAiAgentChoice(trimmed, displayText)) return true;
     if (LlmConfig.aiAgentEnabled && commentSuggestion == null) {
-      return _submitAiAgentPrompt(trimmed, displayText: displayText);
+      return _submitAiAgentPrompt(
+        trimmed,
+        displayText: displayText,
+        midiReference: midiReference,
+      );
     }
     final promptTraceId = const Uuid().v4();
     if (_isThinking) {
@@ -89738,15 +90254,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _submitBottomChatPrompt() async {
     if (!_allowProjectMutation()) return;
     final text = _chatTextController.text.trim();
+    final midiReference = _midiReferenceDraft;
     if (text.isNotEmpty &&
         _aiAgentTurnRunning &&
         (_aiAgentChoice == null || _aiAgentChoice!.isCompleted)) {
       _chatTextController.clear();
-      if (await _aiAgentSession?.steer(text) ?? false) {
+      if (!midiReference && (await _aiAgentSession?.steer(text) ?? false)) {
         _insertUserChatText(text);
         return;
       }
-      _queueAiAgentFollowUp(text);
+      _queueAiAgentFollowUp(text, midiReference: midiReference);
       unawaited(_sendAiAgentFollowUps());
       return;
     }
@@ -89765,7 +90282,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
     }
     _chatFocusNode.unfocus();
-    await _submitChatPrompt(text);
+    await _submitChatPrompt(text, midiReference: midiReference);
   }
 
   Future<void> _openLocalComments(Map<String, dynamic> project) async {
@@ -92577,6 +93094,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               automation: clip.volumeAutomation.map((p) => p.copy()).toList(),
               hostedInstrumentStateBase64: clip.hostedInstrumentStateBase64,
               clipId: clip.clipId,
+              midiPerformanceSourceClipId: clip.midiPerformanceSourceClipId,
               commentSource: clip.commentSource,
             )
           : _addAudioTrackFromProjectFile(
@@ -92980,11 +93498,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       TrimClipAction(
         tracks: _audioTracks,
         originalIndex: index,
-        oldTrimStart: Duration(milliseconds: oldTrimStartMs.round()),
-        oldTrimEnd: Duration(milliseconds: oldTrimEndMs.round()),
+        oldTrimStart: clipTrimFromMilliseconds(oldTrimStartMs, isMidi: clip.isMidi),
+        oldTrimEnd: clipTrimFromMilliseconds(oldTrimEndMs, isMidi: clip.isMidi),
         oldOffset: oldOffsetMs / 1000.0,
-        newTrimStart: Duration(milliseconds: newTrimStartMs.round()),
-        newTrimEnd: Duration(milliseconds: newTrimEndMs.round()),
+        newTrimStart: clipTrimFromMilliseconds(newTrimStartMs, isMidi: clip.isMidi),
+        newTrimEnd: clipTrimFromMilliseconds(newTrimEndMs, isMidi: clip.isMidi),
         newOffset: newStartMs != null ? newStartMs / 1000.0 : null,
         onChange: () {
           final idx = _audioTracks.indexWhere(
@@ -93924,12 +94442,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (timelineDurationMs <= 1.0) return;
     if (cutTimeMs <= startMs + 1.0 || cutTimeMs >= endMs - 1.0) return;
 
-    final rawSpanMs = (clip.trimEnd - clip.trimStart).inMilliseconds.toDouble();
+    final rawSpanMs = clipTrimMilliseconds(
+      clip.trimEnd - clip.trimStart,
+      isMidi: clip.isMidi,
+    );
     if (rawSpanMs <= 1.0) return;
     final ratio = ((cutTimeMs - startMs) / timelineDurationMs).clamp(0.0, 1.0);
     final cutTrimMs =
-        clip.trimStart.inMilliseconds.toDouble() + rawSpanMs * ratio;
-    final leftTrimEnd = Duration(milliseconds: cutTrimMs.round());
+        clipTrimMilliseconds(clip.trimStart, isMidi: clip.isMidi) + rawSpanMs * ratio;
+    final leftTrimEnd = clipTrimFromMilliseconds(cutTrimMs, isMidi: clip.isMidi);
     final minTrimGap = const Duration(milliseconds: 50);
     if ((leftTrimEnd - clip.trimStart) < minTrimGap) return;
     if ((clip.trimEnd - leftTrimEnd) < minTrimGap) return;
@@ -94368,6 +94889,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _pluginUnavailable(clip.instrumentId))
       return false;
 
+
     final pending = _midiClipEngineRefreshChains[clip.engineClipId];
     if (pending != null) {
       try {
@@ -94376,6 +94898,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (!mounted || !_audioTracks.contains(clip)) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
+
+    if (_preparedMidiTimelineClips[clip.engineClipId] == clip.clipId) {
+      if (_realtimeMidiTimelineClips[clip.engineClipId] != clip.clipId) return false;
+      return await _prepareLiveMidiPreviewRoute() &&
+          mounted && _audioTracks.contains(clip) &&
+          await _setLiveMidiInputTargetClipIfNeeded(
+            clip.engineClipId,
+            clearPendingEvents: false,
+            force: true,
+          );
+    }
 
     return ensureMidiPreviewReady(
       prepareRoute: _prepareLiveMidiPreviewRoute,
@@ -94554,11 +95087,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               target.hostedInstrumentStateBase64 = hostedInstrumentStateBase64
                   .trim();
               Future<void> refresh;
-              if (applyingInstrumentChange) {
+              if (applyingInstrumentChange || ComposerGmPatch.resolve(target.instrumentId) != null ||
+                  _trackBelongsToTimelineMidiImport(_midiPerformanceSourceId(target))) {
                 refresh = _refreshMidiClipEngineNow(
                   target,
-                  failureNotice:
-                      'Could not switch instrument for this MIDI clip.',
+                  failureNotice: applyingInstrumentChange
+                      ? 'Could not switch instrument for this MIDI clip.'
+                      : 'Could not refresh General MIDI playback.',
                 ).then<void>((_) {});
               } else {
                 _scheduleMidiClipEngineRefresh(target);
@@ -95272,6 +95807,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           instrumentName: clip.instrumentName,
           instrumentParams: Map<String, double>.from(clip.instrumentParams),
           midiNotes: clip.midiNotes.map((note) => note.copy()).toList(),
+          midiPerformanceSourceClipId: clip.midiPerformanceSourceClipId,
           row: row,
           timeMs: clip.offset * 1000.0,
           trimStartRequested: clip.trimStart,
@@ -96499,7 +97035,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           instrumentId: clip.instrumentId,
           instrumentName: clip.instrumentName,
           instrumentParams: Map<String, double>.from(clip.instrumentParams),
-          midiNotes: clip.midiNotes.map((note) => note.copy()).toList(),
+          midiNotes: _cloneMidiNotesForNewClip(clip.midiNotes),
+          midiPerformanceSourceClipId: _midiPerformanceSourceId(clip),
           row: row,
           timeMs: clip.offset * 1000.0,
           trimStartRequested: clip.trimStart,
@@ -98197,17 +98734,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                         primaryClipIndex,
                                                         origin,
                                                       ) {
+                                                        // Rebuilding the clip list can report the same
+                                                        // selection while a command selects a new row.
+                                                        final primaryChanged =
+                                                            primaryClipIndex !=
+                                                            _timelinePrimarySelectedClipIndex;
                                                         _timelineSelectedClipIndices =
                                                             List<int>.from(
                                                               selectedClipIndices,
                                                             );
                                                         _timelinePrimarySelectedClipIndex =
                                                             primaryClipIndex;
-                                                        if (primaryClipIndex >=
-                                                                0 &&
-                                                            primaryClipIndex <
-                                                                _audioTracks
-                                                                    .length) {
+                                                        if ((primaryChanged ||
+                                                                origin ==
+                                                                    TimelineSelectionChangeOrigin.interaction) &&
+                                                            _isValidClipIndex(primaryClipIndex)) {
                                                           final clipRow =
                                                               _audioTracks[primaryClipIndex]
                                                                   .rowIndex;
@@ -98933,6 +99474,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                       : idx,
                                                 ),
                                                 clip: clip,
+                                                playbackInstrumentLabel:
+                                                    _macMidiPlaybackLabel(clip),
                                                 initialTab:
                                                     _pianoRollRequestedTab,
                                                 tabRequestRevision:
@@ -102762,10 +103305,11 @@ class EditorUndoManager extends ChangeNotifier {
     var command = action.toPersistedUndoCommand();
     if (command != null) {
       try {
-        final sizeBytes = utf8.encode(jsonEncode(command)).length;
-        if (sizeBytes > _kMaxPersistedUndoCommandJsonBytes) {
-          command = null;
-        }
+        command = MidiImportUndoPayload.pack(
+          command,
+          utf8.encode(jsonEncode(command)),
+          byteLimit: _kMaxPersistedUndoCommandJsonBytes,
+        );
       } on JsonUnsupportedObjectError {
         // Keep in-memory undo even when a command cannot be persisted.
         command = null;

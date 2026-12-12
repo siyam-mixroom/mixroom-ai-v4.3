@@ -86,14 +86,14 @@ class MidiNote {
     this.midiFilePpq,
   });
 
-  MidiNote copy({String? newId}) => MidiNote(
+  MidiNote copy({String? newId, int? programOverride}) => MidiNote(
         id: newId ?? id,
         pitch: pitch,
         startBeat: startBeat,
         lengthBeats: lengthBeats,
         velocity: velocity,
         midiChannel: midiChannel,
-        midiProgram: midiProgram,
+        midiProgram: programOverride ?? midiProgram,
         midiFilePpq: midiFilePpq,
       );
 
@@ -166,6 +166,8 @@ class AudioTrack {
   int rowId; // stable JUCE row identifier
   int engineClipId; // stable JUCE clip slot identifier
   String clipId; // stable Mixroom clip identifier
+  // Split and copied MIDI clips can view the same immutable source lane.
+  String? midiPerformanceSourceClipId;
   ProjectCommentClipSource? commentSource; // optional split-source identity
   String label; // UI name (renameable, non-unique)
   ClipKind clipKind;
@@ -210,6 +212,7 @@ class AudioTrack {
     this.engineClipId = -1,
     String? clipId,
     this.commentSource,
+    this.midiPerformanceSourceClipId,
     required this.label,
     this.clipKind = ClipKind.audio,
     this.instrumentId = '',
@@ -262,6 +265,7 @@ class AudioTrack {
     int engineClipId = -1,
     String? clipId,
     ProjectCommentClipSource? commentSource,
+    String? midiPerformanceSourceClipId,
     required String label,
     ClipKind clipKind = ClipKind.audio,
     String instrumentId = '',
@@ -306,6 +310,7 @@ class AudioTrack {
       engineClipId: engineClipId,
       clipId: clipId,
       commentSource: commentSource,
+      midiPerformanceSourceClipId: midiPerformanceSourceClipId,
       label: label,
       clipKind: clipKind,
       instrumentId: instrumentId,
@@ -713,6 +718,8 @@ extension AudioTrackSerialization on AudioTrack {
       "rowId": rowId,
       "clipId": clipId,
       if (commentSource != null) "commentSource": commentSource!.toJson(),
+      if (isMidi && midiPerformanceSourceClipId != null)
+        "midiPerformanceSourceClipId": midiPerformanceSourceClipId,
       "automation": volumeAutomation.map((e) => e.toJson()).toList(),
       "instrumentId": instrumentId,
       if (instrumentId.trim().isNotEmpty)
