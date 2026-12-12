@@ -6118,12 +6118,14 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
                        instrumentName:(NSString *)instrumentName
                                params:(NSDictionary<NSString *, NSNumber *> *)params
                     pluginStateBase64:(NSString *)pluginStateBase64
+                  generalMidiBankPath:(NSString *)generalMidiBankPath
 {
     const int safeRowId = (int)rowId;
     const juce::String safeInstrumentId = juceStringFromNSString(instrumentId ?: @"");
     const juce::String safeInstrumentName = juceStringFromNSString(instrumentName ?: @"");
     const auto safeParams = parseMidiParams(params);
     const juce::String safePluginState = juceStringFromNSString(pluginStateBase64 ?: @"");
+    const auto bankPath = juceStringFromNSString(generalMidiBankPath ?: @"");
     bool ok = false;
     juce::MessageManager::getInstance()->callSync([&]
                                                   {
@@ -6132,7 +6134,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
             safeInstrumentId,
             safeInstrumentName,
             safeParams,
-            safePluginState);
+            safePluginState, bankPath);
     });
     return (BOOL)ok;
 }

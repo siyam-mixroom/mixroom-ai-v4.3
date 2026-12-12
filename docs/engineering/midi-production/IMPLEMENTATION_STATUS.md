@@ -1,5 +1,25 @@
 # General MIDI production implementation
 
+## General MIDI in the regular instrument picker and MIDI import
+
+Open an editable on-device project and choose **Add → Add Instrument Lane → General MIDI**. Browse 16 sound families or the drum kit, or search for a sound by name. The picker includes the 128 standard GM1 melodic programs and one standard kit with 47 percussion keys. A single verified SoundFont supplies these sounds. The normal keyboard and piano roll use the selected patch.
+
+A complete MIDI file dropped on the timeline or opened through **Add → Import MIDI file** now selects **Use General MIDI instruments** by default when playback is supported. New instrument lanes use the file's initial programs and the channel 10 kit. Imported clips retain the original performance for subsequent program changes and controllers. To play an existing instrument, explicitly choose its lane or a replacement sound. The import summary reports the number of parts using GM and fallback instruments.
+
+For a local debug build use the ordinary target `lib/main.dart`, `--dart-define=MIXROOM_LOCAL_GM=true` and `"--dart-define=MIXROOM_DEV_GM_BANK=$bank"` pointing at the verified local SF3. Device-only projects qualify independently of their name. Cloud-linked projects use the existing compatible instrument path until canonical cloud saves are protected against older writers. Public distribution requires the exact approved bank and notices and platform acceptance.
+
+The [editor regression](../../../integration_test/local_gm_instrument_picker_test.dart) drives the regular picker, selects a violin, checks an audible note on an empty lane and imports a glockenspiel through the native audio engine. On macOS it also sends the Finder drop message to the editor. The [dialog tests](../../../test/midi_file_import_dialog_test.dart) exercise the GM default, explicit existing-lane selection, replacement and AI reference. The [bank tests](../../../test/general_midi_bank_test.dart) cover the catalog and stable patch IDs.
+
+### Current development acceptance
+
+| Environment | Result |
+| --- | --- |
+| macOS regular editor | Selected GM Violin on an empty lane and measured nonzero speaker output at 48 kHz. The Add menu and Finder drop both imported GM Glockenspiel by default. The saved row contained program 9. |
+| Private multitrack file, macOS | The normal import dialog retained all seven parts and 2,407 notes. All seven clips entered the real-time GM graph. The full 24-bit WAV at 48 kHz was over 24 MiB and contained nonzero PCM. |
+| Android emulator | The full editor built and ran. Selecting an empty GM Violin lane produced nonzero master output at 48 kHz. The Add menu imported the GM Glockenspiel and saved program 9. |
+| Cross-platform and release gates | The installed iOS simulator offers arm64 and the full application's FFmpeg configuration excludes arm64 for simulator builds. No physical phone or Windows runtime was tested for this increment. The public bank manifest has no approved entries. |
+| Automated regressions | 43 Flutter cases passed across SMF handling, import options, SoundFont verification, performance preservation, export and project safety. The native renderer exercised 128 programs and 47 drum keys, long schedules, seek and panic. |
+
 ## macOS General MIDI and V4 acceptance
 
 Work began from the development repository's [draft #28](https://github.com/siyam-mixroom/mixroom-ai-v4.3/pull/28) at `23272402b15a4b5aee3ae7423b845b9cf10798bb`. The previous verified application source was `00d18d81967eced136dd037ee520bcb37adb79b8`. The development repository's main was `392549252c70ff682a75ca72bfeaaf36de916048` when the stack was verified. This increment measures macOS. The earlier platform and upstream records below are historical evidence.

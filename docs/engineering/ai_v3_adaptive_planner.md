@@ -900,3 +900,5 @@ Composer V2 uses the V4 Compose and Produce routes and verifies results through 
 The V4 command adapter can defer mix materialization until the editor can render the affected instrument rows. The V3 planner and native V4 transaction each use the signal evidence available on their own path. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
 
 On the V4 path a row render is reusable when the current window, source bytes, routing and automation match. A missing native render can still yield a labeled estimate to the caller. [Scoped row analysis](flutter_native_bridge.md)
+
+The compact device catalog lookup and scoped hat-phrasing operation belong to the V4 agent. V3 continues to resolve instrument and parameter IDs from its negotiated device context.

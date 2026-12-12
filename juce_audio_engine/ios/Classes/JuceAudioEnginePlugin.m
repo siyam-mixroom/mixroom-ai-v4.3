@@ -8558,7 +8558,8 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
                                               instrumentId:instrumentId
                                             instrumentName:instrumentName
                                                     params:params
-                                         pluginStateBase64:pluginState]));
+                                         pluginStateBase64:pluginState
+                                       generalMidiBankPath:args[@"generalMidiBank"] ?: @""]));
     } else if ([call.method isEqualToString:@"disarmLiveMidiInstrumentRow"]) {
         result(@([JuceBridge disarmLiveMidiInstrumentRowObjC]));
     } else if ([call.method isEqualToString:@"openLiveMidiInstrumentRowEditor"]) {

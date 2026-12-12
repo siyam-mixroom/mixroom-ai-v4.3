@@ -20,6 +20,15 @@ def note_limit(manifest: dict[str, Any]) -> int:
     return min(256, limit) if type(limit) is int and limit > 0 else 256
 
 
+# Matches the maximum playable note count of a Composer MidiTrack.
+MAX_REPLACEMENT_NOTES = 2048
+
+
+def replacement_limit(manifest: dict[str, Any]) -> int:
+    limit = (manifest.get("limits") or {}).get("max_notes_per_replacement")
+    return min(MAX_REPLACEMENT_NOTES, limit) if type(limit) is int and limit > 0 else note_limit(manifest)
+
+
 def parse_notes(notes: list[Any], length_beats: float) -> list[MidiNote]:
     rows = []
     for note in notes:

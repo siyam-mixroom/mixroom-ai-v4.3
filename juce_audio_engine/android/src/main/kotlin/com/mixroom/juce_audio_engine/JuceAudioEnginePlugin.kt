@@ -4483,6 +4483,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
               args.stringValue("instrumentName"),
               midiParamsFrom(args["params"]),
               args.stringValue("pluginStateBase64"),
+              args.stringValue("generalMidiBank"),
             ),
           )
         }

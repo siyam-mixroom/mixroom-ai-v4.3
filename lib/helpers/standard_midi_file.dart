@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:juce_audio_engine/juce_audio_engine.dart';
 import 'package:mixroom/ai/ai_gain_units.dart';
+import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:mixroom/helpers/midi_performance.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:path/path.dart' as p;
@@ -191,16 +192,11 @@ class MidiFilePreview {
 
 String generalMidiSoundName(int channel, int? program) => channel == 10
     ? 'General MIDI drums'
-    : switch (program) {
-        0 => 'Acoustic Grand Piano',
-        8 => 'Celesta',
-        9 => 'Glockenspiel',
-        32 => 'Acoustic Bass',
-        45 => 'Pizzicato Strings',
-        48 => 'String Ensemble',
-        final int value => 'GM program ${value + 1}',
-        null => 'Default General MIDI piano',
-      };
+    : program == null
+        ? 'Default General MIDI piano'
+        : program >= 0 && program < 128
+            ? ComposerGmPatch.palette[program].name
+            : 'GM program ${program + 1}';
 
 Future<MidiFilePreview> readStandardMidiFile(
   String path, {

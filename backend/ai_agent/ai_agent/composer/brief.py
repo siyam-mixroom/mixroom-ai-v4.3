@@ -14,6 +14,7 @@ from typing import Any
 from ..graphs.common import stable_id
 from .motifs import KINDS
 from .render import drum_lane_pitches
+from .source import replacement_limit
 from .theory import beats_per_bar, project_key
 
 ROLES = frozenset({"drums", "bass", "chords", "pad", "melody", "lead", "arp"})
@@ -35,6 +36,13 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "composer_unavailable: compose can't write sample or fx parts; sample_place with query_library_search places library sounds."
     if role not in ROLES:
         return f"compose role must be one of {', '.join(sorted(ROLES))}"
+    if "hat_phrasing" in args:
+        phrase = args["hat_phrasing"]
+        if (not isinstance(phrase, dict) or role != "drums" or not args.get("clip_id")
+                or set(phrase) != {"interval_bars", "ending_fill"}
+                or type(phrase["interval_bars"]) is not int or not 1 <= phrase["interval_bars"] <= 32
+                or type(phrase["ending_fill"]) is not bool):
+            return "Hat phrasing needs an existing drum clip, a 1–32 bar interval, and an explicit ending-fill choice."
     bars = args.get("length_bars", 8)
     if isinstance(bars, float) and bars.is_integer():
         bars = int(bars)
@@ -105,7 +113,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
             playhead = project.get("playhead_beat", (snapshot.get("selection") or {}).get("playhead_beat"))
             start = playhead if isinstance(playhead, (int, float)) else 0
         start = max(0.0, float(start))
-    constraints: dict[str, Any] = {"max_notes": 512, **(args.get("constraints") or {})}
+    constraints: dict[str, Any] = {"max_notes": replacement_limit(manifest) if source else 512, **(args.get("constraints") or {})}
     if isinstance(instrument_id, str) and instrument_id:
         constraints["instrument_id"] = instrument_id
     brief: dict[str, Any] = {

@@ -133,6 +133,22 @@ int main(int argc, char** argv)
         first.renderAudition(audition.data(), right.data(), block);
         check(peak(audition) == 0, "panic left an audition voice active");
 
+        // A new lane has a program but no recorded notes yet. Its timeline
+        // must be silent and its keyboard must use the selected instrument.
+        for (const auto [program, channel, pitch] : {
+                 std::array<int, 3>{4, 0, 60}, std::array<int, 3>{0, 9, 38}})
+        {
+            auto empty = sequence(program, channel, pitch, false, 0);
+            ClipSynth lane(prepareClipSchedule(empty.data(), empty.size(), bank, "synthetic-test-bank"));
+            ClipSynth populated(prepare(program, channel, pitch));
+            check(peak(render(lane, 0)) == 0, "empty GM lane played a timeline note");
+            Samples actual{}, expected{}, right{};
+            lane.audition(true, pitch, .8f);
+            populated.audition(true, pitch, .8f);
+            lane.renderAudition(actual.data(), right.data(), block);
+            populated.renderAudition(expected.data(), right.data(), block);
+            check(peak(actual) > .0001f && actual == expected, "empty lane audition used the wrong preset");
+        }
         const auto verifyProgram = [&](int program, int channel, int key)
         {
             ClipSynth part(prepare(program, channel, key));

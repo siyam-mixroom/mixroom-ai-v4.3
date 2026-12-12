@@ -5,6 +5,9 @@ from typing import Any
 
 
 def instrument_catalog_text(manifest: dict[str, Any]) -> str:
+    instruments = manifest.get("instruments") or []
+    if len(instruments) > 24:
+        return f"{len(instruments)} instruments. Call find_instrument with a name or family to get exact IDs."
     lines = []
     for instrument in manifest.get("instruments") or []:
         if not isinstance(instrument, dict):

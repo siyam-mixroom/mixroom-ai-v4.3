@@ -1232,8 +1232,9 @@ def truncated_reads(messages: list[BaseMessage]) -> set[str]:
 async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[dict[str, Any]], rounds: int, said: str,
                          truncated: set[str] | None = None) -> dict[str, Any]:
     from ...composer.brief import find_clip
+    from ...composer.drum_edit import hat_interval
     from ...composer.graph import realize_commands
-    from ...composer.source import IncompleteSource, note_limit, source_notes
+    from ...composer.source import IncompleteSource, note_limit, replacement_limit, source_notes
 
     planned = [_planned_command(kit, call) for call in calls]
     blind = sorted({
@@ -1243,7 +1244,7 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
     if blind:
         return {"error": {"ok": False, "applied": False, "message": (
             f"Nothing was applied. The last query_clip_notes for {', '.join(blind)} was truncated, so midi_replace_notes "
-            "would delete notes you haven't seen. Use a clip-wide transformation supported by the editor, or keep the edit to the verified parts."
+            "would delete notes you haven't seen. Use compose with the same clip_id to rewrite from the complete source, or a supported clip-wide transformation."
         ), "code": "incomplete_source"}}
     full = await ctx.bridge.snapshot("essential")
     selection = ctx.payload.get("selection") or {}
@@ -1290,9 +1291,13 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
             original = await source_notes(clip, reader)
         except IncompleteSource as exc:
             return {"error": {"ok": False, "applied": False, "code": "incomplete_source", "message": str(exc)}}
-        if len(original) > note_limit(ctx.manifest):
+        if len(original) > replacement_limit(ctx.manifest):
             return {"error": {"ok": False, "applied": False, "code": "unsupported_replacement",
                               "message": "The original clip exceeds the editor's full-replacement note limit."}}
+        if len(original) > note_limit(ctx.manifest) or hat_interval(str(ctx.payload.get("text") or "")) is not None:
+            return {"error": {"ok": False, "applied": False, "code": "use_source_composer",
+                              "message": "For this scoped clip edit, call compose with the same clip_id and the requested edit. "
+                                         "The composer reads the full source and applies one in-place replacement."}}
     if any(command["name"] in COMPOSE_NAMES for command in commands):
         if not full.get("state_digest"):
             return {"error": {"ok": False, "applied": False, "code": "missing_revision",

@@ -82,6 +82,7 @@ Map<String, dynamic> aiAgentManifest({
     'limits': const <String, Object>{
       'max_rows': 64,
       'max_notes_per_command': 256,
+      'max_notes_per_replacement': aiAgentMaxReplacementNotes,
       'max_commands_per_batch': 16,
       'max_batch_bytes': aiAgentMaxBatchBytes,
     },

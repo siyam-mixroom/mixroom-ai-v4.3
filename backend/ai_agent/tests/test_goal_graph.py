@@ -252,10 +252,13 @@ async def test_local_produce_keeps_the_approved_direct_provider_across_a_setting
 
     async def write(request, _feedback, _usage):
         captured.append(request)
+        notes = [MidiNote(pitch=pitches[request["role"]], start_beat=.125, length_beats=.5, velocity=.61)]
+        if request["role"] == "bass" and request["section"]["name"] == "Loop B":
+            notes.append(MidiNote(pitch=48, start_beat=1.5, length_beats=.375, velocity=.54))
         return DirectMidiDraft(
             instrument_id=request["instruments"][0]["instrument_id"], length_beats=request["length_beats"],
             musical_plan="Leave room around the downbeat.",
-            notes=[MidiNote(pitch=pitches[request["role"]], start_beat=.125, length_beats=.5, velocity=.61)],
+            notes=notes,
         ), "test:direct", {}
 
     monkeypatch.setattr(direct_midi, "_write", write)

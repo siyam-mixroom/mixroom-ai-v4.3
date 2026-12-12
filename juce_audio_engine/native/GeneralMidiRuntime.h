@@ -14,6 +14,8 @@ inline constexpr int maxRealtimeClips = 32;
 ClipSchedulePtr prepareClipSchedule(const void* bytes, size_t size,
                                    const juce::File& bank, const juce::String& contentKey);
 
+ClipSchedulePtr prepareRowAudition(const juce::File& verifiedBank, const juce::String& instrumentId);
+
 class ClipSynth
 {
 public:

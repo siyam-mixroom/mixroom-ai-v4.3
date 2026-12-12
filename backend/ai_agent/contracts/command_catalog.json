@@ -1603,7 +1603,7 @@
     {
       "name": "midi.replace_notes",
       "domain": "midi",
-      "description": "Rewrite the notes of an existing MIDI clip in place: change the melody, harmony, rhythm, voicing, timing or velocity of a part while keeping its row, instrument and position. Read the clip first with query_clip_notes, keep what works, and send the complete new set; notes you leave out are removed. Starts are beats from the clip start, every note must end within the clip, and pitches must fit the instrument's range; up to 256 notes. To shift everything by semitones use midi_transpose; to add after the clip end use midi_append_notes.",
+      "description": "Rewrite the notes of an existing MIDI clip in place: change the melody, harmony, rhythm, voicing, timing or velocity of a part while keeping its row, instrument and position. Read the clip first with query_clip_notes, keep what works, and send the complete new set; notes you leave out are removed. Starts are beats from the clip start, every note must end within the clip, and pitches must fit the instrument's range; respect the connected editor’s replacement limit. For dense clips use compose with clip_id so the complete source is retained. To shift everything by semitones use midi_transpose; to add after the clip end use midi_append_notes.",
       "params": {
         "type": "object",
         "properties": {
@@ -1614,8 +1614,8 @@
           "notes": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 256,
-            "description": "The complete new note set, up to 256. Starts are beats from the clip start; start_beat + length_beats must be at most the clip's length_beats.",
+            "maxItems": 2048,
+            "description": "The complete new note set, up to 2048 notes subject to the connected editor’s replacement limit. Starts are beats from the clip start; start_beat + length_beats must be at most the clip's length_beats.",
             "items": {
               "type": "object",
               "properties": {
