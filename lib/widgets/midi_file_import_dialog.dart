@@ -25,6 +25,7 @@ Future<MidiImportOptions?> showMidiImportOptions(
   required bool canAdoptTempo,
   bool canPrepareAiReference = false,
   bool allowGeneralMidiPlayback = false,
+  String? generalMidiUnavailableReason,
   Future<({String id, String name})?> Function()? chooseInstrument,
   Future<String> Function(bool fileTiming)? auditionOriginal,
 }) {
@@ -259,6 +260,8 @@ Future<MidiImportOptions?> showMidiImportOptions(
                   onChanged: (value) =>
                       setState(() => useGeneralMidiPlayback = value == true),
                 ),
+              if (generalMidiUnavailableReason != null)
+                Text(local(generalMidiUnavailableReason)),
               if (supportsFileTiming)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,

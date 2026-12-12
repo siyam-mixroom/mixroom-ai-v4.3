@@ -18,7 +18,8 @@ class ContractTests(unittest.TestCase):
     def test_catalog_loaded(self):
         self.assertEqual(len(self.c.commands), 62)
         self.assertEqual(self.c.commands["project.duplicate"].execution, "transactional")
-        self.assertEqual(len(self.c.queries), 15)
+        self.assertEqual(len(self.c.queries), 16)
+        self.assertIn("clip.reference_notes", self.c.queries)
         self.assertIn("analysis.overlap", self.c.queries)
         self.assertIn("analysis.peak_trial", self.c.queries)
         self.assertIn("analysis.midi_trial", self.c.queries)

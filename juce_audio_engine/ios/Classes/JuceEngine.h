@@ -11,6 +11,7 @@
 #include "../../native/SampledPitchSemantics.h"
 #include "../../native/TimelineMidiBoundary.h"
 #include "../../native/GeneralMidiRuntime.h"
+#include "../../native/RealtimeCallbackProfile.h"
 
 #include <array>
 #include <atomic>
@@ -4240,6 +4241,11 @@ private:
         candidateAssetPaths.addIfNotAlreadyThere(assetPath);
         candidateAssetPaths.addIfNotAlreadyThere(
             assetPath.replace("#", "%23"));
+#if JUCE_MAC
+        // Flutter's macOS bundle escapes spaces in asset keys on disk.
+        candidateAssetPaths.addIfNotAlreadyThere(
+            assetPath.replace(" ", "%20").replace("#", "%23"));
+#endif
 
         {
             const juce::ScopedLock lock(flutterAssetRootLock());
@@ -6400,7 +6406,10 @@ public:
     void prepareLiveClipProcessorsForCurrentDevice();
     void recordRealtimeAudioCallback(int numSamples,
                                      double sampleRate,
-                                     std::int64_t elapsedTicks) noexcept;
+                                     std::int64_t startTicks,
+                                     std::int64_t elapsedTicks,
+                                     std::int64_t graphTicks) noexcept;
+    RealtimeCallbackProfile realtimeCallbackProfile;
     void beginRealtimeAudioRenderBlock() noexcept
     {
         routedAudioRenderGeneration.fetch_add(1, std::memory_order_acq_rel);
@@ -7870,6 +7879,7 @@ public:
         int numSamples,
         const juce::AudioIODeviceCallbackContext &context) override
     {
+        const auto callbackStartTicks = juce::Time::getHighResolutionTicks();
         const bool ready = callbackReady.load(std::memory_order_acquire);
         const int knownBlockCapacity =
             expectedBlockCapacity.load(std::memory_order_relaxed);
@@ -7888,6 +7898,7 @@ public:
 
         if (unexpectedCallbackShape)
         {
+            engine.realtimeCallbackProfile.recordInvalidShape();
             if (outputChannelData != nullptr && numSamples > 0)
             {
                 for (int ch = 0; ch < numOutputChannels; ++ch)
@@ -7901,8 +7912,6 @@ public:
                 engine.requestAudioDeviceRefreshAsync("unexpected-callback-shape");
             return;
         }
-
-        const auto callbackStartTicks = juce::Time::getHighResolutionTicks();
 
         const bool blockWasPlaying = engine.isTransportPlaying();
         engine.setBlockPlayingState(blockWasPlaying);
@@ -7934,6 +7943,8 @@ public:
 #else
         constexpr bool routeVerifiedInput = false;
 #endif
+        const auto graphStartTicks = engine.realtimeCallbackProfile.isEnabled()
+            ? juce::Time::getHighResolutionTicks() : 0;
         auto renderGraphChunk = [&](int startSample, int count)
         {
             if (count <= 0)
@@ -7997,14 +8008,18 @@ public:
             engine.advanceTransportBySamples(numSamples);
         }
 
+        const auto graphTicks = graphStartTicks > 0
+            ? juce::Time::getHighResolutionTicks() - graphStartTicks : 0;
         if (!enabled || !isPlaying)
         {
             engine.updateMasterMeterFromOutput(outputChannelData, numOutputChannels, numSamples);
+            completeFirstValidCallbackProof(numSamples);
             engine.recordRealtimeAudioCallback(
                 numSamples,
                 sampleRate,
-                juce::Time::getHighResolutionTicks() - callbackStartTicks);
-            completeFirstValidCallbackProof(numSamples);
+                callbackStartTicks,
+                juce::Time::getHighResolutionTicks() - callbackStartTicks,
+                graphTicks);
             return;
         }
 
@@ -8082,11 +8097,13 @@ public:
         }
 
         engine.updateMasterMeterFromOutput(outputChannelData, numOutputChannels, numSamples);
+        completeFirstValidCallbackProof(numSamples);
         engine.recordRealtimeAudioCallback(
             numSamples,
             sampleRate,
-            juce::Time::getHighResolutionTicks() - callbackStartTicks);
-        completeFirstValidCallbackProof(numSamples);
+            callbackStartTicks,
+            juce::Time::getHighResolutionTicks() - callbackStartTicks,
+            graphTicks);
     }
 
     void setupClickFilter(bool accent)

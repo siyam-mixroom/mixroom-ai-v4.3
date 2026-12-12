@@ -88,6 +88,13 @@ uses ordinary associated local projects as well as protected recipient bindings.
 Card/menu opening stays on the existing local/cloud conflict boundary; presentation
 never creates or upgrades permission.
 
+Current editor, metadata and in-place bundle writers serialize updates by the
+canonical local project path. The editor holds the project writer lock through
+revision validation and the atomic replacement. A second process that read the
+same earlier revision must reopen before saving. Older clients need the
+independent compatible-copy path for projects with General MIDI archives.
+[Project file model](project_file_model.md)
+
 ### Audio Editor
 
 Entry points:

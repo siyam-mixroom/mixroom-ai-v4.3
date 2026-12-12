@@ -20,12 +20,21 @@ on:
       - 'test/**midi*'
       - 'integration_test/**midi*'
       - 'tool/test/**midi*'
+      - 'tool/check_midi_release_assets.dart'
       - 'tool/fixtures/write_synthetic_gm_bank.py'
+      - 'android/build.gradle.kts'
+      - 'ios/Podfile'
+      - 'windows/*.cmake'
+      - 'windows/CMakeLists.txt'
       - 'pubspec.*'
   workflow_dispatch:
     inputs:
       build_windows_application:
         description: Run the full Windows application with the ONNX plugin
+        type: boolean
+        default: false
+      verify_windows_audio_device:
+        description: Verify the JUCE graph on a Windows runner with audio output
         type: boolean
         default: false
 
@@ -64,6 +73,10 @@ jobs:
           python tool/test/verify_edited_midi_export.py "$MIXROOM_MIDI_EXPORT_EVIDENCE"
       - name: Exercise the conditional flags writer with a simulated table
         run: python -m unittest discover -s backend/app_api/tests -p test_feature_flags.py -v
+      - name: Verify MIDI revisions across application processes
+        run: tool/test/run_midi_project_process_fixture.sh
+      - name: Verify the release bank manifest and notices
+        run: dart run tool/check_midi_release_assets.dart
       - name: Verify client boundaries
         run: dart run tool/check_ai_ip_boundary.dart
 
@@ -107,4 +120,41 @@ jobs:
           flutter-version: 3.47.4
           cache: true
       - run: flutter pub get
-      - run: flutter test --no-pub -d windows integration_test/midi_codec_native_test.dart
+      - run: flutter build windows --debug --no-pub --target=integration_test/midi_codec_native_entrypoint.dart
+      - shell: powershell
+        run: |
+          tool/test/run_midi_codec_windows_process.ps1 -Application build/windows/x64/runner/Debug/mixroom.exe
+
+  windows-audio-device:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_windows_audio_device
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.4
+          cache: true
+      - name: Start the Windows audio services
+        shell: powershell
+        run: |
+          foreach ($name in @('AudioEndpointBuilder', 'Audiosrv')) {
+            if ((Get-Service $name).StartType -eq 'Disabled') {
+              Set-Service $name -StartupType Manual
+            }
+            Start-Service $name
+          }
+      - name: Verify native General MIDI playback, audition and WAV
+        shell: bash
+        run: tool/test/run_midi_native_codec_fixture.sh windows windows graph
+      - name: Record Windows audio endpoint availability
+        if: failure()
+        shell: powershell
+        run: |
+          Get-Service Audiosrv,AudioEndpointBuilder | Format-Table Name,Status
+          Get-CimInstance Win32_SoundDevice | Format-Table Name,Status
+          Get-CimInstance Win32_PnPEntity -Filter "PNPClass = 'AudioEndpoint'" | Format-Table Name,Status

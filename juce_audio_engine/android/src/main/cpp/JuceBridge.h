@@ -55,7 +55,9 @@ extern "C"
 
     // Live MIDI clip playback
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_supportsLiveMidiClipPlaybackJNI(JNIEnv *, jclass);
-    JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_loadMidiClipJNI(JNIEnv *, jclass, jint, jint, jstring, jstring, jobject, jobject, jdouble, jdouble, jdouble, jdouble, jlong);
+    JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_loadMidiClipJNI(
+        JNIEnv *, jclass, jint, jint, jstring, jstring, jobject, jobject,
+        jdouble, jdouble, jdouble, jdouble, jlong, jbyteArray, jstring, jstring);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_cancelMidiClipLoadJNI(JNIEnv *, jclass, jint, jlong);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_updateMidiClipEventsJNI(JNIEnv *, jclass, jint, jstring, jstring, jobject, jobject, jdouble);
     JNIEXPORT jboolean JNICALL Java_com_mixroom_juce_1audio_1engine_JuceBridge_setLiveMidiInputTargetClipJNI(JNIEnv *, jclass, jint);
