@@ -94,7 +94,7 @@ confirmation, and then auto-applies the resulting `MixingResult`. Its current UI
 contains one profile, and that selected profile is not included in the fixed
 prompt sent to V1.
 
-Instrument selection and starting mixer values for imported Standard MIDI files belong to the local editor import UI. Import as AI reference still requires an explicit single-part selection. Preparing a General MIDI audition or exporting its controllers uses the local debug editor. [Standard MIDI files](standard_midi_files.md) The current approved-shipping bank manifest contains zero artifact entries. An unrecognized MIDI archive opens for listening and the existing project-write checks prevent edits.
+Instrument selection and starting mixer values for imported Standard MIDI files belong to the local editor import UI. Import as AI reference still requires an explicit single-part selection. Preparing a General MIDI audition or exporting its controllers uses the local debug editor. [Standard MIDI files](standard_midi_files.md) The current approved-shipping bank manifest contains zero artifact entries. An unrecognized MIDI archive opens for listening and the existing project-write checks prevent edits. The opt-in via the editor import dialog requires a current remote flag and an approved bank.
 
 The editor can export supported source controls at clip, track or project scope. Existing reference creation continues to use one explicit imported part.
 

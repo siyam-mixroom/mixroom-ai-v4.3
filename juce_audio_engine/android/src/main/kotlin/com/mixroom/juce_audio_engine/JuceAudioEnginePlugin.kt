@@ -4398,8 +4398,16 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
           val lengthSec = args.doubleValue("lengthSec")
           val inFileOffsetSec = args.doubleValue("inFileOffsetSec")
           val loadRequestId = args.longValue("loadRequestId")
+          val generalMidi = args["generalMidi"] as? ByteArray
+          val bank = args["generalMidiBank"] as? String
+          val bankKey = args["generalMidiBankKey"] as? String
+          val hasGeneralMidi = args.containsKey("generalMidi") ||
+              args.containsKey("generalMidiBank") || args.containsKey("generalMidiBankKey")
           runMidiPreparationTask("loadMidiClip", result) {
-            ensureInstrumentAssetsReadyIfNeeded(instrumentId)
+            if (hasGeneralMidi && (generalMidi == null || bank == null || bankKey == null)) {
+              return@runMidiPreparationTask false
+            }
+            if (!hasGeneralMidi) ensureInstrumentAssetsReadyIfNeeded(instrumentId)
             JuceBridge.loadMidiClipJNI(
               clip,
               rowId,
@@ -4412,6 +4420,9 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
               lengthSec,
               inFileOffsetSec,
               loadRequestId,
+              generalMidi,
+              bank,
+              bankKey,
             )
           }
         }

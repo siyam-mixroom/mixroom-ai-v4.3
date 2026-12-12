@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/general_midi_bank.dart';
 import 'package:path/path.dart' as p;
 
+import '../tool/check_midi_release_assets.dart';
+
 Uint8List _fixture(int revision, {bool complete = true}) {
   List<int> chunk(String tag, List<int> data) {
     final size = ByteData(4)..setUint32(0, data.length, Endian.little);
@@ -57,6 +59,51 @@ void main() {
   });
 
   tearDown(() => directory.delete(recursive: true));
+
+  test(
+    'release packaging requires the authorized bank and exact notice',
+    () async {
+      expect(GeneralMidiBankDescriptor.approvedForRelease, isEmpty);
+      final assets = Directory(p.join(directory.path, releaseAssetDirectory));
+      await assets.create(recursive: true);
+      final binary = File(p.join(assets.path, 'original-test.sf2'));
+      final noticeFile = File(p.join(assets.path, 'NOTICE.txt'));
+      final notice = utf8.encode('Original synthetic fixture for Mixroom QA.');
+      await binary.writeAsBytes(first);
+      await noticeFile.writeAsBytes(notice);
+      final fixture = GeneralMidiBankDescriptor(
+        id: bank.id,
+        version: bank.version,
+        sha256Digest: bank.sha256Digest,
+        size: bank.size,
+        format: bank.format,
+        rendererVersion: bank.rendererVersion,
+        licenseReference: bank.licenseReference,
+        attributionReference: bank.attributionReference,
+        releaseAsset: '$releaseAssetDirectory/original-test.sf2',
+        releaseNoticeAsset: '$releaseAssetDirectory/NOTICE.txt',
+        releaseNoticeSha256: sha256.convert(notice).toString(),
+      );
+      await checkMidiReleaseAssets(
+        directory,
+        [fixture],
+        bundledPaths: {'$releaseAssetDirectory/'},
+      );
+      await expectLater(
+        checkMidiReleaseAssets(directory, [fixture], bundledPaths: {}),
+        throwsFormatException,
+      );
+      await expectLater(
+        checkMidiReleaseAssets(directory, []),
+        throwsFormatException,
+      );
+      await noticeFile.writeAsString('Different notice');
+      await expectLater(
+        checkMidiReleaseAssets(directory, [fixture]),
+        throwsFormatException,
+      );
+    },
+  );
 
   test(
     'shares installation and reopens an exact installed bank offline',

@@ -6,7 +6,7 @@ Last reviewed: 2026-10-17
 Update trigger: Update this when navigation, state ownership, service
 boundaries, backend contracts, or top-level product surfaces change.
 
-The editor imports locally selected MIDI through a native codec and commits the resolved instrument lanes and starting mix together. Finder drop and the file picker share the same preview and import workflow. A disposable debug project can retain a decoded MIDI performance alongside the editable clips and prepare audio locally. [Standard MIDI files](standard_midi_files.md) The editor resolves a bank by its signed bundle descriptor or explicit reference digest and shares verified content-addressed storage. Existing local performance projects load independently of creation eligibility. An unrecognized archive opens with the compatible projection and editing disabled.
+The editor imports locally selected MIDI through a native codec and commits the resolved instrument lanes and starting mix together. Finder drop and the file picker share the same preview and import workflow. A disposable debug project can retain a decoded MIDI performance alongside the editable clips and prepare audio locally. [Standard MIDI files](standard_midi_files.md) The editor resolves a bank by its signed bundle descriptor or explicit reference digest and shares verified content-addressed storage. Existing local performance projects load independently of creation eligibility. An unrecognized archive opens with the compatible projection and editing disabled. New advanced imports require an explicit editor choice, a verified asset and fresh authenticated flag data.
 
 Split and copied archived clips retain a source lane reference while the editor assigns the child its own clip and note identities. Those references follow the usual editor mutations and serialization.
 
@@ -87,6 +87,13 @@ Nested member rows inherit the visible parent Owner/role. Owner presence/freshne
 uses ordinary associated local projects as well as protected recipient bindings.
 Card/menu opening stays on the existing local/cloud conflict boundary; presentation
 never creates or upgrades permission.
+
+Current editor, metadata and in-place bundle writers serialize updates by the
+canonical local project path. The editor holds the project writer lock through
+revision validation and the atomic replacement. A second process that read the
+same earlier revision must reopen before saving. Older clients need the
+independent compatible-copy path for projects with General MIDI archives.
+[Project file model](project_file_model.md)
 
 ### Audio Editor
 

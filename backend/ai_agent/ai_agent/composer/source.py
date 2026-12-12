@@ -35,6 +35,28 @@ def parse_notes(notes: list[Any], length_beats: float) -> list[MidiNote]:
     return rows
 
 
+async def reference_window(clip: dict[str, Any], left: float, right: float,
+                           read_window: Callable[[dict[str, Any]], Awaitable[Any]] | None,
+                           read_notes: NoteReader | None, revision: str | None) -> list[MidiNote]:
+    if read_window is None:
+        return [n for n in await source_notes(clip, read_notes) if n.end_beat > left and n.start_beat < right]
+    args = {"clip_id": clip["clip_id"], "start_beat": left, "end_beat": right, "revision": revision}
+    try:
+        result = await read_window(args)
+    except Exception as exc:
+        raise IncompleteSource("the editor could not supply a revision-bound reference window") from exc
+    if (not isinstance(result, dict) or result.get("revision") != revision or result.get("clip_id") != clip["clip_id"]
+            or result.get("window") != [left, right] or result.get("truncated") is not False
+            or not isinstance(result.get("notes"), list) or result.get("note_count") != len(result["notes"])
+            or len(result["notes"]) > 512 or type(result.get("length_beats")) not in (int, float)
+            or not abs(result["length_beats"] - clip["length_beats"]) <= .01):
+        raise IncompleteSource("the requested reference window was incomplete or changed")
+    notes = parse_notes(result["notes"], result["length_beats"])
+    if any(n.end_beat <= left or n.start_beat >= right for n in notes):
+        raise IncompleteSource("the editor returned notes outside the requested reference window")
+    return notes
+
+
 async def source_notes(clip: dict[str, Any], read_notes: NoteReader | None) -> list[MidiNote]:
     notes = clip.get("midi_notes")
     count = clip.get("note_count")

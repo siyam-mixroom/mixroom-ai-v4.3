@@ -1,8 +1,10 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:mixroom/helpers/midi_performance.dart';
+import 'package:mixroom/helpers/midi_performance_channel.dart';
 import 'package:mixroom/helpers/midi_performance_import.dart';
 import 'package:mixroom/helpers/standard_midi_file.dart';
 import 'package:mixroom/models/models.dart';
@@ -19,9 +21,12 @@ typedef MidiPerformanceExportClip = ({
   bool drums,
 });
 
-typedef _Event = ({double seconds, int priority, int order, List<int> bytes});
+typedef _Event = ({double seconds, int order, List<int> bytes});
 
 const _maxEvents = MidiPerformance.maxEvents;
+// One of the importer-supported 128 tracks is reserved for the conductor.
+const _maxEditedClips = 127;
+const _percussionChannel = 9;
 
 Uint8List buildEditedMidiPerformanceFile(
   List<MidiPerformanceExportClip> clips, {
@@ -30,7 +35,7 @@ Uint8List buildEditedMidiPerformanceFile(
   required int denominator,
 }) {
   if (clips.isEmpty ||
-      clips.length > 16 ||
+      clips.length > _maxEditedClips ||
       !bpm.isFinite ||
       bpm <= 0 ||
       numerator < 1 ||
@@ -43,28 +48,53 @@ Uint8List buildEditedMidiPerformanceFile(
     );
   }
 
+  for (final clip in clips) {
+    _validateTiming(clip);
+  }
   final clock = _ExportClock(clips, bpm);
   final tracks = <Uint8List>[
     _encodeTrack(clock.temposAndMeters(numerator, denominator), clock.tick),
   ];
-  final used = <int>{};
+  final occupiedThrough = List<int?>.filled(16, null);
+  final sortedClips = clips.indexed.toList()
+    ..sort((a, b) {
+      final start = a.$2.startSec.compareTo(b.$2.startSec);
+      return start == 0 ? a.$1.compareTo(b.$1) : start;
+    });
   var eventCount = 0;
-  for (final clip in clips) {
-    final preferred = clip.drums ? 9 : (clip.binding?.channel ?? 1) - 1;
+  for (final (_, clip) in sortedClips) {
+    final firstTick = clock.tick(clip.startSec);
+    final lastTick = clock.tick(clip.startSec + clip.lengthSec);
+    final preferred = clip.drums
+        ? _percussionChannel
+        : (clip.binding?.channel ?? 1) - 1;
+    final available = [
+      for (var channel = 0; channel < occupiedThrough.length; channel++)
+        if (channel != _percussionChannel &&
+            (occupiedThrough[channel] ?? -1) < firstTick)
+          channel,
+    ];
     var channel = preferred;
-    if (!clip.drums && (channel == 9 || used.contains(channel))) {
-      channel = List.generate(
-        16,
-        (index) => index,
-      ).indexWhere((value) => value != 9 && !used.contains(value));
+    if (!clip.drums &&
+        (!available.contains(preferred) ||
+            occupiedThrough[preferred] != null)) {
+      // Preserve one track per clip and unused channels when possible.
+      channel =
+          available.where((c) => occupiedThrough[c] == null).firstOrNull ??
+          (available.contains(preferred) ? preferred : available.firstOrNull) ??
+          -1;
     }
-    if (channel < 0 || !used.add(channel)) {
-      throw const MidiFileException(
-        'This selection needs independent MIDI output channels. Export fewer clips together.',
+    if (channel < 0 || (occupiedThrough[channel] ?? -1) >= firstTick) {
+      throw MidiFileException(
+        clip.drums
+            ? 'Independent percussion clips need channel 10 at the same MIDI tick. Export them separately or export the original MIDI.'
+            : 'This mix needs more than 15 independent melodic channels at the same MIDI tick. Export a smaller selection or export the original MIDI.',
       );
     }
+    final reused = occupiedThrough[channel] != null;
+    occupiedThrough[channel] = lastTick;
 
-    final events = _projectClip(clip, channel, clock.tick);
+    final events = _projectClip(clip, channel, clock.tick, reused: reused);
     eventCount += events.length + 1;
     if (eventCount > _maxEvents - 1024) {
       throw const MidiFileException(
@@ -116,8 +146,9 @@ class _ExportClock {
 
   int tick(double seconds) {
     final map = source;
-    if (map == null || seconds < origin)
+    if (map == null || seconds < origin) {
       return (seconds * bpm * ppq / 60).round();
+    }
     final before = math.max(0.0, origin) * bpm / 60;
     final sourceZero = map.tickAtSeconds(math.max(0.0, -origin));
     return (before * ppq +
@@ -131,7 +162,6 @@ class _ExportClock {
       if (seconds <= endSec) {
         result.add((
           seconds: math.max(0, seconds),
-          priority: 0,
           order: result.length,
           bytes: bytes,
         ));
@@ -190,11 +220,7 @@ class _ExportClock {
   }
 }
 
-List<_Event> _projectClip(
-  MidiPerformanceExportClip clip,
-  int channel,
-  int Function(double) tick,
-) {
+void _validateTiming(MidiPerformanceExportClip clip) {
   final start = clip.trimSec;
   final end = start + clip.lengthSec;
   if (!start.isFinite ||
@@ -203,138 +229,194 @@ List<_Event> _projectClip(
       end <= start ||
       !clip.startSec.isFinite ||
       clip.startSec < 0 ||
+      !(clip.startSec + clip.lengthSec).isFinite ||
       !clip.noteBpm.isFinite ||
       clip.noteBpm <= 0) {
     throw const MidiFileException('The MIDI clip has invalid timing.');
   }
+}
 
+class _HeldNote {
+  _HeldNote(this.key, this.velocity, this.program);
+
+  final int key;
+  final int velocity;
+  final int program;
+  bool keyDown = true;
+}
+
+/// This is the wire-level counterpart of the JUCE channel checkpoint. Note
+/// offs synthesized by collectMidiLaneEvents already implement CC123.
+class _TrimmedChannel {
+  final held = <_HeldNote>[];
+  int program = 0;
+  bool sustain = false;
+
+  void apply(MidiLaneEvent event) {
+    switch (event.status) {
+      case 0x90:
+        held.add(_HeldNote(event.data1, event.data2, program));
+      case 0x80:
+        final note = held
+            .where((note) => note.keyDown && note.key == event.data1)
+            .firstOrNull;
+        if (note == null) return;
+        if (sustain) {
+          note.keyDown = false;
+        } else {
+          held.remove(note);
+        }
+      case 0xc0:
+        program = event.data1;
+      case 0xf0:
+        program = 0;
+        sustain = false;
+        held.clear();
+      case 0xb0:
+        switch (event.data1) {
+          case 120:
+            held.clear();
+          case 121:
+            sustain = false;
+            held.removeWhere((note) => !note.keyDown);
+          case 64:
+            sustain = event.data2 >= 64;
+            if (!sustain) held.removeWhere((note) => !note.keyDown);
+        }
+    }
+  }
+}
+
+/// A standalone SMF lane must never reset the other exported channels.
+Iterable<List<int>> _resetChannel(int channel) => [
+  [0xb0 | channel, 121, 0],
+  [0xb0 | channel, 0, 0],
+  [0xb0 | channel, 32, 0],
+  [0xb0 | channel, 7, 100],
+  [0xb0 | channel, 10, 64],
+  [0xb0 | channel, 11, 127],
+  [0xe0 | channel, 0, 64],
+  [0xc0 | channel, 0],
+];
+
+List<_Event> _projectClip(
+  MidiPerformanceExportClip clip,
+  int channel,
+  int Function(double) tick, {
+  required bool reused,
+}) {
+  final start = (clip.trimSec * midiPerformanceFrameRate).round();
+  final end = ((clip.trimSec + clip.lengthSec) * midiPerformanceFrameRate)
+      .round();
+  final source = collectMidiLaneEvents(
+    archive: clip.archive,
+    binding: clip.binding,
+    notes: clip.notes,
+    noteBpm: clip.noteBpm,
+    endFrame: end,
+  );
   final events = <_Event>[];
-  void add(double sourceSeconds, int priority, List<int> bytes) {
-    final at =
-        clip.startSec + (sourceSeconds - start).clamp(0.0, clip.lengthSec);
-    events.add((
-      seconds: at,
-      priority: priority,
-      order: events.length,
-      bytes: bytes,
-    ));
+  double at(int frame) =>
+      clip.startSec +
+      ((frame - start) / midiPerformanceFrameRate).clamp(0.0, clip.lengthSec);
+  void add(int frame, List<int> bytes) =>
+      events.add((seconds: at(frame), order: events.length, bytes: bytes));
+  void emit(MidiLaneEvent event) {
+    if (event.status == 0xf0) {
+      // The native GM reset silences every voice of its private synth.
+      add(event.frame, [0xb0 | channel, 120, 0]);
+      for (final message in _resetChannel(channel)) {
+        add(event.frame, message);
+      }
+    } else {
+      add(event.frame, encodeMidiLaneEvent(event, channel));
+    }
   }
 
-  final archive = clip.archive;
-  final binding = clip.binding;
-  var pedalDown = false;
-  var heldSince = double.infinity;
-  if (archive != null && binding != null) {
-    final source = archive.performance;
-    if (source.unsupportedDeviceMessages != 0 ||
-        source.conflictingMetadata ||
-        source.unmatchedNotes != 0) {
-      throw const MidiFileException(
-        'This source contains MIDI events that cannot be exported faithfully.',
-      );
+  if (reused) {
+    for (final message in _resetChannel(channel)) {
+      add(start, message);
     }
-    for (final event in source.events) {
-      final kind = event.status & 0xf0;
-      if (kind == 0x80 ||
-          kind == 0x90 ||
-          (kind != 0xf0 && (event.status & 15) != binding.channel - 1))
-        continue;
-      final seconds = source.secondsAtTick(
-        event.tick,
-        projectBpm: archive.keepFileTiming ? null : clip.noteBpm,
-      );
-      if (seconds >= end) break;
-      final messages = kind == 0xf0
-          ? [
-              [0xb0 | channel, 120, 0],
-              [0xb0 | channel, 121, 0],
-              [0xb0 | channel, 64, 0],
-              [0xb0 | channel, 7, 100],
-              [0xe0 | channel, 0, 64],
-              [0xc0 | channel, 0],
-            ]
-          : [
-              [
-                kind | channel,
-                event.data1,
-                if (kind != 0xc0 && kind != 0xd0) event.data2,
-              ],
-            ];
-      for (final message in messages) {
-        add(seconds, seconds < start ? 1 : 3, message);
-      }
-      if (seconds < start) {
-        if (kind == 0xf0 || (kind == 0xb0 && event.data1 == 121)) {
-          pedalDown = false;
-          heldSince = double.infinity;
-        }
-        if (kind == 0xb0 && event.data1 == 64) {
-          final down = event.data2 >= 64;
-          if (down && !pedalDown) heldSince = seconds;
-          pedalDown = down;
-        }
-        if (kind == 0xb0 && (event.data1 == 120 || event.data1 == 123)) {
-          heldSince = seconds;
-        }
-      }
-    }
-  } else {
-    final programs = clip.notes
-        .map((note) => note.midiProgram)
-        .whereType<int>()
-        .toSet();
-    if (programs.length > 1) {
-      throw const MidiFileException(
-        'This editable clip has conflicting program assignments.',
-      );
-    }
-    if (programs.isNotEmpty) add(start, 1, [0xc0 | channel, programs.single]);
   }
 
-  final notes = clip.notes.toList()
-    ..sort((a, b) => a.startBeat.compareTo(b.startBeat));
-  final previousEnds = <int, double>{};
+  final state = _TrimmedChannel();
+  var cursor = 0;
+  while (cursor < source.length && source[cursor].frame < start) {
+    final event = source[cursor++];
+    if (event.status != 0x80 && event.status != 0x90) emit(event);
+    state.apply(event);
+  }
+
+  // The sound of a held note comes from the program at its original onset.
+  // Restore that program for its attack, then restore the current program
+  // before the remaining source and edited events.
+  var activeProgram = state.program;
   var audible = 0;
-  for (final note in notes) {
-    final on = note.startBeat * 60 / clip.noteBpm;
-    final off = on + note.lengthBeats * 60 / clip.noteBpm;
-    if (!on.isFinite ||
-        !off.isFinite ||
-        on < 0 ||
-        off <= on ||
-        !note.velocity.isFinite ||
-        note.pitch < 0 ||
-        note.pitch > 127) {
-      throw const MidiFileException('An edited MIDI note has invalid data.');
+  final keys = <int, ListQueue<int?>>{};
+  final skippedDrumKeys = <int, int>{};
+  for (final note in state.held) {
+    if (clip.drums) {
+      // JUCE also avoids retriggering percussion across a seek or trim.
+      if (note.keyDown) {
+        skippedDrumKeys.update(
+          note.key,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      }
+      continue;
     }
-    if (on >= end || note.velocity <= 0) continue;
-    if (off <= start && (!pedalDown || off < heldSince)) continue;
-
-    final first = math.max(start, on);
-    final last = math.max(start, math.min(end, off));
-    if ((previousEnds[note.pitch] ?? 0) > last + 1e-7) {
-      throw const MidiFileException(
-        'Overlapping notes of the same pitch cannot retain their release order.',
-      );
+    if (activeProgram != note.program) {
+      add(start, [0xc0 | channel, note.program]);
+      activeProgram = note.program;
     }
-    if (last > first &&
-        tick(clip.startSec + last - start) <=
-            tick(clip.startSec + first - start)) {
-      throw const MidiFileException(
-        'An edited note is shorter than the MIDI clock resolution.',
-      );
+    add(start, [0x90 | channel, note.key, note.velocity]);
+    if (note.keyDown) {
+      (keys[note.key] ??= ListQueue()).add(null);
+    } else {
+      add(start, [0x80 | channel, note.key, 0]);
     }
-    previousEnds[note.pitch] = last;
-    final velocity = (note.velocity * 127).round().clamp(1, 127);
-    add(first, 4, [0x90 | channel, note.pitch, velocity]);
-    add(last, last == first ? 5 : 2, [0x80 | channel, note.pitch, 0]);
     ++audible;
   }
-  if (audible == 0)
+  if (activeProgram != state.program) {
+    add(start, [0xc0 | channel, state.program]);
+  }
+
+  for (; cursor < source.length; ++cursor) {
+    final event = source[cursor];
+    final key = event.data1;
+    if (event.status == 0x90) {
+      (keys[key] ??= ListQueue()).add(tick(at(event.frame)));
+      ++audible;
+    } else if (event.status == 0x80) {
+      final skipped = skippedDrumKeys[key] ?? 0;
+      if (skipped > 0) {
+        skippedDrumKeys[key] = skipped - 1;
+        continue;
+      }
+      final down = keys[key];
+      if (down != null && down.isNotEmpty) {
+        final pressed = down.removeFirst();
+        if (pressed != null && tick(at(event.frame)) <= pressed) {
+          throw const MidiFileException(
+            'An edited note is shorter than the MIDI clock resolution.',
+          );
+        }
+      }
+    }
+    emit(event);
+  }
+  if (audible == 0) {
     throw const MidiFileException(
       'There are no audible notes in this selection.',
     );
-  add(end, 6, [0xb0 | channel, 120, 0]);
+  }
+  // Use the exact clip end so disjoint channel reuse cannot share this tick.
+  events.add((
+    seconds: clip.startSec + clip.lengthSec,
+    order: events.length,
+    bytes: [0xb0 | channel, 120, 0],
+  ));
   return events;
 }
 
@@ -346,8 +428,8 @@ Uint8List _encodeTrack(
   events.sort((left, right) {
     final time = tick(left.seconds).compareTo(tick(right.seconds));
     if (time != 0) return time;
-    final priority = left.priority.compareTo(right.priority);
-    return priority == 0 ? left.order.compareTo(right.order) : priority;
+    final seconds = left.seconds.compareTo(right.seconds);
+    return seconds == 0 ? left.order.compareTo(right.order) : seconds;
   });
   final data = BytesBuilder(copy: false);
   if (name != null) {

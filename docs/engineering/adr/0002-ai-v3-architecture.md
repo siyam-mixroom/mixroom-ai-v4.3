@@ -46,7 +46,7 @@ The planner contract and all semantic guidance live on the backend. Flutter
 supplies bounded facts, validates the returned PlanV3, and remains the only
 application execution authority.
 
-Local MIDI import uses the shared row-creation and undo boundary. Its resolved sound and initial mix come from the local import plan. Assistant-created rows use the existing default mixer settings. The opt-in General MIDI source archive belongs to the editor and the disposable test library. [Standard MIDI files](../standard_midi_files.md) The editor verifies the SoundFont asset before requesting native playback for the source archive. The source-write boundary applies to advanced project revisions even when editing through the existing agent bridge.
+Local MIDI import uses the shared row-creation and undo boundary. Its resolved sound and initial mix come from the local import plan. Assistant-created rows use the existing default mixer settings. The opt-in General MIDI source archive belongs to the editor and the disposable test library. [Standard MIDI files](../standard_midi_files.md) The editor verifies the SoundFont asset before requesting native playback for the source archive. The source-write boundary applies to advanced project revisions even when editing through the existing agent bridge. The General MIDI creation gate applies to the manual import dialog.
 
 The ordinary edit and split transactions preserve the General MIDI source reference through clip snapshots. The current note list remains authoritative for edited playback and MIDI export.
 
